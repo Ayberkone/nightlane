@@ -1,0 +1,65 @@
+id = "autopilot"
+name = "Autopilot"
+version = "3.0.0"
+min_herdr_version = "0.9.5"
+description = "Run a coding agent on a goal file overnight in a herdr tab, then read the morning report: which units git proves (VERIFIED) and which are only CLAIMED. Needs the autopilot CLI (pipx install)."
+platforms = ["linux", "macos"]
+
+# Each action opens the matching popup, so it can be bound to a key:
+#   [[keys.command]]  key = "prefix+a"  type = "plugin_action"  command = "autopilot.run"
+[[actions]]
+id = "run"
+title = "Autopilot: run a goal in a new tab"
+command = ["python3", "launcher.py", "open", "run"]
+
+[[actions]]
+id = "status"
+title = "Autopilot: lane status"
+command = ["python3", "launcher.py", "open", "status"]
+
+[[actions]]
+id = "report"
+title = "Autopilot: morning report"
+command = ["python3", "launcher.py", "open", "report"]
+
+[[actions]]
+id = "verify"
+title = "Autopilot: verify a goal's ticks against git"
+command = ["python3", "launcher.py", "open", "verify"]
+
+# v3 U31: a lane pane that turns blocked / idle / done kicks the supervisor, so it reacts now, not on its next poll.
+[[events]]
+on = "pane.agent_status_changed"
+command = ["python3", "launcher.py", "event"]
+
+[[panes]]
+id = "run"
+title = "Autopilot run"
+placement = "popup"
+width = "80%"
+height = "70%"
+command = ["python3", "launcher.py", "run"]
+
+[[panes]]
+id = "status"
+title = "Autopilot status"
+placement = "popup"
+width = "80%"
+height = "70%"
+command = ["python3", "launcher.py", "status"]
+
+[[panes]]
+id = "report"
+title = "Autopilot report"
+placement = "popup"
+width = "90%"
+height = "85%"
+command = ["python3", "launcher.py", "report"]
+
+[[panes]]
+id = "verify"
+title = "Autopilot verify"
+placement = "popup"
+width = "90%"
+height = "85%"
+command = ["python3", "launcher.py", "verify"]

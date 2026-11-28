@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.9", "3.11", "3.13"]
+    env:
+      AUTOPILOT_NO_NOTIFY: "1"
+      AUTOPILOT_DRY_SPAWN: "1"
+      AUTOPILOT_SUP_NO_DAEMON: "1"
+      AUTOPILOT_CONFIG: /dev/null   # never read a developer's ~/.autopilot/config.toml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Git identity for test repos
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.invalid"
+          git config --global init.defaultBranch main
+      - name: Run the suite
+        # -W error::ResourceWarning: an unclosed file/socket/process raises where it can; one dropped in a
+        # destructor is only printed ("Exception ignored"), so the grep fails the job on either.
+        shell: bash
+        run: |
+          set -o pipefail
+          python -W error::ResourceWarning -m unittest discover -s tests -p 'test_*.py' -v 2>&1 | tee test.log
+          if grep -n ResourceWarning test.log; then echo "::error::ResourceWarning in the test output"; exit 1; fi
+      # The service files `supervisor install-systemd` / `install-launchd` write, checked by the OS's own tools
+      # (once per OS). Nothing is enabled or loaded; the files go to the runner's temp dir.
+      - name: systemd-analyze verify the user unit
+        if: runner.os == 'Linux' && matrix.python == '3.13'
+        shell: bash
+        env:
+          AUTOPILOT_STATE_DIR: ${{ runner.temp }}/autopilot-state
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$RUNNER_TEMP/xdg-runtime}"
+          mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+          python -m autopilot supervisor install-systemd --dir "$RUNNER_TEMP"
+          cat "$RUNNER_TEMP/autopilot-supervisor.service"
+          systemd-analyze verify --user "$RUNNER_TEMP/autopilot-supervisor.service"
+      - name: plutil -lint the launchd plist
+        if: runner.os == 'macOS' && matrix.python == '3.13'
+        shell: bash
+        env:
+          AUTOPILOT_STATE_DIR: ${{ runner.temp }}/autopilot-state
+        run: |
+          set -euo pipefail
+          python -m autopilot supervisor install-launchd --dir "$RUNNER_TEMP"
+          plutil -lint "$RUNNER_TEMP/dev.autopilot.supervisor.plist"
+
+  # Smoke test: the repo's own GitHub Action audits the example goal file (nothing ticked, so nothing to prove).
+  verify:
+    name: autopilot verify (dogfood)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # verify needs the full history; a shallow clone makes older shas look unknown
+      - uses: ./
+        with:
+          goal: examples/goal-template.md
+          fail-on-claimed: 'false'

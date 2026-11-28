@@ -1,0 +1,11 @@
+#!/bin/sh
+# autopilot Claude Code plugin: forward one hook to the autopilot CLI. Always exits 0, so a missing CLI never
+# breaks a session. AUTOPILOT_BIN overrides the program (e.g. "python3 -m autopilot" from a checkout).
+if [ -n "$AUTOPILOT_BIN" ]; then
+  exec $AUTOPILOT_BIN plugin-hook "$@"
+fi
+if command -v autopilot >/dev/null 2>&1; then
+  exec autopilot plugin-hook "$@"
+fi
+echo "autopilot plugin: the autopilot CLI is not on PATH, so the '$*' hook did nothing. Install it: pipx install <path or URL of the autopilot repo>" >&2
+exit 0

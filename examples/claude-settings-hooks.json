@@ -1,0 +1,30 @@
+{
+  "statusLine": { "type": "command", "command": "python3 ~/autopilot/scripts/statusline-tee.py" },
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Agent|Task|Workflow",
+        "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-agent" }] },
+      { "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-bash" }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "*",
+        "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-tool" }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [
+        { "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-prompt" },
+        { "type": "command", "command": "python3 ~/autopilot/hooks/autopilot_supervisor.py ensure" }
+      ] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-stop" }] }
+    ],
+    "StopFailure": [
+      { "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-stopfail" }] }
+    ],
+    "Notification": [
+      { "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-notify" }] }
+    ]
+  }
+}

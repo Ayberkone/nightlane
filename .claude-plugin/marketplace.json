@@ -1,0 +1,28 @@
+{
+  "name": "autopilot",
+  "owner": {
+    "name": "Ayberk Baytok"
+  },
+  "metadata": {
+    "description": "autopilot: run coding agents overnight, wake up to commits, not claims."
+  },
+  "plugins": [
+    {
+      "name": "autopilot",
+      "source": "./plugins/autopilot",
+      "description": "Run coding agents unattended overnight and keep only the progress git can prove: lane hooks plus /autopilot:start, status, report and verify. Needs the autopilot CLI (pipx install).",
+      "version": "3.0.0",
+      "license": "MIT",
+      "keywords": [
+        "autonomous",
+        "overnight",
+        "unattended",
+        "git",
+        "verification",
+        "goal",
+        "loop"
+      ],
+      "category": "productivity"
+    }
+  ]
+}

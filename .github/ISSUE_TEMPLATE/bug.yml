@@ -1,0 +1,42 @@
+name: Bug report
+description: Something broke, or a lane did the wrong thing overnight
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The smallest goal file / commands that show it.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and Python version
+      placeholder: "macOS 15.2, Python 3.12.4"
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Terminal backend
+      options: [cmux, tmux, herdr, headless / none, other]
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent CLI and version
+      placeholder: "claude 2.x, codex 0.x, gemini 0.x"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: From the lane's event log or `autopilot status`. Remove tokens, names and private paths first.
+      render: text

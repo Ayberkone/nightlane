@@ -1,0 +1,81 @@
+# autopilot verify as a GitHub Action: which ticked units of a goal file are VERIFIED by git, and which are
+# only CLAIMED. Composite, Python 3 stdlib only, no install step. Linux and macOS runners.
+# Docs: docs/reference/github-action.md. Check out with `fetch-depth: 0` (a shallow clone hides older commits).
+name: autopilot verify
+description: Audit a goal file against git. Each ticked unit is VERIFIED (a real commit) or only CLAIMED.
+author: autopilot contributors
+branding:
+  icon: check-circle
+  color: green
+inputs:
+  goal:
+    description: Path to the goal file (Markdown checklist), relative to the workspace.
+    required: true
+  repo:
+    description: The git repo to audit. Default is the repo that holds the goal file.
+    required: false
+    default: ''
+  run-verify:
+    description: "'true' also re-runs each ticked unit's `verify:` shell command on this checkout."
+    required: false
+    default: 'false'
+  at-commit:
+    description: "'true' (with run-verify) runs each `verify:` command at the unit's own commit in a temp git worktree."
+    required: false
+    default: 'false'
+  unit-age:
+    description: "'true' also checks each tick against the commit that added its `- [ ] U<n>` line."
+    required: false
+    default: 'false'
+  fail-on-claimed:
+    description: "'true' fails the step when any tick is only claimed."
+    required: false
+    default: 'true'
+  timeout:
+    description: Seconds per `verify:` command.
+    required: false
+    default: '300'
+outputs:
+  ok:
+    description: "'true' when every tick is proven."
+    value: ${{ steps.verify.outputs.ok }}
+  verified:
+    description: Number of VERIFIED ticks.
+    value: ${{ steps.verify.outputs.verified }}
+  claimed:
+    description: Number of CLAIMED ticks.
+    value: ${{ steps.verify.outputs.claimed }}
+  open:
+    description: Number of unticked units.
+    value: ${{ steps.verify.outputs.open }}
+  suspicious:
+    description: Number of ticks flagged as suspicious.
+    value: ${{ steps.verify.outputs.suspicious }}
+  shallow:
+    description: "'true' when the checkout is shallow (results are unreliable)."
+    value: ${{ steps.verify.outputs.shallow }}
+  comment:
+    description: The Markdown report, ready to post as a PR comment.
+    value: ${{ steps.verify.outputs.comment }}
+  comment-file:
+    description: Path to the same Markdown in RUNNER_TEMP (for `gh pr comment --body-file`).
+    value: ${{ steps.verify.outputs.comment-file }}
+  json-file:
+    description: Path to the `autopilot verify --json` result in RUNNER_TEMP.
+    value: ${{ steps.verify.outputs.json-file }}
+runs:
+  using: composite
+  steps:
+    - id: verify
+      shell: bash
+      env:
+        AP_GOAL: ${{ inputs.goal }}
+        AP_REPO: ${{ inputs.repo }}
+        AP_RUN_VERIFY: ${{ inputs.run-verify }}
+        AP_FAIL_ON_CLAIMED: ${{ inputs.fail-on-claimed }}
+        AP_AT_COMMIT: ${{ inputs.at-commit }}
+        AP_UNIT_AGE: ${{ inputs.unit-age }}
+        AP_TIMEOUT: ${{ inputs.timeout }}
+      # Run from the action's own checkout so its `autopilot` package is the one imported (a directory named
+      # `autopilot` in the audited repo can't shadow it). Relative paths resolve against GITHUB_WORKSPACE.
+      run: cd "$GITHUB_ACTION_PATH" && python3 -m autopilot.gha

@@ -1,0 +1,18 @@
+{
+  "name": "autopilot",
+  "version": "3.0.0",
+  "description": "Run coding agents unattended overnight and keep only the progress git can prove: lane hooks plus /autopilot:start, status, report and verify. Needs the autopilot CLI (pipx install).",
+  "author": {
+    "name": "Ayberk Baytok"
+  },
+  "license": "MIT",
+  "keywords": [
+    "autonomous",
+    "overnight",
+    "unattended",
+    "git",
+    "verification",
+    "goal",
+    "loop"
+  ]
+}

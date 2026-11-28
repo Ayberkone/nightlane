@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.DS_Store
+.claude/settings.local.json
+
+# private ops docs (owner-only; never published)
+docs/private/
+
+# packaging build output
+build/
+dist/
+*.egg-info/

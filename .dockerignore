@@ -1,0 +1,12 @@
+# Keep the image small and free of anything private: only the package source goes in.
+.git
+.github
+.devcontainer
+.claude
+docs/private
+build
+dist
+*.egg-info
+**/__pycache__
+**/*.pyc
+.DS_Store

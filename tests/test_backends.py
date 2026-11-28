@@ -1,0 +1,220 @@
+"""v3 U6: the terminal backend seam — protocol, cmux argv (unchanged from v2), selection, fake, and the callers."""
+import json, os, stat, subprocess, sys, tempfile, unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..'))
+sys.path.insert(0, ROOT)
+from autopilot import backends, core, supervisor  # noqa: E402
+from autopilot.backends.cmux import CmuxBackend  # noqa: E402
+from autopilot.backends.fake import FakeBackend  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
+from _fsutil import _r, _w  # noqa: E402
+
+# records each call's argv (one JSON list per line); `read-screen` prints $FAKE_SCREEN; `FAKE_FAIL=<cmd>` exits 1
+FAKE = '''#!/usr/bin/env python3
+import json, os, sys
+open(os.environ["FAKE_LOG"], "a").write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[1] == os.environ.get("FAKE_FAIL"):
+    sys.exit(1)
+out = {"read-screen": os.environ.get("FAKE_SCREEN", ""), "tree": os.environ.get("FAKE_TREE", ""),
+       "workspace": os.environ.get("FAKE_WS", ""), "new-workspace": "OK workspace:7"}.get(sys.argv[1], "")
+sys.stdout.write(out)
+'''
+
+
+class CmuxArgv(unittest.TestCase):
+    """Each protocol method → the exact cmux CLI call v2 made."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        exe = os.path.join(self.tmp, 'cmux'); _w(exe, FAKE)
+        os.chmod(exe, os.stat(exe).st_mode | stat.S_IEXEC)
+        self.log = os.path.join(self.tmp, 'calls')
+        p = mock.patch.dict(os.environ, CMUX_BUNDLED_CLI_PATH=exe, FAKE_LOG=self.log)
+        p.start(); self.addCleanup(p.stop)
+        self.b = CmuxBackend(); self.b.snap_wait = 0
+
+    def calls(self):
+        return [json.loads(x) for x in _r(self.log).splitlines(True)] if os.path.exists(self.log) else []
+
+    def test_typing(self):
+        self.assertTrue(self.b.send_text('S1', '/clear', submit=True))
+        self.assertTrue(self.b.paste('S1', 'hello world'))
+        self.assertTrue(self.b.paste('S1', 'draft', submit=False))
+        self.assertTrue(self.b.send_key('S1', 'escape'))
+        self.assertEqual(self.calls(), [['send', '--surface', 'S1', '/clear\\n'],
+                                        ['paste', '--surface', 'S1', '--submit', 'hello world'],
+                                        ['paste', '--surface', 'S1', 'draft'],
+                                        ['send-key', '--surface', 'S1', 'escape']])
+
+    def test_refused_call_is_false_not_an_exception(self):
+        with mock.patch.dict(os.environ, FAKE_FAIL='paste'):
+            self.assertFalse(self.b.paste('S1', 'x'))
+
+    def test_missing_binary_degrades(self):
+        with mock.patch.dict(os.environ, CMUX_BUNDLED_CLI_PATH=os.path.join(self.tmp, 'nope')):
+            self.assertFalse(self.b.send_text('S1', 'x'))
+            self.assertIsNone(self.b.read_screen('S1'))
+            self.assertIsNone(self.b.readiness('S1', 'WS'))
+            self.assertIsNone(self.b.tab_exists('S1'))
+            self.assertIsNone(self.b.new_tab())
+            self.assertFalse(self.b.set_status('WS', 'x'))
+
+    def test_readiness_prefers_workspace_signals(self):
+        sig = lambda run, inp: json.dumps({'signals': {'any_agent_running': run, 'any_agent_needs_input': inp}})
+        for (run, inp), want in (((False, False), 'idle'), ((True, False), 'busy'), ((True, True), 'input')):
+            with mock.patch.dict(os.environ, FAKE_WS=sig(run, inp)):
+                self.assertEqual(self.b.readiness('S1', 'WS'), want)
+                self.assertEqual(self.b.is_busy('S1', 'WS'), want != 'idle')
+        self.assertNotIn('read-screen', [c[0] for c in self.calls()])
+
+    def test_readiness_falls_back_to_the_screen(self):
+        with mock.patch.dict(os.environ, FAKE_SCREEN='> \n'):
+            self.assertEqual(self.b.readiness('S1', None), 'idle')
+        with mock.patch.dict(os.environ, FAKE_SCREEN='✻ Thinking… (12s · esc to interrupt)\n'):
+            self.assertEqual(self.b.readiness('S1', None), 'busy')
+        with mock.patch.dict(os.environ, FAKE_WS='garbage', FAKE_SCREEN='> \n'):
+            self.assertEqual(self.b.readiness('S1', 'WS'), 'idle')  # unparsable signals → screen
+
+    def test_tab_exists_from_the_tree(self):
+        tree = json.dumps({'windows': [{'workspaces': [{'surfaces': [{'id': 'UUID-A', 'ref': 'surface:1'}]}]}]})
+        with mock.patch.dict(os.environ, FAKE_TREE=tree):
+            self.assertTrue(self.b.tab_exists('UUID-A'))
+            self.assertFalse(self.b.tab_exists('UUID-GONE'))
+        self.assertEqual(self.calls()[0], ['tree', '--all', '--json', '--id-format', 'both'])
+
+    def test_new_tab(self):
+        self.assertEqual(self.b.new_tab(cwd='/w', command='claude', name='lane'), 'workspace:7')
+        self.assertEqual(self.calls(), [['new-workspace', '--name', 'lane', '--cwd', '/w', '--command', 'claude']])
+
+    def test_status_pill(self):
+        self.b.set_status('WS', 'running · g', icon='bolt.fill', color='#34C759', progress=0.5, label='1/2 units')
+        self.b.clear_status('WS')
+        self.b.log_line('WS', 'g: hi', 'warning')
+        self.assertEqual(self.calls(), [
+            ['set-status', 'autopilot', 'running · g', '--icon', 'bolt.fill', '--color', '#34C759', '--priority', '50',
+             '--workspace', 'WS'],
+            ['set-progress', '0.500', '--label', '1/2 units', '--workspace', 'WS'],
+            ['clear-status', 'autopilot', '--workspace', 'WS'], ['clear-progress', '--workspace', 'WS'],
+            ['log', '--level', 'warning', '--source', 'autopilot', '--workspace', 'WS', '--', 'g: hi']])
+
+
+class Selection(unittest.TestCase):
+    def tearDown(self):
+        backends.use(None)
+
+    def test_default_and_unknown_names_are_cmux(self):
+        with mock.patch.dict(os.environ, AUTOPILOT_CONFIG=os.devnull):
+            for k in ('AUTOPILOT_BACKEND', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV'):
+                os.environ.pop(k, None)
+            self.assertEqual(backends.get().name, 'cmux')
+            self.assertEqual(backends.get('no-such').name, 'cmux')
+            with mock.patch.dict(os.environ, AUTOPILOT_BACKEND='cmux'):
+                self.assertEqual(backends.get().name, 'cmux')
+
+    def test_override_for_tests(self):
+        f = FakeBackend()
+        backends.use(f)
+        self.assertIs(backends.get(), f)
+        self.assertIs(supervisor.bk(), f)
+        self.assertIs(core.backend(), f)
+
+    def test_base_backend_never_raises(self):
+        b = backends.Backend()
+        self.assertFalse(b.send_text('x', 'y')); self.assertFalse(b.paste('x', 'y'))
+        self.assertIsNone(b.readiness('x')); self.assertIsNone(b.is_busy('x')); self.assertIsNone(b.has_draft('x'))
+
+
+class Callers(unittest.TestCase):
+    """supervisor + core sidebar reach the tab only through the backend."""
+    def setUp(self):
+        self.f = FakeBackend()
+        backends.use(self.f)
+        self.addCleanup(backends.use, None)
+        p = mock.patch.object(supervisor, 'CLEAR_WAIT', 0); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(supervisor, 'slog'); p.start(); self.addCleanup(p.stop)
+
+    def test_begin_clears_then_pastes_the_start_prompt(self):
+        m = {}
+        supervisor.begin('S1', m, 1_000_000, {'goal': '/g/AUTOPILOT-x.md', 'hours': 2})
+        self.assertEqual(self.f.sent()[0], ('send_text', 'S1', '/clear', True))
+        self.assertEqual(self.f.sent()[1][:2], ('paste', 'S1'))
+        self.assertIn('/g/AUTOPILOT-x.md', self.f.sent()[1][2])
+        self.assertEqual(m['pending']['tries'], 1)
+
+    def test_idle_and_tab_exists_delegate(self):
+        self.f.ready['S1'] = 'input'
+        self.f.tabs = {'S1'}
+        self.assertFalse(supervisor.idle('S1', 'WS'))
+        self.assertEqual(supervisor.readiness('S1', 'WS'), 'input')
+        self.assertTrue(supervisor.tab_exists('S1'))
+        self.assertFalse(supervisor.tab_exists('S2'))
+
+    def test_screen_heuristic_runs_on_any_backend(self):
+        self.f.screens['S1'] = ['> a', '> a']
+        self.assertTrue(supervisor.idle('S1'))
+        self.f.screens['S1'] = ['> a', '> b']
+        self.assertFalse(supervisor.idle('S1'))
+        self.assertIsNone(supervisor.idle('S9'))  # unreadable
+
+    def test_manager_wake_and_safe_clear(self):
+        self.f.ready['MGR'] = 'idle'
+        self.f.screens['MGR'] = 'done.\nSafe to /clear\n'
+        m = {'wake': 'lane x finished.'}
+        supervisor.deliver_wake('LANE', m, {'manager_surface': 'MGR'})
+        self.assertEqual([c[0] for c in self.f.sent()], ['send_text', 'paste'])
+        self.assertIn('SUPERVISOR EVENT — lane x finished.', self.f.sent()[1][2])
+        self.assertNotIn('wake', m)
+
+    def test_refused_wake_is_kept_for_the_next_tick(self):
+        self.f.ready['MGR'] = 'idle'
+        self.f.refuse.add('paste')
+        m = {'wake': 'x'}
+        supervisor.deliver_wake('LANE', m, {'manager_surface': 'MGR'})
+        self.assertEqual(m['wake'], 'x')
+
+    def test_sidebar_paints_through_the_backend(self):
+        tmp = tempfile.mkdtemp(); goal = os.path.join(tmp, 'AUTOPILOT-x.md')
+        _w(goal, '- [x] U1 a\n- [ ] U2 b\n')
+        with mock.patch.dict(os.environ, AUTOPILOT_CMUX_SIDEBAR='1'):
+            st = {'goal': goal, 'status': 'running', 'cycle': 2, 'max_cycles': 9, 'workspace': 'WS'}
+            self.assertTrue(core.sidebar(st, 'S1', line='cycle 2 done', level='progress'))
+            st['status'] = 'finished'
+            core.sidebar(st, 'S1')
+        names = [c[0] for c in self.f.calls]
+        self.assertEqual(names, ['log_line', 'set_status', 'clear_status'])
+        self.assertEqual(self.f.calls[0], ('log_line', 'WS', 'AUTOPILOT-x: cycle 2 done', 'progress'))
+        _, ws, text, icon, color, progress, label = self.f.calls[1]
+        self.assertEqual((ws, text, progress, label), ('WS', 'running · AUTOPILOT-x · U 1/2 · c 2/9', 0.5, '1/2 units'))
+
+
+class TypeCommand(unittest.TestCase):
+    """`core.py type` is the spawn script's way into the tab."""
+    def test_type_clear_and_paste_reach_cmux(self):
+        tmp = tempfile.mkdtemp(); log = os.path.join(tmp, 'calls'); exe = os.path.join(tmp, 'cmux')
+        _w(exe, FAKE); os.chmod(exe, 0o755)
+        env = dict(os.environ, CMUX_BUNDLED_CLI_PATH=exe, FAKE_LOG=log, AUTOPILOT_STATE_DIR=tmp,
+                   AUTOPILOT_CONFIG=os.devnull)
+        hook = os.path.join(ROOT, 'hooks', 'autopilot.py')
+        run = lambda *a: subprocess.run([sys.executable, hook, 'type', *a], env=env, capture_output=True).returncode
+        self.assertEqual(run('cmux', 'S1', 'clear'), 0)
+        self.assertEqual(run('cmux', 'S1', 'paste', 'next cycle'), 0)
+        self.assertEqual(run('cmux', 'S1'), 2)
+        env['FAKE_FAIL'] = 'paste'
+        self.assertEqual(run('cmux', 'S1', 'paste', 'x'), 1)
+        calls = [json.loads(x) for x in _r(log).splitlines(True)]
+        self.assertEqual(calls[:2], [['send', '--surface', 'S1', '/clear\\n'],
+                                     ['paste', '--surface', 'S1', '--submit', 'next cycle']])
+
+
+class NoDirectCmux(unittest.TestCase):
+    def test_only_the_backend_runs_the_cmux_binary(self):
+        for mod in ('core.py', 'supervisor.py'):
+            src = _r(os.path.join(ROOT, 'autopilot', mod))
+            body = src.split('class _LoneCmux', 1)[0] + src.split('def __getattr__', 1)[-1] if mod == 'core.py' else src
+            self.assertNotIn("CMUX_BUNDLED_CLI_PATH') or 'cmux'", body, mod)
+            self.assertNotIn("cmux('", body, mod)
+
+
+if __name__ == '__main__':
+    unittest.main()

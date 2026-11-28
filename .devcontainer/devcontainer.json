@@ -1,0 +1,21 @@
+{
+  // autopilot in a box (v3 U35). Open the repo in a dev container, then run a lane in its terminal:
+  //   autopilot run docs/AUTOPILOT-mygoal.md --backend headless --for 8h --permission-mode bypassPermissions
+  // Only this repo is mounted; see docs/reference/sandbox.md for what the box does and doesn't protect.
+  "name": "autopilot sandbox",
+  "build": {
+    "dockerfile": "../Dockerfile",
+    "context": "..",
+    "args": { "AGENT_CLIS": "@anthropic-ai/claude-code" }
+  },
+  "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind",
+  "workspaceFolder": "/work",
+  "remoteUser": "agent",
+  "updateRemoteUserUID": true,
+  "mounts": ["source=autopilot-state,target=/home/agent/.autopilot,type=volume"],
+  "containerEnv": { "AUTOPILOT_NO_CAFFEINATE": "1" },
+  "remoteEnv": {
+    "ANTHROPIC_API_KEY": "${localEnv:ANTHROPIC_API_KEY}",
+    "CLAUDE_CODE_OAUTH_TOKEN": "${localEnv:CLAUDE_CODE_OAUTH_TOKEN}"
+  }
+}

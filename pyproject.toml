@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nightlane"
+dynamic = ["version"]
+description = "Run coding agents unattended overnight through bounded cycles, and wake up to progress git can prove."
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Ayberk Baytok" }]
+urls = { Homepage = "https://github.com/Ayberkone/nightlane", Issues = "https://github.com/Ayberkone/nightlane/issues", Changelog = "https://github.com/Ayberkone/nightlane/blob/main/CHANGELOG.md" }
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["claude-code", "coding-agents", "autonomous-agents", "automation", "tmux", "cmux", "herdr"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development",
+]
+
+[project.scripts]
+autopilot = "autopilot.cli:main"
+nightlane = "autopilot.cli:main"
+
+[tool.setuptools]
+packages = ["autopilot", "autopilot.backends"]
+
+[tool.setuptools.package-data]
+autopilot = ["templates/*.md"]
+
+[tool.setuptools.dynamic]
+version = { attr = "autopilot.__version__" }
