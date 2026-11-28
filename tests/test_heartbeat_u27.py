@@ -88,7 +88,7 @@ class Beats(Base):
             headless.touch('headless-x-1')
 
     def test_a_real_run_with_a_limit_leaves_a_fresh_beat(self):
-        reset = int(time.time()) + 1
+        reset = int(time.time()) + 3  # headroom: a slow CI runner can eat a 1s window before the limit is parsed
         self.steps({'is_error': True, 'result': f'Claude AI usage limit reached|{reset}'},
                    dict(WORK, next='U2', result='NIGHTLANE: DONE'), {})
         t0 = time.time()
