@@ -9,7 +9,7 @@ The use case is a phone on the LAN or a Tailscale tailnet. Rules:
   URL, so the token leaves the address bar), as that cookie, or as `Authorization: Bearer <token>`;
 - on a loopback host without a token, the Host header must be a loopback name (a DNS-rebinding guard).
 """
-import argparse, hmac, http.cookies, http.server, ipaddress, json, os, secrets, socket, sys, urllib.parse
+import argparse, hmac, http.cookies, http.server, ipaddress, json, os, secrets, socket, socketserver, sys, urllib.parse
 
 from autopilot import config
 
@@ -133,6 +133,12 @@ def make_handler(token, state_dir=None, loopback=True, quiet=False):
 
 class _Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
+
+    def server_bind(self):
+        # HTTPServer.server_bind calls socket.getfqdn(), a reverse-DNS lookup that can block for 20 s or more
+        # on machines without reverse DNS (GitHub's macOS runners, some laptops on hotel Wi-Fi). The name is unused.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class _Server6(_Server):

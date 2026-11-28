@@ -24,7 +24,7 @@ class Base(unittest.TestCase):
         self.goal = os.path.join(self.repo, 'AUTOPILOT-demo.md')
         with open(self.goal, 'w') as f:
             f.write('# goal\n- [ ] U1 a\n')
-        envp = mock.patch.dict(os.environ, HOME=self.home, AUTOPILOT_STATE_DIR=self.state, AUTOPILOT_NO_NOTIFY='1',
+        envp = mock.patch.dict(os.environ, HOME=self.home, AUTOPILOT_STATE_DIR=self.state, AUTOPILOT_NO_NOTIFY='1', AUTOPILOT_PROTECTED_BRANCHES='none',
                                AUTOPILOT_DRY_SPAWN='1', AUTOPILOT_SUP_NO_DAEMON='1', AUTOPILOT_CONFIG=os.devnull)
         envp.start(); self.addCleanup(envp.stop)
         for k in TERM_VARS:

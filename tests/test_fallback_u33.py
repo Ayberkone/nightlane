@@ -159,6 +159,8 @@ class ModelTag(Base):
         self.assertIsNone(goalfile.next_unit(goalfile.parse_goal_text('- [x] U1 a\n')))
 
 
+# These tests run `autopilot run` against this repo's own checkout, which may be on main (CI).
+@mock.patch.dict(os.environ, {'AUTOPILOT_PROTECTED_BRANCHES': 'none'})
 class RunFlags(unittest.TestCase):
     def ns(self, **kw):
         base = dict(goal='g.md', until=None, for_=None, max_cycles=5, max_agents=3, model=None, permission_mode=None,

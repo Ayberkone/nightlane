@@ -110,6 +110,8 @@ class CodexLane(Base):
         self.assertEqual(st['status'], 'stalled')
 
 
+# These tests run `autopilot run` against this repo's own checkout, which may be on main (CI).
+@mock.patch.dict(os.environ, {'AUTOPILOT_PROTECTED_BRANCHES': 'none'})
 class Adapters(unittest.TestCase):
     def test_claude_argv_is_unchanged(self):
         st = {'agent_cmd': 'my-claude --x', 'model': 'm', 'permission_mode': 'dontAsk'}

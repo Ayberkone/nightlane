@@ -17,6 +17,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.9", "3.11", "3.13"]
+        # setup-python has no 3.9 build for the newest Ubuntu image; test 3.9 on the last image that has one.
+        exclude:
+          - os: ubuntu-latest
+            python: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python: "3.9"
     env:
       AUTOPILOT_NO_NOTIFY: "1"
       AUTOPILOT_DRY_SPAWN: "1"

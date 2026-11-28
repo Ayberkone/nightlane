@@ -121,6 +121,8 @@ class GeminiLane(Base):
         self.assertEqual(st['status'], 'stalled')
 
 
+# These tests run `autopilot run` against this repo's own checkout, which may be on main (CI).
+@mock.patch.dict(os.environ, {'AUTOPILOT_PROTECTED_BRANCHES': 'none'})
 class Adapter(unittest.TestCase):
     g = agents.get('gemini')
 
