@@ -192,6 +192,10 @@ class Helpers(unittest.TestCase):
         self.assertEqual(ds.urls('127.0.0.1', 9, ''), ['http://127.0.0.1:9/'])
         self.assertEqual(ds.urls('::1', 9, 'a b'), ['http://[::1]:9/?token=a%20b'])
         self.assertTrue(all(u.endswith(':9/?token=t') for u in ds.urls('0.0.0.0', 9, 't')))
+        with mock.patch.object(ds.socket, 'getaddrinfo', side_effect=AssertionError('no DNS on bind-all')):
+            self.assertTrue(ds.urls('0.0.0.0', 9, 't'))
+        ip = ds.lan_ip()
+        self.assertTrue(ip is None or not ip.startswith('127.'))
 
 
 class Cli(unittest.TestCase):

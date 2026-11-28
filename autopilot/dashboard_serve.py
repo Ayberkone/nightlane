@@ -154,17 +154,32 @@ def make_server(host='127.0.0.1', port=DEFAULT_PORT, token='', state_dir=None, q
     return cls((host, port), make_handler(token, state_dir, loopback=loop, quiet=quiet))
 
 
+def lan_ip():
+    """This machine's address on its default route, without DNS: connecting a UDP socket sends no packet,
+    it only picks the outgoing interface. Resolving the hostname instead can block for 20 s+ on some networks."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(('192.0.2.1', 9))  # TEST-NET-1, never routed anywhere real
+        ip = s.getsockname()[0]
+        return None if ip.startswith(('0.', '127.')) else ip
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
 def urls(host, port, token):
     """The URLs worth printing: the bind address, or this machine's names when bound to every interface."""
     hosts = [host]
     if host in ('0.0.0.0', '::', ''):
         hosts = []
         try:
-            name = socket.gethostname()
-            hosts.append(name)
-            hosts += sorted({ai[4][0] for ai in socket.getaddrinfo(name, None, socket.AF_INET)} - {'127.0.0.1'})
+            hosts.append(socket.gethostname())
         except OSError:
             pass
+        ip = lan_ip()
+        if ip:
+            hosts.append(ip)
         hosts = list(dict.fromkeys(hosts)) or ['127.0.0.1']
     q = f'/?token={urllib.parse.quote(token)}' if token else '/'
     return [f'http://{"[" + h + "]" if ":" in h else h}:{port}{q}' for h in hosts]
