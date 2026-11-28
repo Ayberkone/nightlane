@@ -3,7 +3,7 @@
 1/
 Run coding agents overnight. Wake up to commits, not claims.
 
-autopilot drives Claude Code through a goal file while you sleep, and in the morning tells you what git can prove got done, separately from what the agent only claims.
+nightlane drives Claude Code through a goal file while you sleep, and in the morning tells you what git can prove got done, separately from what the agent only claims.
 
 [GIF: docs/assets/demo.gif]
 
@@ -26,6 +26,6 @@ Overnight it:
 Works with herdr, tmux, cmux, or headless (`claude -p` per cycle: Linux, CI, cron). Claude Code plugin included. Python 3.9+ stdlib, no deps, MIT.
 
 30-second demo, no API key:
-pipx install git+https://github.com/Ayberkone/nightlane && autopilot demo
+pipx install nightlane && autopilot demo
 
 https://github.com/Ayberkone/nightlane

@@ -17,7 +17,7 @@ PLUGIN_ID = 'autopilot'
 ENTRIES = ('run', 'status', 'report', 'verify')
 DEFAULT_RUN_ARGS = '--for 8h --permission-mode acceptEdits'
 GOAL_GLOBS = ('.claude/plans/active/AUTOPILOT*.md', 'docs/AUTOPILOT*.md', 'AUTOPILOT*.md', 'goals/*.md')
-INSTALL_HINT = ('the autopilot CLI is not on PATH. Install it (pipx install <path or URL of the autopilot repo>), '
+INSTALL_HINT = ('the autopilot CLI is not on PATH. Install it (pipx install nightlane), '
                 'or set AUTOPILOT_BIN, e.g. "python3 -m autopilot", in the environment herdr starts from.')
 
 

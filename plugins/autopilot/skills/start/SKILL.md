@@ -10,7 +10,7 @@ Start an autopilot lane in this session.
 
 1. Run `autopilot start $ARGUMENTS` with the Bash tool from the project directory. If no goal file was given, ask
    the user for one (or suggest `autopilot init` to write a template) instead of guessing.
-2. If the command is not found, stop and tell the user to install the CLI (`pipx install <autopilot repo>`), then
+2. If the command is not found, stop and tell the user to install the CLI (`pipx install nightlane`), then
    run `autopilot doctor`.
 3. On success, read the goal file it names and do cycle 1: ONE unit (the first unticked one that is ready),
    following the goal file's HARD RULES. Append the cycle's entry to the progress file, and end the reply with

@@ -134,7 +134,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install -g @anthropic-ai/claude-code
-      - run: pipx install git+https://github.com/Ayberkone/nightlane@v3   # replace with the published repo
+      - run: pipx install "nightlane>=3,<4"
       - run: |
           git config user.name  "autopilot[bot]"
           git config user.email "autopilot@users.noreply.github.com"
@@ -186,7 +186,7 @@ and [`gh pr create`](https://cli.github.com/manual/gh_pr_create).
 The action is a thin wrapper, and the same check works in any CI:
 
 ```sh
-pipx install .               # from a checkout of autopilot (or run it uninstalled: python3 -m autopilot …)
+pipx install nightlane      # or from a checkout: pipx install . (or uninstalled: python3 -m autopilot …)
 autopilot verify docs/GOAL.md --markdown >> "$GITHUB_STEP_SUMMARY"   # exit 1 if anything is only claimed
 autopilot verify docs/GOAL.md --json > verify.json
 ```

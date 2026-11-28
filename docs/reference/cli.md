@@ -2,7 +2,7 @@
 
 [Docs home](../index.md) · [CLI](cli.md) · [Backends](backends.md) · [Hooks](hooks.md) · [Configuration](configuration.md) · [Goal file](goal-file.md) · [Dashboard](dashboard.md)
 
-One command, `autopilot`. `autopilot --help` prints the same list. Install it with `pipx install .` or run it with `uvx --from . autopilot …`; `python3 -m autopilot …` works from a checkout. Every command takes `--help`.
+One command, `autopilot`. `autopilot --help` prints the same list. Install it with `pipx install nightlane` or run it with `uvx --from nightlane autopilot …`; `python3 -m autopilot …` works from a checkout. Every command takes `--help`.
 
 ## Try it
 

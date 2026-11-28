@@ -7,5 +7,5 @@ fi
 if command -v autopilot >/dev/null 2>&1; then
   exec autopilot plugin-hook "$@"
 fi
-echo "autopilot plugin: the autopilot CLI is not on PATH, so the '$*' hook did nothing. Install it: pipx install <path or URL of the autopilot repo>" >&2
+echo "autopilot plugin: the autopilot CLI is not on PATH, so the '$*' hook did nothing. Install it: pipx install nightlane" >&2
 exit 0

@@ -1,6 +1,6 @@
 # herdr plugin
 
-`integrations/herdr/` is a [herdr](https://github.com/herdrdev/herdr) plugin. From inside herdr you can start a lane in a new tab, check lane status, read the morning report, and check a goal's ticks against git. It's a thin launcher: everything goes through the `autopilot` CLI, so install that first (`pipx install …`, see the [README](../../README.md)).
+`integrations/herdr/` is a [herdr](https://github.com/herdrdev/herdr) plugin. From inside herdr you can start a lane in a new tab, check lane status, read the morning report, and check a goal's ticks against git. It's a thin launcher: everything goes through the `autopilot` CLI, so install that first (`pipx install nightlane`, see the [README](../../README.md)).
 
 ## Install
 
@@ -60,4 +60,4 @@ The manifest format comes from herdr's [plugin docs](https://github.com/herdrdev
 
 ## Marketplace
 
-[herdr.dev/plugins](https://herdr.dev/plugins/) indexes public GitHub repos that have the **`herdr-plugin`** topic and a parseable `herdr-plugin.toml` on the default branch (at the root or in subdirectories, so `integrations/herdr/` counts). It refreshes every 30 minutes. Adding the topic is part of publishing (U99). The draft entry for the awesome-herdr list is in [docs/launch/awesome-herdr.md](../launch/awesome-herdr.md).
+[herdr.dev/plugins](https://herdr.dev/plugins/) indexes public GitHub repos that have the **`herdr-plugin`** topic and a parseable `herdr-plugin.toml` on the default branch (at the root or in subdirectories, so `integrations/herdr/` counts). It refreshes every 30 minutes. This repo has the topic. The draft entry for the awesome-herdr list is in [docs/launch/awesome-herdr.md](../launch/awesome-herdr.md).

@@ -2,7 +2,7 @@
 
 [Docs home](../index.md) · [CLI](cli.md) · [Backends](backends.md) · [Hooks](hooks.md) · [Configuration](configuration.md) · [Goal file](goal-file.md) · [Dashboard](dashboard.md)
 
-The repo is a Claude Code plugin marketplace with one plugin, `autopilot`, in [`plugins/autopilot/`](../../plugins/autopilot). The plugin wires the lane hooks and adds four skills. It doesn't contain autopilot itself: it calls the `autopilot` CLI, so install that first (`pipx install .`, see the [README](../../README.md#install)).
+The repo is a Claude Code plugin marketplace with one plugin, `autopilot`, in [`plugins/autopilot/`](../../plugins/autopilot). The plugin wires the lane hooks and adds four skills. It doesn't contain autopilot itself: it calls the `autopilot` CLI, so install that first (`pipx install nightlane`, see the [README](../../README.md#install)).
 
 ## Install
 

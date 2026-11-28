@@ -21,8 +21,7 @@ $ autopilot demo      # the morning report at the end of the run
 ## Install
 
 ```sh
-git clone https://github.com/Ayberkone/nightlane && cd nightlane
-pipx install .                                                # or, without installing: uvx --from . autopilot --help
+pipx install nightlane          # or, without installing: uvx --from nightlane autopilot --help
 autopilot demo
 ```
 
@@ -140,6 +139,6 @@ Descriptions are taken from each project's README or docs, as of 2026-11-28.
 
 ## Status
 
-v3 is pre-release: macOS and Linux, Python 3.9+, Claude Code first, Codex CLI and Gemini CLI headless (`--agent codex`, `--agent gemini`). Notifications via ntfy, Slack/Discord webhooks, Telegram or the desktop. The supervisor can run as a launchd agent (macOS) or a systemd user unit (Linux), and it restarts a headless runner that died.
+v3.0.0 is out on PyPI (`pipx install nightlane`): macOS and Linux, Python 3.9+, Claude Code first, Codex CLI and Gemini CLI headless (`--agent codex`, `--agent gemini`). Notifications via ntfy, Slack/Discord webhooks, Telegram or the desktop. The supervisor can run as a launchd agent (macOS) or a systemd user unit (Linux), and it restarts a headless runner that died.
 
 MIT licensed.

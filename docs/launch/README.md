@@ -1,6 +1,6 @@
 # Launch kit (drafts, nothing posted)
 
-Everything here is a draft for the owner. Nothing in this folder has been posted, submitted or published. `Ayberkone/nightlane` is a placeholder until the repo name is decided (U99 in the goal file).
+Everything here is a draft for the owner. Nothing in this folder has been posted, submitted or published. The repo is `Ayberkone/nightlane` and the PyPI package is `nightlane`.
 
 | File | What it is |
 |---|---|
@@ -9,6 +9,7 @@ Everything here is a draft for the owner. Nothing in this folder has been posted
 | [`reddit-claudeai.md`](reddit-claudeai.md) | r/ClaudeAI post |
 | [`x-thread.md`](x-thread.md) | X / Bluesky thread |
 | [`awesome-herdr.md`](awesome-herdr.md) | The awesome-herdr list row, where it goes, and the list's own submit checklist |
+| [`linkedin.md`](linkedin.md) | LinkedIn post, English and Turkish |
 | [`blog-nights.md`](blog-nights.md) | Blog post "N nights of unattended agents: what broke", aggregate numbers only |
 | [`night_stats.py`](night_stats.py) | Prints those numbers from a **temp copy** of a state dir (`--state-dir DIR [--json]`), counts only, no names or paths. Re-run it before posting |
 
@@ -28,9 +29,9 @@ The tape uses a temp `HOME`, `AUTOPILOT_CONFIG=/dev/null` and `AUTOPILOT_NO_NOTI
 
 ## Before posting (owner checklist)
 
-- [ ] The repo has the `herdr-plugin` GitHub topic, so herdr.dev/plugins lists `integrations/herdr/`.
-- [ ] Repo is public, the name is final, `OWNER` is replaced everywhere (`grep -rn OWNER README.md docs plugins integrations`).
+- [x] The repo has the `herdr-plugin` GitHub topic, so herdr.dev/plugins lists `integrations/herdr/`.
+- [x] Repo is public, the name is final, `OWNER` is replaced everywhere (`grep -rn OWNER README.md docs plugins integrations`).
 - [ ] The GIF matches the current demo output (re-record after any change to `autopilot demo` or the report).
-- [ ] `pipx install git+https://github.com/Ayberkone/nightlane` works from a clean machine (the README path).
+- [ ] `pipx install nightlane` works from a clean machine (the README path).
 - [ ] Post at a time you can answer comments for 2–3 hours. Answer the "why not a while-loop?" question with the README table.
-- [ ] Be clear in every post that it's a personal project, pre-release, and Claude Code first.
+- [ ] Be clear in every post that it's a personal project and Claude Code first.

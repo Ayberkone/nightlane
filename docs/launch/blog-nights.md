@@ -75,4 +75,4 @@ It copies the state dir to a temp dir and reads only the copy, so you can point 
 
 ---
 
-*autopilot is a personal, pre-release project, Claude Code first. It works with herdr, tmux, cmux or no multiplexer at all. Link: `https://github.com/Ayberkone/nightlane`.*
+*nightlane (the `autopilot` command) is a personal project, v3.0.0 on PyPI, Claude Code first. It works with herdr, tmux, cmux or no multiplexer at all. Link: https://github.com/Ayberkone/nightlane*

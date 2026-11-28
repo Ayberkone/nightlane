@@ -2,7 +2,7 @@ id = "autopilot"
 name = "Autopilot"
 version = "3.0.0"
 min_herdr_version = "0.9.5"
-description = "Run a coding agent on a goal file overnight in a herdr tab, then read the morning report: which units git proves (VERIFIED) and which are only CLAIMED. Needs the autopilot CLI (pipx install)."
+description = "Run a coding agent on a goal file overnight in a herdr tab, then read the morning report: which units git proves (VERIFIED) and which are only CLAIMED. Needs the autopilot CLI (pipx install nightlane)."
 platforms = ["linux", "macos"]
 
 # Each action opens the matching popup, so it can be bound to a key:
