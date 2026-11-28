@@ -1,5 +1,5 @@
 """v3 U19a: the never-push guard (`guard.pushes`, the `hook-bash` PreToolUse hook, `--allow-push`), its wiring in
-`autopilot init` / the plugin, `run`'s permission-mode warning, and doctor's safety check."""
+`nightlane init` / the plugin, `run`'s permission-mode warning, and doctor's safety check."""
 import io, json, os, shlex, shutil, subprocess, sys, tempfile, unittest
 from datetime import datetime, timedelta
 from unittest import mock
@@ -7,9 +7,9 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from autopilot import core, doctor, guard, init, run, supervisor  # noqa: E402
+from nightlane import core, doctor, guard, init, run, supervisor  # noqa: E402
 
-CORE = os.path.join(ROOT, 'autopilot', 'core.py')
+CORE = os.path.join(ROOT, 'nightlane', 'core.py')
 
 
 class Pushes(unittest.TestCase):
@@ -35,12 +35,12 @@ class Hook(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.env = dict(os.environ, AUTOPILOT_STATE_DIR=self.tmp, CMUX_SURFACE_ID='SURF-G', AUTOPILOT_DRY_SPAWN='1',
-                        AUTOPILOT_NO_NOTIFY='1', AUTOPILOT_CONFIG=os.devnull)
-        for k in ('AUTOPILOT_LANE', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV', 'AUTOPILOT_BACKEND',
-                  'AUTOPILOT_RUN', 'AUTOPILOT_PERMISSION_MODE'):
+        self.env = dict(os.environ, NIGHTLANE_STATE_DIR=self.tmp, CMUX_SURFACE_ID='SURF-G', NIGHTLANE_DRY_SPAWN='1',
+                        NIGHTLANE_NO_NOTIFY='1', NIGHTLANE_CONFIG=os.devnull)
+        for k in ('NIGHTLANE_LANE', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV', 'NIGHTLANE_BACKEND',
+                  'NIGHTLANE_RUN', 'NIGHTLANE_PERMISSION_MODE'):
             self.env.pop(k, None)
-        self.goal = os.path.join(self.tmp, 'AUTOPILOT-g.md')
+        self.goal = os.path.join(self.tmp, 'NIGHTLANE-g.md')
         with open(self.goal, 'w') as f:
             f.write('# goal\n')
 
@@ -86,11 +86,11 @@ class Hook(unittest.TestCase):
         self.assertTrue(self.state()['allow_push'])
         self.assertEqual(self.bash('git push'), '')
 
-    def test_headless_lane_via_autopilot_lane_env(self):
+    def test_headless_lane_via_nightlane_lane_env(self):
         lane = 'headless-g-000001'
         with open(os.path.join(self.tmp, f'{lane}.json'), 'w') as f:
             json.dump({'status': 'running', 'goal': self.goal, 'cycle': 1, 'max_agents': 3}, f)
-        env = dict(self.env, AUTOPILOT_LANE=lane)
+        env = dict(self.env, NIGHTLANE_LANE=lane)
         env.pop('CMUX_SURFACE_ID')
         r = self.run_('hook-bash', stdin=json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'git push'}}),
                       env=env)
@@ -103,7 +103,7 @@ class Hook(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout), (0, ''), stdin)
 
     def test_run_env_records_launcher_and_mode(self):
-        env = dict(self.env, AUTOPILOT_RUN='1', AUTOPILOT_PERMISSION_MODE='acceptEdits')
+        env = dict(self.env, NIGHTLANE_RUN='1', NIGHTLANE_PERMISSION_MODE='acceptEdits')
         self.assertEqual(self.run_('start', self.goal, '--for', '1h', env=env).returncode, 0)
         st = self.state()
         self.assertEqual((st['launcher'], st['permission_mode']), ('run', 'acceptEdits'))
@@ -111,28 +111,28 @@ class Hook(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def test_init_adds_a_separate_bash_group(self):
-        new, changes = init.merge({}, 'autopilot')
+        new, changes = init.merge({}, 'nightlane')
         pre = new['hooks']['PreToolUse']
         self.assertEqual([(g['matcher'], [h['command'] for h in g['hooks']]) for g in pre],
-                         [('Agent|Task|Workflow', ['autopilot hook-agent']), ('Bash', ['autopilot hook-bash'])])
+                         [('Agent|Task|Workflow', ['nightlane hook-agent']), ('Bash', ['nightlane hook-bash'])])
         self.assertIn('+ hooks.PreToolUse: hook-bash', changes)
 
     def test_upgrade_from_settings_without_hook_bash(self):
-        old, _ = init.merge({}, 'autopilot')
+        old, _ = init.merge({}, 'nightlane')
         old['hooks']['PreToolUse'] = [g for g in old['hooks']['PreToolUse'] if g['matcher'] != 'Bash']
         old['hooks']['PreToolUse'].insert(0, {'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'mine'}]})
         self.assertFalse(init.wired(old)['hook-bash'])
-        new, changes = init.merge(old, 'autopilot')
+        new, changes = init.merge(old, 'nightlane')
         self.assertEqual([c for c in changes if c.startswith('+ hooks')], ['+ hooks.PreToolUse: hook-bash'])
         pre = new['hooks']['PreToolUse']
         self.assertEqual(pre[0], {'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'mine'}]})  # theirs kept
-        self.assertEqual(pre[-1], {'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'autopilot hook-bash'}]})
+        self.assertEqual(pre[-1], {'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'nightlane hook-bash'}]})
         self.assertTrue(all(init.wired(new).values()))
 
     def test_plugin_and_cli_know_hook_bash(self):
-        with open(os.path.join(ROOT, 'plugins', 'autopilot', 'hooks', 'hooks.json')) as f:
+        with open(os.path.join(ROOT, 'plugins', 'nightlane', 'hooks', 'hooks.json')) as f:
             self.assertIn('hook-bash', f.read())
-        from autopilot import cli as apcli
+        from nightlane import cli as apcli
         self.assertIn('hook-bash', apcli.HOOKS)
 
 
@@ -140,12 +140,12 @@ class RunFlags(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.goal = os.path.join(self.tmp, 'AUTOPILOT-r.md')
+        self.goal = os.path.join(self.tmp, 'NIGHTLANE-r.md')
         with open(self.goal, 'w') as f:
             f.write('# goal\n')
-        p = mock.patch.dict(os.environ, AUTOPILOT_CONFIG=os.devnull, AUTOPILOT_STATE_DIR=self.tmp)
+        p = mock.patch.dict(os.environ, NIGHTLANE_CONFIG=os.devnull, NIGHTLANE_STATE_DIR=self.tmp)
         p.start(); self.addCleanup(p.stop)
-        for k in ('AUTOPILOT_BACKEND', 'AUTOPILOT_AGENT_CMD'):
+        for k in ('NIGHTLANE_BACKEND', 'NIGHTLANE_AGENT_CMD'):
             os.environ.pop(k, None)
 
     def cli(self, *args):
@@ -157,15 +157,15 @@ class RunFlags(unittest.TestCase):
                            '--cwd', self.tmp, '--dry-run')
         self.assertEqual(rc, 0, out)
         words = shlex.split(out.split('command: ', 1)[1])
-        self.assertIn('AUTOPILOT_RUN=1', words)
-        self.assertIn('AUTOPILOT_PERMISSION_MODE=acceptEdits', words)
+        self.assertIn('NIGHTLANE_RUN=1', words)
+        self.assertIn('NIGHTLANE_PERMISSION_MODE=acceptEdits', words)
         self.assertIn('--backend tmux --allow-push .', words[-1])
 
     def test_headless_dry_run_carries_allow_push(self):
         rc, out = self.cli(self.goal, '--backend', 'headless', '--allow-push', '--cwd', self.tmp, '--dry-run')
         self.assertEqual(rc, 0, out)
         self.assertTrue(out.strip().endswith('--allow-push'), out)
-        self.assertNotIn('AUTOPILOT_PERMISSION_MODE', run.tab_command(
+        self.assertNotIn('NIGHTLANE_PERMISSION_MODE', run.tab_command(
             run.argparse.Namespace(for_=None, until=None, max_cycles=1, max_agents=1, allow_push=False,
                                    agent_cmd=None, model=None, permission_mode=None), self.goal, 'tmux', self.tmp, 'ap'))
 
@@ -188,7 +188,7 @@ class Doctor(unittest.TestCase):
         p.start(); self.addCleanup(p.stop)
 
     def lane(self, lane, **kw):
-        st = {'status': 'running', 'goal': '/x/AUTOPILOT-a.md', 'cycle': 1,
+        st = {'status': 'running', 'goal': '/x/NIGHTLANE-a.md', 'cycle': 1,
               'deadline': (datetime.now() + timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%S')}
         st.update(kw)
         with open(os.path.join(self.state, f'{lane}.json'), 'w') as f:

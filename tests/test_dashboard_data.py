@@ -1,4 +1,4 @@
-"""v2 U10: autopilot/dashboard_data.py — the dashboard model, built from fixture state dirs.
+"""v2 U10: nightlane/dashboard_data.py — the dashboard model, built from fixture state dirs.
 Run: python3 -m unittest tests/test_dashboard_data.py"""
 import importlib.util
 import json
@@ -12,11 +12,11 @@ from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
-spec = importlib.util.spec_from_file_location('dashboard_data', os.path.join(ROOT, 'autopilot', 'dashboard_data.py'))
+spec = importlib.util.spec_from_file_location('dashboard_data', os.path.join(ROOT, 'nightlane', 'dashboard_data.py'))
 dd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dd)
 sys.path.insert(0, ROOT)
-from autopilot import goalfile  # noqa: E402
+from nightlane import goalfile  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _r, _rj, _w, _wj  # noqa: E402
 
@@ -33,8 +33,8 @@ class Fixture(unittest.TestCase):
         os.makedirs(os.path.join(self.d, 'supervisor'))
 
     def lane(self, sid, status='running', goal='- [ ] U1 a\n', progress='', events=(), log='[x] START\n', **extra):
-        g = os.path.join(self.d, f'AUTOPILOT-{sid}.md')
-        p = os.path.join(self.d, f'AUTOPILOT-{sid}-PROGRESS.md')
+        g = os.path.join(self.d, f'NIGHTLANE-{sid}.md')
+        p = os.path.join(self.d, f'NIGHTLANE-{sid}-PROGRESS.md')
         _w(g, goal)
         _w(p, progress)
         st = dict(status=status, goal=g, progress=p, cycle=3, max_cycles=10, deadline=iso(NOW + 8 * 3600), **extra)
@@ -97,7 +97,7 @@ class Lanes(Fixture):
         prog = '### 2026-11-27 cycle 2 — U1\nResult: ok\n**Next:** U2 — b\n'
         self.lane('A', goal=goal, progress=prog, log='OK surface:1\n' + ''.join(f'line {i}\n' for i in range(8)),
                   tokens={'main': {'output': 5}})
-        _wj(os.path.join(self.d, 'supervisor', 'queue.json'), {'chains': {'A': [{'goal': '/x/AUTOPILOT-later.md'}]}, 'manager_surface': 'A'})
+        _wj(os.path.join(self.d, 'supervisor', 'queue.json'), {'chains': {'A': [{'goal': '/x/NIGHTLANE-later.md'}]}, 'manager_surface': 'A'})
         l = self.build()['lanes'][0]
         self.assertEqual(l['goal_name'], 'A')
         self.assertEqual(l['units'], {'total': 4, 'done': 1, 'open': 3, 'blocked': 0, 'actionable': 3})
@@ -245,7 +245,7 @@ class Output(Fixture):
         out = tempfile.mkdtemp()
         code = ('import importlib.util,sys; s=importlib.util.spec_from_file_location("dd", sys.argv[1]); '
                 'm=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.write(sys.argv[2], sys.argv[3])')
-        r = subprocess.run([sys.executable, '-I', '-c', code, os.path.join(ROOT, 'autopilot', 'dashboard_data.py'), out, self.d],
+        r = subprocess.run([sys.executable, '-I', '-c', code, os.path.join(ROOT, 'nightlane', 'dashboard_data.py'), out, self.d],
                            capture_output=True, text=True, timeout=60, cwd=self.d)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn('dashboard views', r.stderr)
@@ -254,9 +254,9 @@ class Output(Fixture):
     def test_chain_status_page_all_writes_data_files(self):
         self.lane('X')
         out = tempfile.mkdtemp()
-        env = dict(os.environ, AUTOPILOT_STATE_DIR=self.d, AUTOPILOT_DASHBOARD_DIR=out)
-        env.pop('AUTOPILOT_CHAINS_ROOT', None)
-        r = subprocess.run([sys.executable, os.path.join(ROOT, 'autopilot', 'chain_status_page.py'), '--all'],
+        env = dict(os.environ, NIGHTLANE_STATE_DIR=self.d, NIGHTLANE_DASHBOARD_DIR=out)
+        env.pop('NIGHTLANE_CHAINS_ROOT', None)
+        r = subprocess.run([sys.executable, os.path.join(ROOT, 'nightlane', 'chain_status_page.py'), '--all'],
                            env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(sorted(os.listdir(out)), ['index.html', 'status.js', 'status.json'])

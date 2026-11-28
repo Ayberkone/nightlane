@@ -22,16 +22,16 @@ vhs docs/launch/demo.tape        # ~2 min: installs this checkout into /tmp/ap-v
 # dashboard screenshot from the same demo run (no private paths: the demo uses its own temp state)
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
   --window-size=1280,900 --virtual-time-budget=8000 \
-  --screenshot="$PWD/docs/assets/dashboard.png" file:///tmp/autopilot-demo/dashboard/index.html
+  --screenshot="$PWD/docs/assets/dashboard.png" file:///tmp/nightlane-demo/dashboard/index.html
 ```
 
-The tape uses a temp `HOME`, `AUTOPILOT_CONFIG=/dev/null` and `AUTOPILOT_NO_NOTIFY=1`, and the demo runs in `/tmp/autopilot-demo`, so no personal path, config or notifier shows up. `--virtual-time-budget` lets the dashboard's card animation settle before the shot. Check every frame before publishing anyway.
+The tape uses a temp `HOME`, `NIGHTLANE_CONFIG=/dev/null` and `NIGHTLANE_NO_NOTIFY=1`, and the demo runs in `/tmp/nightlane-demo`, so no personal path, config or notifier shows up. `--virtual-time-budget` lets the dashboard's card animation settle before the shot. Check every frame before publishing anyway.
 
 ## Before posting (owner checklist)
 
 - [x] The repo has the `herdr-plugin` GitHub topic, so herdr.dev/plugins lists `integrations/herdr/`.
 - [x] Repo is public, the name is final, `OWNER` is replaced everywhere (`grep -rn OWNER README.md docs plugins integrations`).
-- [ ] The GIF matches the current demo output (re-record after any change to `autopilot demo` or the report).
+- [ ] The GIF matches the current demo output (re-record after any change to `nightlane demo` or the report).
 - [ ] `pipx install nightlane` works from a clean machine (the README path).
 - [ ] Post at a time you can answer comments for 2–3 hours. Answer the "why not a while-loop?" question with the README table.
 - [ ] Be clear in every post that it's a personal project and Claude Code first.

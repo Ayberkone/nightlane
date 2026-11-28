@@ -7,7 +7,7 @@ Draft for the owner, nothing posted. Numbers are from [`blog-nights.md`](blog-ni
 **First comment (both languages):**
 
 > GitHub: https://github.com/Ayberkone/nightlane
-> Try it in 30 seconds, no API key needed: `pipx install nightlane && autopilot demo`
+> Try it in 30 seconds, no API key needed: `pipx install nightlane && nightlane demo`
 
 ---
 

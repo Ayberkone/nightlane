@@ -1,14 +1,14 @@
-"""v3 U25: `autopilot dashboard --serve` — a real local HTTP server, read-only, token off loopback."""
+"""v3 U25: `nightlane dashboard --serve` — a real local HTTP server, read-only, token off loopback."""
 import datetime as dt, http.client, json, os, queue, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from autopilot import cli, dashboard_serve as ds  # noqa: E402
+from nightlane import cli, dashboard_serve as ds  # noqa: E402
 
-ENV = {'AUTOPILOT_CONFIG': '/dev/null', 'AUTOPILOT_NO_NOTIFY': '1', 'AUTOPILOT_DRY_SPAWN': '1',
-       'AUTOPILOT_SUP_NO_DAEMON': '1', 'AUTOPILOT_DASHBOARD_TOKEN': ''}
+ENV = {'NIGHTLANE_CONFIG': '/dev/null', 'NIGHTLANE_NO_NOTIFY': '1', 'NIGHTLANE_DRY_SPAWN': '1',
+       'NIGHTLANE_SUP_NO_DAEMON': '1', 'NIGHTLANE_DASHBOARD_TOKEN': ''}
 
 
 def iso(t):
@@ -23,7 +23,7 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.state = os.path.join(self.tmp, 'state')
         os.makedirs(self.state)
-        p = mock.patch.dict(os.environ, dict(ENV, AUTOPILOT_STATE_DIR=self.state))
+        p = mock.patch.dict(os.environ, dict(ENV, NIGHTLANE_STATE_DIR=self.state))
         p.start()
         self.addCleanup(p.stop)
         self.lane('night-lane')
@@ -202,11 +202,11 @@ class Cli(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.env = dict(os.environ, **ENV, HOME=self.tmp, AUTOPILOT_STATE_DIR=os.path.join(self.tmp, 's'),
+        self.env = dict(os.environ, **ENV, HOME=self.tmp, NIGHTLANE_STATE_DIR=os.path.join(self.tmp, 's'),
                         PYTHONPATH=ROOT)
 
     def serve(self, *args, want=2, until=''):
-        p = subprocess.Popen([sys.executable, '-m', 'autopilot', 'dashboard', '--serve', '--port', '0', '--quiet', *args],
+        p = subprocess.Popen([sys.executable, '-m', 'nightlane', 'dashboard', '--serve', '--port', '0', '--quiet', *args],
                              env=self.env, cwd=self.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
         def stop():
@@ -266,19 +266,19 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.get(local + '?token=' + tok)[0], 303)
 
     def test_env_token(self):
-        self.env['AUTOPILOT_DASHBOARD_TOKEN'] = 'from-env'
+        self.env['NIGHTLANE_DASHBOARD_TOKEN'] = 'from-env'
         _, lines = self.serve()
         self.assertTrue(lines[1].endswith('?token=from-env'))
 
     def test_bad_port(self):
-        r = subprocess.run([sys.executable, '-m', 'autopilot', 'dashboard', '--serve', '--port', '70000'],
+        r = subprocess.run([sys.executable, '-m', 'nightlane', 'dashboard', '--serve', '--port', '70000'],
                            env=self.env, cwd=self.tmp, capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 2)
         self.assertIn('--port must be 0-65535', r.stderr)
         with socket.socket() as busy:  # a port already taken → a clear error, rc 2
             busy.bind(('127.0.0.1', 0))
             busy.listen(1)
-            r = subprocess.run([sys.executable, '-m', 'autopilot', 'dashboard', '--serve', '--port',
+            r = subprocess.run([sys.executable, '-m', 'nightlane', 'dashboard', '--serve', '--port',
                                 str(busy.getsockname()[1])], env=self.env, cwd=self.tmp, capture_output=True,
                                text=True, timeout=30)
         self.assertEqual(r.returncode, 2)
@@ -288,14 +288,14 @@ class Cli(unittest.TestCase):
         self.assertIn('dashboard --serve', cli.USAGE)
         with open(os.path.join(ROOT, 'docs', 'reference', 'dashboard.md')) as f:
             d = f.read()
-        for s in ('--serve', 'HttpOnly', 'Tailscale', '405', 'AUTOPILOT_DASHBOARD_TOKEN'):
+        for s in ('--serve', 'HttpOnly', 'Tailscale', '405', 'NIGHTLANE_DASHBOARD_TOKEN'):
             self.assertIn(s, d)
         with open(os.path.join(ROOT, 'docs', 'reference', 'configuration.md')) as f:
-            self.assertIn('AUTOPILOT_DASHBOARD_TOKEN', f.read())
+            self.assertIn('NIGHTLANE_DASHBOARD_TOKEN', f.read())
 
     def test_static_dashboard_unchanged(self):
-        r = subprocess.run([sys.executable, '-m', 'autopilot', 'dashboard'], env=dict(
-            self.env, AUTOPILOT_DASHBOARD_DIR=os.path.join(self.tmp, 'd')), cwd=self.tmp, capture_output=True,
+        r = subprocess.run([sys.executable, '-m', 'nightlane', 'dashboard'], env=dict(
+            self.env, NIGHTLANE_DASHBOARD_DIR=os.path.join(self.tmp, 'd')), cwd=self.tmp, capture_output=True,
             text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(r.stdout.strip().endswith('index.html'))

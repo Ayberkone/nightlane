@@ -1,14 +1,14 @@
-"""U9: goal-file conventions — autopilot/goalfile.py parser, its use by autopilot.py counts and by the supervisor's
+"""U9: goal-file conventions — nightlane/goalfile.py parser, its use by nightlane.py counts and by the supervisor's
 restart / chain decision (BLOCKED units are not 'open work')."""
 import os, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, HERE)
-from autopilot import goalfile as gf  # noqa: E402
-from autopilot import core as ap  # noqa: E402
-import test_autopilot_supervisor as base  # noqa: E402
-from autopilot import supervisor as sup  # noqa: E402
+from nightlane import goalfile as gf  # noqa: E402
+from nightlane import core as ap  # noqa: E402
+import test_nightlane_supervisor as base  # noqa: E402
+from nightlane import supervisor as sup  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _w  # noqa: E402
 
@@ -152,7 +152,7 @@ class Progress(unittest.TestCase):
 
 
 class HookCounts(unittest.TestCase):
-    def test_autopilot_counts_go_through_goalfile(self):
+    def test_nightlane_counts_go_through_goalfile(self):
         d = tempfile.mkdtemp()
         g = os.path.join(d, 'g.md'); _w(g, GOAL)
         p = os.path.join(d, 'p.md'); _w(p, PROGRESS)
@@ -171,25 +171,25 @@ class SupervisorBlocked(unittest.TestCase):
     del _n
 
     def test_budget_end_with_only_owner_blocked_units_is_not_restarted(self):
-        goal = self.mkgoal('AUTOPILOT-blk.md', '- [x] U1 a done: abcdef1\n- [ ] U2 b\n  - BLOCKED(owner): which key?\n')
-        self.sup('queue', 'LANE', self.mkgoal('AUTOPILOT-two.md', '- [ ] z\n'))
+        goal = self.mkgoal('NIGHTLANE-blk.md', '- [x] U1 a done: abcdef1\n- [ ] U2 b\n  - BLOCKED(owner): which key?\n')
+        self.sup('queue', 'LANE', self.mkgoal('NIGHTLANE-two.md', '- [ ] z\n'))
         self.start(goal, '--max-cycles', '1'); self.sup('tick')
-        self.finish('AUTOPILOT: CONTINUE'); self.sup('tick')
+        self.finish('NIGHTLANE: CONTINUE'); self.sup('tick')
         c = self.calls()
-        self.assertNotIn('AUTOPILOT-blk.md --until', c)   # no budget restart
-        self.assertNotIn('AUTOPILOT-two.md', c)           # chain held
+        self.assertNotIn('NIGHTLANE-blk.md --until', c)   # no budget restart
+        self.assertNotIn('NIGHTLANE-two.md', c)           # chain held
         self.assertIn('BLOCKED units waiting on the owner', self.suplog())
         self.assertIn('U2: which key?', self.suplog())
 
     def test_done_with_only_blocked_units_asks_the_owner_not_open_units(self):
-        goal = self.mkgoal('AUTOPILOT-blk.md', '- [ ] U1 a\n  - BLOCKED(owner): pick a name\n')
+        goal = self.mkgoal('NIGHTLANE-blk.md', '- [ ] U1 a\n  - BLOCKED(owner): pick a name\n')
         self.start(goal); self.finish(); self.sup('tick')
         log = self.suplog()
         self.assertIn('U1: pick a name', log)
         self.assertNotIn('open units', log)
 
     def test_dep_blocked_on_open_unit_still_counts_as_open(self):
-        self.assertEqual(sup.open_units(self.mkgoal('AUTOPILOT-d.md', '- [ ] U1 a\n- [ ] U2 b\n  - BLOCKED(dep:U1)\n')), 2)
+        self.assertEqual(sup.open_units(self.mkgoal('NIGHTLANE-d.md', '- [ ] U1 a\n- [ ] U2 b\n  - BLOCKED(dep:U1)\n')), 2)
 
 
 if __name__ == '__main__':

@@ -8,7 +8,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
-from autopilot import agents, core, dashboard_data, goalfile, headless, report, run  # noqa: E402
+from nightlane import agents, core, dashboard_data, goalfile, headless, report, run  # noqa: E402
 from test_headless import Base, write  # noqa: E402
 
 # codex exec --json: a step may commit + tick + write progress; prints JSONL events; `limit` / `blocked` = error event
@@ -34,11 +34,11 @@ subprocess.run(["git", "add", "-A"], check=True)
 subprocess.run(["git", "commit", "-qm", f"codex {n}"], check=True)
 open(goal[:-3] + "-PROGRESS.md", "a").write(f"### codex {n}\nResult: x\n**Next:** c{n}\n")
 print(json.dumps({"type": "item.completed", "item": {"type": "agent_message",
-                  "text": step.get("result", "did a unit\nAUTOPILOT: CONTINUE")}}))
+                  "text": step.get("result", "did a unit\nNIGHTLANE: CONTINUE")}}))
 print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 70, "cached_input_tokens": 5, "output_tokens": 7}}))
 '''
 WORK = {'commit': True, 'tick': True, 'next': 'more'}
-DONE = dict(WORK, result='all done\nAUTOPILOT: DONE')
+DONE = dict(WORK, result='all done\nNIGHTLANE: DONE')
 
 
 def limit_reply(secs):
@@ -52,7 +52,7 @@ class Fallback(Base):
         write(self.codex, FAKE_CODEX)
         self.cplan = os.path.join(self.state, 'codex.json')
         os.environ['CODEX_PLAN'] = self.cplan
-        os.environ['AUTOPILOT_CODEX_CMD'] = f'{sys.executable} {self.codex}'
+        os.environ['NIGHTLANE_CODEX_CMD'] = f'{sys.executable} {self.codex}'
 
     def codex_steps(self, *steps):
         write(self.cplan, json.dumps(list(steps)))
@@ -90,7 +90,7 @@ class Fallback(Base):
 
     def test_fallback_keeps_the_cycles_while_the_limit_lasts(self):
         self.steps(limit_reply(3600), DONE)
-        self.codex_steps({}, {}, {'result': 'finished\nAUTOPILOT: DONE'})
+        self.codex_steps({}, {}, {'result': 'finished\nNIGHTLANE: DONE'})
         rc, out, st = self.run_lane('--fallback-agent', 'codex')
         self.assertEqual(st['finished_reason'], 'model reported DONE')
         self.assertEqual([c['agent'] for c in st['cycles']], ['codex'] * 3)
@@ -159,8 +159,8 @@ class ModelTag(Base):
         self.assertIsNone(goalfile.next_unit(goalfile.parse_goal_text('- [x] U1 a\n')))
 
 
-# These tests run `autopilot run` against this repo's own checkout, which may be on main (CI).
-@mock.patch.dict(os.environ, {'AUTOPILOT_PROTECTED_BRANCHES': 'none'})
+# These tests run `nightlane run` against this repo's own checkout, which may be on main (CI).
+@mock.patch.dict(os.environ, {'NIGHTLANE_PROTECTED_BRANCHES': 'none'})
 class RunFlags(unittest.TestCase):
     def ns(self, **kw):
         base = dict(goal='g.md', until=None, for_=None, max_cycles=5, max_agents=3, model=None, permission_mode=None,
@@ -178,7 +178,7 @@ class RunFlags(unittest.TestCase):
 
     def test_tab_backend_refuses_a_fallback(self):
         out = io.StringIO()
-        with mock.patch.dict(os.environ, AUTOPILOT_CONFIG=os.devnull):
+        with mock.patch.dict(os.environ, NIGHTLANE_CONFIG=os.devnull):
             rc = run.cli(['README.md', '--backend', 'tmux', '--fallback-agent', 'codex', '--dry-run'], out=out)
         self.assertEqual(rc, 2)
         self.assertIn('only with --backend headless', out.getvalue())

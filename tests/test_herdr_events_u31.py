@@ -8,8 +8,8 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from autopilot import supervisor as sup  # noqa: E402
-from autopilot.backends.herdr import HerdrBackend  # noqa: E402
+from nightlane import supervisor as sup  # noqa: E402
+from nightlane.backends.herdr import HerdrBackend  # noqa: E402
 
 PLUGIN = os.path.join(ROOT, 'integrations', 'herdr')
 spec = importlib.util.spec_from_file_location('herdr_launcher_u31', os.path.join(PLUGIN, 'launcher.py'))
@@ -133,7 +133,7 @@ class SupBase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.state, True)
 
     def lane(self, s, **kw):
-        st = {'status': 'running', 'goal': '/r/AUTOPILOT-a.md', 'cycle': 3, 'heartbeat': time.time(),
+        st = {'status': 'running', 'goal': '/r/NIGHTLANE-a.md', 'cycle': 3, 'heartbeat': time.time(),
               'deadline': (sup.dt.datetime.now() + sup.dt.timedelta(hours=2)).isoformat(timespec='seconds')}
         st.update(kw)
         with open(os.path.join(self.state, f'{s}.json'), 'w') as f:
@@ -169,7 +169,7 @@ class KickAndWait(SupBase):
 
     def test_cli_kick_writes_and_does_not_start_a_daemon_here(self):
         self.lane('w1:p1', backend='herdr', workspace='w1:p1')
-        with mock.patch.dict(os.environ, {'AUTOPILOT_SUP_NO_DAEMON': '1'}):
+        with mock.patch.dict(os.environ, {'NIGHTLANE_SUP_NO_DAEMON': '1'}):
             self.assertEqual(sup.cli(['kick', 'w1:p1', 'idle']), 0)
         self.assertTrue(os.path.exists(sup.KICK))
 
@@ -223,7 +223,7 @@ class KickAndWait(SupBase):
             def watch(self, panes, timeout, stop):
                 return None
         c = Clock()
-        with mock.patch('autopilot.backends.herdr.HerdrBackend', FakeHerdr):
+        with mock.patch('nightlane.backends.herdr.HerdrBackend', FakeHerdr):
             sup.wait_next(c.t, now=c.now, sleep=c.sleep)
         self.assertEqual(made, ['/s/h.sock'])
 
@@ -239,7 +239,7 @@ class BlockedAtOnce(SupBase):
     def test_a_blocked_herdr_lane_is_alerted_inside_the_quiet_window(self):
         st = self.lane('w1:p1', backend='herdr', workspace='w1:p1')
         m, r, n = self.act(st, 'input')
-        self.assertEqual(m.get('alerts'), ['input:AUTOPILOT-a.md:3'])
+        self.assertEqual(m.get('alerts'), ['input:NIGHTLANE-a.md:3'])
         self.assertNotIn('wake', m)
         n.assert_called_once()
         r.assert_called_once_with('w1:p1', 'w1:p1')
@@ -260,7 +260,7 @@ class PluginEvent(unittest.TestCase):
         def runner(cmd, **kw):
             calls.append(cmd)
             return subprocess.CompletedProcess(cmd, 0, '', '')
-        e = {'AUTOPILOT_BIN': 'ap', 'HERDR_PLUGIN_EVENT': 'pane.agent_status_changed'}
+        e = {'NIGHTLANE_BIN': 'ap', 'HERDR_PLUGIN_EVENT': 'pane.agent_status_changed'}
         if payload is not None:
             e['HERDR_PLUGIN_EVENT_JSON'] = payload if isinstance(payload, str) else json.dumps(payload)
         e.update(env)
@@ -284,7 +284,7 @@ class PluginEvent(unittest.TestCase):
     def test_a_failing_cli_still_exits_zero(self):
         def boom(cmd, **kw):
             raise OSError('nope')
-        e = {'AUTOPILOT_BIN': 'ap', 'HERDR_PLUGIN_EVENT_JSON': json.dumps(ev('w1:p1', 'blocked'))}
+        e = {'NIGHTLANE_BIN': 'ap', 'HERDR_PLUGIN_EVENT_JSON': json.dumps(ev('w1:p1', 'blocked'))}
         self.assertEqual(L.main(['event'], env=e, runner=boom), 0)
 
     @unittest.skipUnless(tomllib, 'the manifest needs tomllib (Python 3.11+)')
@@ -307,13 +307,13 @@ class RealHerdrEvents(unittest.TestCase):
         os.makedirs(home)
         os.makedirs(cfg)
         cls.kicks = os.path.join(cls.tmp, 'kicks.log')
-        fake = os.path.join(cls.tmp, 'fake-autopilot')
+        fake = os.path.join(cls.tmp, 'fake-nightlane')
         with open(fake, 'w') as f:
             f.write(f'#!/bin/sh\necho "$*" >> {cls.kicks}\n')
         os.chmod(fake, 0o755)
         cls.sock = os.path.join(cls.tmp, 'h.sock')
         cls.env = dict(os.environ, HOME=home, HERDR_HOME=cfg, HERDR_CONFIG_PATH=os.path.join(cfg, 'config.toml'),
-                       HERDR_SOCKET_PATH=cls.sock, AUTOPILOT_BIN=fake)
+                       HERDR_SOCKET_PATH=cls.sock, NIGHTLANE_BIN=fake)
         for k in ('HERDR_ENV', 'HERDR_PANE_ID', 'HERDR_SESSION', 'HERDR_WORKSPACE_ID', 'HERDR_TAB_ID'):
             cls.env.pop(k, None)
         assert not cls.sock.startswith(os.path.expanduser('~'))
@@ -349,7 +349,7 @@ class RealHerdrEvents(unittest.TestCase):
     def report(self, state, delay=0.0):
         def go():
             time.sleep(delay)
-            self.b.request('pane.report_agent', {'pane_id': self.pane, 'source': 'autopilot-test', 'agent': 'claude',
+            self.b.request('pane.report_agent', {'pane_id': self.pane, 'source': 'nightlane-test', 'agent': 'claude',
                                                  'state': state})
         threading.Thread(target=go, daemon=True).start()
 
@@ -360,7 +360,7 @@ class RealHerdrEvents(unittest.TestCase):
         t0 = time.monotonic()
         self.assertEqual(self.b.watch([self.pane], timeout=10), (self.pane, 'blocked'))
         self.assertLess(time.monotonic() - t0, 5)
-        for _ in range(100):  # the [[events]] hook runs launcher.py event → `<autopilot> supervisor kick <pane> blocked`
+        for _ in range(100):  # the [[events]] hook runs launcher.py event → `<nightlane> supervisor kick <pane> blocked`
             if os.path.exists(self.kicks):
                 with open(self.kicks) as f:
                     if 'blocked' in f.read():

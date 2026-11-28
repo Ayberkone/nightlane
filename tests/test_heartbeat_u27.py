@@ -1,6 +1,6 @@
 """v3 U27: watchdog/heartbeat hardening — the headless runner beats while it waits out a usage limit (and while it
 is paused, retrying, or running an agent), and a live pid only counts as a live runner with a fresh beat: a stale
-beat on a pid that is not an autopilot runner is pid reuse after a reboot, so the watchdog restarts the lane."""
+beat on a pid that is not an nightlane runner is pid reuse after a reboot, so the watchdog restarts the lane."""
 import io, os, subprocess, sys, time, unittest
 from unittest import mock
 
@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from test_headless import Base, WORK  # noqa: E402
 from test_linux_parity import WatchdogBase, dead_pid  # noqa: E402
-from autopilot import core, doctor, headless, run, supervisor  # noqa: E402
+from nightlane import core, doctor, headless, run, supervisor  # noqa: E402
 from _fsutil import _r  # noqa: E402
 
 
@@ -90,7 +90,7 @@ class Beats(Base):
     def test_a_real_run_with_a_limit_leaves_a_fresh_beat(self):
         reset = int(time.time()) + 1
         self.steps({'is_error': True, 'result': f'Claude AI usage limit reached|{reset}'},
-                   dict(WORK, next='U2', result='AUTOPILOT: DONE'), {})
+                   dict(WORK, next='U2', result='NIGHTLANE: DONE'), {})
         t0 = time.time()
         with mock.patch.object(headless, 'touch', wraps=headless.touch) as tw:
             rc, out, st = self.run_lane()
@@ -142,25 +142,25 @@ class State(unittest.TestCase):
         self.assertEqual(headless.runner_state({'runner_pid': pid, 'heartbeat': int(time.time())}, 'x', at, 240),
                          'dead')
 
-    def test_stale_beat_on_an_autopilot_runner_is_hung_not_dead(self):
-        pid = self.spawn('-m', 'autopilot', 'headless', 'goal.md')
+    def test_stale_beat_on_an_nightlane_runner_is_hung_not_dead(self):
+        pid = self.spawn('-m', 'nightlane', 'headless', 'goal.md')
         at = time.time() + 10_000
         self.assertEqual(headless.runner_state({'runner_pid': pid, 'heartbeat': 0}, 'x', at, 240), 'hung')
 
     def test_the_default_stale_window_is_twice_the_grace(self):
-        with mock.patch.dict(os.environ, {'AUTOPILOT_SUP_WATCHDOG_GRACE': '50'}):
+        with mock.patch.dict(os.environ, {'NIGHTLANE_SUP_WATCHDOG_GRACE': '50'}):
             self.assertEqual(headless.stale_after(), 100)
         pid = self.spawn('unrelated')
         now = time.time()
-        with mock.patch.dict(os.environ, {'AUTOPILOT_SUP_WATCHDOG_GRACE': '50'}):
+        with mock.patch.dict(os.environ, {'NIGHTLANE_SUP_WATCHDOG_GRACE': '50'}):
             self.assertEqual(headless.runner_state({'runner_pid': pid, 'heartbeat': now - 90}, 'x', now), 'alive')
             self.assertEqual(headless.runner_state({'runner_pid': pid, 'heartbeat': now - 110}, 'x', now), 'dead')
 
     def test_looks_like_runner(self):
-        self.assertTrue(headless.looks_like_runner('/usr/bin/python3 -m autopilot headless /r/g.md --max-cycles 5'))
-        self.assertTrue(headless.looks_like_runner('/home/u/.local/bin/autopilot run g.md --foreground'))
+        self.assertTrue(headless.looks_like_runner('/usr/bin/python3 -m nightlane headless /r/g.md --max-cycles 5'))
+        self.assertTrue(headless.looks_like_runner('/home/u/.local/bin/nightlane run g.md --foreground'))
         self.assertFalse(headless.looks_like_runner('/usr/sbin/sshd -D'))
-        self.assertFalse(headless.looks_like_runner('autopilot supervisor run'))
+        self.assertFalse(headless.looks_like_runner('nightlane supervisor run'))
         self.assertFalse(headless.looks_like_runner(None))
 
     def test_cmdline_is_failure_tolerant(self):
@@ -205,8 +205,8 @@ class Watchdog(WatchdogBase):
         headless.touch(self.s)
         self.assertIsNone(supervisor.watchdog(self.s, st, {}, time.time()))
 
-    def test_a_silent_autopilot_runner_is_hung_and_logged_once(self):
-        pid = self.spawn('-m', 'autopilot', 'headless', self.goal)
+    def test_a_silent_nightlane_runner_is_hung_and_logged_once(self):
+        pid = self.spawn('-m', 'nightlane', 'headless', self.goal)
         st = self.lane(runner_pid=pid, heartbeat=int(self.at - 3600))
         m = {}
         self.assertEqual(supervisor.watchdog(self.s, st, m, self.at), 'hung')
@@ -246,7 +246,7 @@ class Refusals(Base):
         return p.pid
 
     def test_start_refuses_over_a_hung_runner(self):
-        self.old_lane('-m', 'autopilot', 'headless', self.goal, beat=0)
+        self.old_lane('-m', 'nightlane', 'headless', self.goal, beat=0)
         with mock.patch('sys.stderr', io.StringIO()) as err:
             rc, _out, _st = self.run_lane()
         self.assertEqual(rc, 1)
@@ -254,7 +254,7 @@ class Refusals(Base):
 
     def test_start_continues_over_a_reused_pid(self):
         self.old_lane('unrelated', beat=0)
-        self.steps(dict(WORK, next='U2', result='AUTOPILOT: DONE'), {})
+        self.steps(dict(WORK, next='U2', result='NIGHTLANE: DONE'), {})
         rc, out, st = self.run_lane()
         self.assertEqual(rc, 0, out)
         self.assertIn('continuing lane', out)
@@ -262,7 +262,7 @@ class Refusals(Base):
 
     def test_run_refuses_over_a_live_runner_but_not_a_reused_pid(self):
         a = mock.Mock(foreground=False)
-        self.old_lane('-m', 'autopilot', 'headless', self.goal, beat=int(time.time()))
+        self.old_lane('-m', 'nightlane', 'headless', self.goal, beat=int(time.time()))
         out = io.StringIO()
         self.assertEqual(run.run_headless(a, self.goal, self.repo, out), 1)
         self.assertIn('already running', out.getvalue())
@@ -273,7 +273,7 @@ class Refusals(Base):
 
     def test_doctor_warns_on_a_hung_runner_and_fails_on_a_reused_pid(self):
         with mock.patch.object(supervisor, 'lanes', side_effect=lambda: [(self.s, core.load(self.s))]):
-            self.old_lane('-m', 'autopilot', 'headless', self.goal, beat=0)
+            self.old_lane('-m', 'nightlane', 'headless', self.goal, beat=0)
             r = doctor.c_headless()
             self.assertEqual(r['status'], doctor.WARN)
             self.assertIn('stale heartbeat', r['detail'])

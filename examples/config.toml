@@ -1,21 +1,21 @@
-# ~/.autopilot/config.toml — optional. Every key is an AUTOPILOT_* environment variable,
+# ~/.nightlane/config.toml — optional. Every key is an NIGHTLANE_* environment variable,
 # lower-case, without the prefix. A set environment variable always wins over this file.
 
-# lang = "en"                         # AUTOPILOT_LANG: en (default) or tr
-# state_dir = "~/.autopilot/state"    # AUTOPILOT_STATE_DIR
-# dashboard_dir = "~/.autopilot/dashboard"
+# lang = "en"                         # NIGHTLANE_LANG: en (default) or tr
+# state_dir = "~/.nightlane/state"    # NIGHTLANE_STATE_DIR
+# dashboard_dir = "~/.nightlane/dashboard"
 # goal_dir = ".claude/plans/active"   # where the overnight nudge says to write goals
 # cmux_sidebar = true                 # status pill and progress bar in the cmux sidebar
-# backend = "tmux"                    # AUTOPILOT_BACKEND: cmux | herdr | tmux (default: auto-detect, cmux first)
-# tmux_socket = "/tmp/tmux-501/default"  # AUTOPILOT_TMUX_SOCKET (-S); or tmux_server = "name" (-L)
-# herdr_socket = "~/.config/herdr/herdr.sock"  # AUTOPILOT_HERDR_SOCKET ($HERDR_SOCKET_PATH wins inside herdr)
-# agent_cmd = "claude"                # AUTOPILOT_AGENT_CMD: what `autopilot headless` runs per cycle
+# backend = "tmux"                    # NIGHTLANE_BACKEND: cmux | herdr | tmux (default: auto-detect, cmux first)
+# tmux_socket = "/tmp/tmux-501/default"  # NIGHTLANE_TMUX_SOCKET (-S); or tmux_server = "name" (-L)
+# herdr_socket = "~/.config/herdr/herdr.sock"  # NIGHTLANE_HERDR_SOCKET ($HERDR_SOCKET_PATH wins inside herdr)
+# agent_cmd = "claude"                # NIGHTLANE_AGENT_CMD: what `nightlane headless` runs per cycle
 
-# [headless]                          # AUTOPILOT_HEADLESS_*
+# [headless]                          # NIGHTLANE_HEADLESS_*
 # timeout = 7200                      # max seconds for one cycle's agent process
 # retry_wait = 60                     # seconds between retries of a failed run
 
-# [notify]                            # every message goes to every channel set here; test with `autopilot notify`
+# [notify]                            # every message goes to every channel set here; test with `nightlane notify`
 # ntfy = "a-long-random-topic"        # ntfy.sh topic, or a full URL for a self-hosted server
 # ntfy_token = "tk_..."               # optional bearer token
 # webhook = "https://hooks.slack.com/services/..."   # Slack/Discord-compatible; one URL or a list
@@ -23,7 +23,7 @@
 # desktop = true                      # osascript (macOS) / notify-send (Linux)
 # telegram_env = "~/.claude/secrets/telegram.env"    # file with TG_BOT_TOKEN and TG_CHAT_ID
 
-# [sup]                               # the supervisor (AUTOPILOT_SUP_*)
+# [sup]                               # the supervisor (NIGHTLANE_SUP_*)
 # interval = 60                       # tick seconds
 # silent = 3000                       # a running lane silent this long gets its tab inspected
 # backoff = 180                       # base of the exponential backoff between resumes

@@ -1,15 +1,15 @@
-"""U12: morning report — `autopilot.py report`, autopilot/report.py, and the supervisor's one-shot Telegram send."""
+"""U12: morning report — `nightlane.py report`, nightlane/report.py, and the supervisor's one-shot Telegram send."""
 import datetime as dt, json, os, subprocess, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, HERE)
-from autopilot import report  # noqa: E402
-import test_autopilot_supervisor as base  # noqa: E402
+from nightlane import report  # noqa: E402
+import test_nightlane_supervisor as base  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _r, _rj, _w, _wj  # noqa: E402
 
-HOOK = os.path.join(HERE, '..', 'autopilot', 'core.py')
+HOOK = os.path.join(HERE, '..', 'nightlane', 'core.py')
 
 
 def iso(t):
@@ -140,7 +140,7 @@ class ReportModel(unittest.TestCase):
 
     # ---- CLI
     def cli(self, *args):
-        env = dict(os.environ, AUTOPILOT_STATE_DIR=self.state, AUTOPILOT_NO_NOTIFY='1')
+        env = dict(os.environ, NIGHTLANE_STATE_DIR=self.state, NIGHTLANE_NO_NOTIFY='1')
         env.pop('CMUX_SURFACE_ID', None); env.pop('TMUX_PANE', None); env.pop('TMUX', None); env.pop('HERDR_PANE_ID', None)
         return subprocess.run([sys.executable, HOOK, 'report', *args], capture_output=True, text=True, env=env)
 
@@ -148,11 +148,11 @@ class ReportModel(unittest.TestCase):
         self.lane('C', '- [x] U1 a\n')
         r = self.cli('--lang', 'en')
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('autopilot morning report', r.stdout)
+        self.assertIn('nightlane morning report', r.stdout)
         self.assertIn('✅ C.md — done, all 1 units closed', r.stdout)
         r = self.cli('--json', '--since', '90m')
         self.assertEqual(json.loads(r.stdout)[0]['surface'], 'C')
-        r = self.cli('--telegram')   # AUTOPILOT_NO_NOTIFY → no network, still exit 0
+        r = self.cli('--telegram')   # NIGHTLANE_NO_NOTIFY → no network, still exit 0
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.cli('--since', 'soon').returncode, 2)
 
@@ -160,7 +160,7 @@ class ReportModel(unittest.TestCase):
 class SupervisorReport(unittest.TestCase):
     def setUp(self):
         base.Supervisor.setUp(self)
-        self.goal = self.mkgoal('AUTOPILOT-one.md', '- [x] a\n- [x] b\n')
+        self.goal = self.mkgoal('NIGHTLANE-one.md', '- [x] a\n- [x] b\n')
 
     for _n in ('mkgoal', 'screen', 'sup', 'ap', 'st', 'patch', 'calls', 'lane_log', 'suplog', 'mem', 'start', 'finish'):
         locals()[_n] = getattr(base.Supervisor, _n)
@@ -176,7 +176,7 @@ class SupervisorReport(unittest.TestCase):
         text = self.reportfile()
         self.assertIsNotNone(text)
         self.assertIn('morning report', text)
-        self.assertIn('AUTOPILOT-one.md', text)
+        self.assertIn('NIGHTLANE-one.md', text)
         self.assertEqual(self.suplog().count('REPORT sent'), 1)
         self.sup('tick'); self.sup('tick')
         self.assertEqual(self.suplog().count('REPORT sent'), 1)
@@ -185,7 +185,7 @@ class SupervisorReport(unittest.TestCase):
 
     def test_not_while_another_lane_runs(self):
         self.start(); self.finish()
-        r = self.ap('start', self.mkgoal('AUTOPILOT-two.md', '- [ ] x\n'), s='OTHER')
+        r = self.ap('start', self.mkgoal('NIGHTLANE-two.md', '- [ ] x\n'), s='OTHER')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.screen('OTHER', base.BUSY)
         self.sup('tick')
@@ -193,7 +193,7 @@ class SupervisorReport(unittest.TestCase):
         self.assertNotIn('REPORT sent', self.suplog())
 
     def test_not_while_a_chain_is_queued(self):
-        nxt = self.mkgoal('AUTOPILOT-next.md', '- [ ] x\n')
+        nxt = self.mkgoal('NIGHTLANE-next.md', '- [ ] x\n')
         self.start()
         self.sup('queue', 'LANE', nxt)
         self.finish()
@@ -207,7 +207,7 @@ class SupervisorReport(unittest.TestCase):
         self.assertNotIn('REPORT sent', self.suplog())
 
     def test_settle_delay_holds_it(self):
-        self.env['AUTOPILOT_SUP_SETTLE'] = '600'
+        self.env['NIGHTLANE_SUP_SETTLE'] = '600'
         self.start(); self.finish()
         self.sup('tick')
         self.assertNotIn('REPORT sent', self.suplog())

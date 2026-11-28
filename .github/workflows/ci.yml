@@ -25,10 +25,10 @@ jobs:
           - os: ubuntu-24.04
             python: "3.9"
     env:
-      AUTOPILOT_NO_NOTIFY: "1"
-      AUTOPILOT_DRY_SPAWN: "1"
-      AUTOPILOT_SUP_NO_DAEMON: "1"
-      AUTOPILOT_CONFIG: /dev/null   # never read a developer's ~/.autopilot/config.toml
+      NIGHTLANE_NO_NOTIFY: "1"
+      NIGHTLANE_DRY_SPAWN: "1"
+      NIGHTLANE_SUP_NO_DAEMON: "1"
+      NIGHTLANE_CONFIG: /dev/null   # never read a developer's ~/.nightlane/config.toml
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -53,27 +53,27 @@ jobs:
         if: runner.os == 'Linux' && matrix.python == '3.13'
         shell: bash
         env:
-          AUTOPILOT_STATE_DIR: ${{ runner.temp }}/autopilot-state
+          NIGHTLANE_STATE_DIR: ${{ runner.temp }}/nightlane-state
         run: |
           set -euo pipefail
           export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$RUNNER_TEMP/xdg-runtime}"
           mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
-          python -m autopilot supervisor install-systemd --dir "$RUNNER_TEMP"
-          cat "$RUNNER_TEMP/autopilot-supervisor.service"
-          systemd-analyze verify --user "$RUNNER_TEMP/autopilot-supervisor.service"
+          python -m nightlane supervisor install-systemd --dir "$RUNNER_TEMP"
+          cat "$RUNNER_TEMP/nightlane-supervisor.service"
+          systemd-analyze verify --user "$RUNNER_TEMP/nightlane-supervisor.service"
       - name: plutil -lint the launchd plist
         if: runner.os == 'macOS' && matrix.python == '3.13'
         shell: bash
         env:
-          AUTOPILOT_STATE_DIR: ${{ runner.temp }}/autopilot-state
+          NIGHTLANE_STATE_DIR: ${{ runner.temp }}/nightlane-state
         run: |
           set -euo pipefail
-          python -m autopilot supervisor install-launchd --dir "$RUNNER_TEMP"
-          plutil -lint "$RUNNER_TEMP/dev.autopilot.supervisor.plist"
+          python -m nightlane supervisor install-launchd --dir "$RUNNER_TEMP"
+          plutil -lint "$RUNNER_TEMP/dev.nightlane.supervisor.plist"
 
   # Smoke test: the repo's own GitHub Action audits the example goal file (nothing ticked, so nothing to prove).
   verify:
-    name: autopilot verify (dogfood)
+    name: nightlane verify (dogfood)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

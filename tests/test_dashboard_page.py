@@ -1,4 +1,4 @@
-"""v2 U11: autopilot/dashboard_page.py — the attention-first HTML page + in-place view fragments.
+"""v2 U11: nightlane/dashboard_page.py — the attention-first HTML page + in-place view fragments.
 Run: python3 -m unittest tests/test_dashboard_page.py"""
 import importlib.util
 import json
@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
-from autopilot import dashboard_page as dp  # noqa: E402
+from nightlane import dashboard_page as dp  # noqa: E402
 from test_dashboard_data import Fixture, NOW, dd, iso  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _r  # noqa: E402
@@ -36,7 +36,7 @@ def lane(sid='S1', state='running', **kw):
 
 def att(key, kind, sev, since, msg='m', lane_='S1'):
     return {'key': key, 'kind': kind, 'severity': sev, 'lane': lane_, 'goal': lane_, 'since': since, 'age': 1,
-            'message': msg, 'command': f'CMUX_SURFACE_ID={lane_} python3 autopilot.py resume'}
+            'message': msg, 'command': f'CMUX_SURFACE_ID={lane_} python3 nightlane.py resume'}
 
 
 def model(**kw):
@@ -78,7 +78,7 @@ class EmptyStates(unittest.TestCase):
         self.assertIn('Seni bekleyen bir şey yok', page)
         self.assertIn('Nothing needs you', page)
         self.assertIn('1 hat kendi başına çalışıyor', page)
-        self.assertIn('<title>Autopilot</title>', page)
+        self.assertIn('<title>Nightlane</title>', page)
 
     def test_no_lanes_and_no_events(self):
         page = dp.page(model(hidden_lanes=7))
@@ -107,7 +107,7 @@ class Ordering(unittest.TestCase):
         page = dp.page(model(attention=items))
         pos = [page.index(f'data-key="{i["key"]}"') for i in items]
         self.assertEqual(pos, sorted(pos))
-        self.assertIn('<title>(3) Autopilot</title>', page)   # unverified is not "needs you"
+        self.assertIn('<title>(3) Nightlane</title>', page)   # unverified is not "needs you"
         self.assertIn('data-needs="3"', page)
         self.assertIn('item t-idle quiet', page)
 
@@ -229,14 +229,14 @@ class EndToEnd(Fixture):
     def test_chain_status_page_writes_the_new_page_and_views(self):
         self.lane('X', 'blocked', blocked={'ts': NOW - 5, 'error': EVIL})
         out = tempfile.mkdtemp()
-        env = dict(os.environ, AUTOPILOT_STATE_DIR=self.d, AUTOPILOT_DASHBOARD_DIR=out)
-        env.pop('AUTOPILOT_CHAINS_ROOT', None)
-        r = subprocess.run([sys.executable, os.path.join(ROOT, 'autopilot', 'chain_status_page.py'), '--all'],
+        env = dict(os.environ, NIGHTLANE_STATE_DIR=self.d, NIGHTLANE_DASHBOARD_DIR=out)
+        env.pop('NIGHTLANE_CHAINS_ROOT', None)
+        r = subprocess.run([sys.executable, os.path.join(ROOT, 'nightlane', 'chain_status_page.py'), '--all'],
                            env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         page = _r(os.path.join(out, 'index.html'))
         self.assertIn('id="inbox"', page); self.assertIn('data-key="X:blocked:"', page)
-        self.assertIn('<title>(1) Autopilot</title>', page)
+        self.assertIn('<title>(1) Nightlane</title>', page)
         self.assertNotIn(EVIL, page)
         js = _r(os.path.join(out, 'status.js')).splitlines()
         self.assertTrue(js[0].startswith('window.__AP=') and js[1].startswith('window.__APV='))

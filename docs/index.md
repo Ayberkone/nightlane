@@ -1,25 +1,25 @@
-# autopilot docs
+# nightlane docs
 
 Run coding agents overnight and keep only the progress git can prove. Start with the [README](../README.md) for the pitch, the install and the 30-second demo.
 
 ## Start here
 
-- [README](../README.md): install, `autopilot demo`, a real lane in 5 minutes
+- [README](../README.md): install, `nightlane demo`, a real lane in 5 minutes
 - [How it works](how-it-works.md): lanes and cycles, the supervisor, VERIFIED vs CLAIMED, what breaks overnight
 
 ## Reference
 
 | Page | What's in it |
 |---|---|
-| [CLI](reference/cli.md) | Every `autopilot` command and flag, including [`verify`](reference/cli.md#verify), the proof auditor for any repo |
+| [CLI](reference/cli.md) | Every `nightlane` command and flag, including [`verify`](reference/cli.md#verify), the proof auditor for any repo |
 | [Backends](reference/backends.md) | herdr, tmux, cmux and headless: detection, lane ids, busy/draft checks, the status pill |
-| [Hooks](reference/hooks.md) | The Claude Code hooks autopilot wires and what each one does |
-| [Configuration](reference/configuration.md) | `~/.autopilot/config.toml` and every `AUTOPILOT_*` variable |
+| [Hooks](reference/hooks.md) | The Claude Code hooks nightlane wires and what each one does |
+| [Configuration](reference/configuration.md) | `~/.nightlane/config.toml` and every `NIGHTLANE_*` variable |
 | [Goal file](reference/goal-file.md) | Unit ids, `after:` deps, `verify:`, `BLOCKED(owner)`, `done: <sha>`, the PROGRESS format |
-| [Claude Code plugin](reference/claude-plugin.md) | Install from the marketplace, the four `/autopilot:*` skills, how its hooks and `autopilot init`'s live together |
+| [Claude Code plugin](reference/claude-plugin.md) | Install from the marketplace, the four `/nightlane:*` skills, how its hooks and `nightlane init`'s live together |
 | [herdr plugin](reference/herdr-plugin.md) | `herdr plugin install`, the run/status/report/verify popups, key bindings, the awesome-herdr draft |
-| [GitHub Action](reference/github-action.md) | `autopilot verify` in CI: inputs, outputs, the job-summary table, posting a PR comment, `fetch-depth: 0` |
-| [MCP server](reference/mcp.md) | `autopilot mcp`: status, report, verify, pause, resume and queue tools for Claude Code, Cursor, Codex, Gemini and any MCP client |
+| [GitHub Action](reference/github-action.md) | `nightlane verify` in CI: inputs, outputs, the job-summary table, posting a PR comment, `fetch-depth: 0` |
+| [MCP server](reference/mcp.md) | `nightlane mcp`: status, report, verify, pause, resume and queue tools for Claude Code, Cursor, Codex, Gemini and any MCP client |
 | [Safety](reference/safety.md) | Permission modes per agent, the never-push guard (`--allow-push`), git-level backstops |
 | [Sandbox](reference/sandbox.md) | The `Dockerfile` and dev container, when `bypassPermissions` is acceptable, protected branches (`--allow-protected`) |
 | [Dashboard](reference/dashboard.md) | The offline HTML page: inbox, lanes, timeline, meters |

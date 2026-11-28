@@ -1,4 +1,4 @@
-"""v3 U9c: `autopilot doctor` — each check's ok / warn / fail with a fix hint, read-only, exit code, CLI + JSON."""
+"""v3 U9c: `nightlane doctor` — each check's ok / warn / fail with a fix hint, read-only, exit code, CLI + JSON."""
 import io, json, os, shutil, subprocess, sys, tempfile, time, unittest
 from datetime import datetime, timedelta
 from unittest import mock
@@ -6,12 +6,12 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from autopilot import cli as apcli, core, doctor, init, supervisor  # noqa: E402
+from nightlane import cli as apcli, core, doctor, init, supervisor  # noqa: E402
 
 TERM_VARS = ('CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV',
-             'AUTOPILOT_LANE', 'AUTOPILOT_BACKEND', 'AUTOPILOT_AGENT_CMD', 'AUTOPILOT_TELEGRAM_ENV', 'HERDR_SOCKET_PATH',
-             'AUTOPILOT_NOTIFY_NTFY', 'AUTOPILOT_NOTIFY_WEBHOOK', 'AUTOPILOT_NOTIFY_DESKTOP',
-             'AUTOPILOT_NOTIFY_TELEGRAM_ENV')
+             'NIGHTLANE_LANE', 'NIGHTLANE_BACKEND', 'NIGHTLANE_AGENT_CMD', 'NIGHTLANE_TELEGRAM_ENV', 'HERDR_SOCKET_PATH',
+             'NIGHTLANE_NOTIFY_NTFY', 'NIGHTLANE_NOTIFY_WEBHOOK', 'NIGHTLANE_NOTIFY_DESKTOP',
+             'NIGHTLANE_NOTIFY_TELEGRAM_ENV')
 
 
 def snapshot(root):
@@ -32,10 +32,10 @@ class Base(unittest.TestCase):
         self.state = os.path.join(self.tmp, 'state'); os.makedirs(self.state)
         self.repo = os.path.join(self.tmp, 'repo'); os.makedirs(self.repo)
         self.bin = os.path.join(self.tmp, 'bin'); os.makedirs(self.bin)
-        envp = mock.patch.dict(os.environ, HOME=self.home, AUTOPILOT_STATE_DIR=self.state, AUTOPILOT_DRY_SPAWN='1',
-                               AUTOPILOT_SUP_NO_DAEMON='1', AUTOPILOT_CONFIG=os.devnull)
+        envp = mock.patch.dict(os.environ, HOME=self.home, NIGHTLANE_STATE_DIR=self.state, NIGHTLANE_DRY_SPAWN='1',
+                               NIGHTLANE_SUP_NO_DAEMON='1', NIGHTLANE_CONFIG=os.devnull)
         envp.start(); self.addCleanup(envp.stop)
-        for k in TERM_VARS + ('AUTOPILOT_NO_NOTIFY',):
+        for k in TERM_VARS + ('NIGHTLANE_NO_NOTIFY',):
             os.environ.pop(k, None)
         sup = os.path.join(self.state, 'supervisor')
         for p in (mock.patch.object(core, 'STATE_DIR', self.state), mock.patch.object(supervisor, 'SUP_DIR', sup),
@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
     def which(self, *have):
         return lambda exe: f'/fake/bin/{exe}' if exe in have else None
 
-    def wire(self, subs=None, prefix='autopilot', where=None):
+    def wire(self, subs=None, prefix='nightlane', where=None):
         subs = subs or [sub for _e, _m, sub, _t in init.HOOKS]
         evs = {sub: ev for ev, _m, sub, _t in init.HOOKS}
         hooks = {}
@@ -60,7 +60,7 @@ class Base(unittest.TestCase):
             json.dump({'hooks': hooks}, f)
 
     def lane(self, lane, **kw):
-        st = {'status': 'running', 'goal': os.path.join(self.repo, 'AUTOPILOT-x.md'), 'cycle': 3,
+        st = {'status': 'running', 'goal': os.path.join(self.repo, 'NIGHTLANE-x.md'), 'cycle': 3,
               'deadline': (datetime.now() + timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%S')}
         st.update(kw)
         with open(os.path.join(self.state, f'{lane}.json'), 'w') as f:
@@ -86,11 +86,11 @@ class Checks(Base):
     def test_agent(self):
         r = doctor.c_agent(self.which())
         self.assertEqual(r['status'], doctor.FAIL)
-        self.assertIn('AUTOPILOT_AGENT_CMD', r['fix'])
+        self.assertIn('NIGHTLANE_AGENT_CMD', r['fix'])
         r = doctor.c_agent(self.which('claude', 'codex'))
         self.assertEqual(r['status'], doctor.OK)
         self.assertIn('codex', r['detail'])
-        os.environ['AUTOPILOT_AGENT_CMD'] = 'my-agent --flag'
+        os.environ['NIGHTLANE_AGENT_CMD'] = 'my-agent --flag'
         r = doctor.c_agent(self.which('claude'))
         self.assertEqual(r['status'], doctor.FAIL)
         self.assertIn("'my-agent'", r['fix'])
@@ -99,18 +99,18 @@ class Checks(Base):
     def test_backend(self):
         self.assertIn('headless', doctor.c_backend({}, self.which())['detail'])
         self.assertEqual(doctor.c_backend({}, self.which('tmux'))['status'], doctor.OK)
-        os.environ['AUTOPILOT_BACKEND'] = 'herdr'
+        os.environ['NIGHTLANE_BACKEND'] = 'herdr'
         r = doctor.c_backend({}, self.which('tmux'))
         self.assertEqual(r['status'], doctor.FAIL)
         self.assertIn('--backend headless', r['fix'])
         os.environ['HERDR_SOCKET_PATH'] = os.path.join(self.tmp, 'no.sock')
         self.assertEqual(doctor.c_backend({}, self.which('herdr'))['status'], doctor.WARN)
         r = doctor.c_backend({'TMUX': '/x,1,0', 'TMUX_PANE': '%1'}, self.which('herdr', 'tmux'))
-        self.assertIn('inside tmux', r['detail'])  # AUTOPILOT_BACKEND=herdr still wins the pick
+        self.assertIn('inside tmux', r['detail'])  # NIGHTLANE_BACKEND=herdr still wins the pick
 
     def test_config(self):
         p = os.path.join(self.tmp, 'c.toml')
-        os.environ['AUTOPILOT_CONFIG'] = p
+        os.environ['NIGHTLANE_CONFIG'] = p
         self.assertEqual(doctor.c_config()['status'], doctor.OK)
         with open(p, 'w') as f:
             f.write('lang = "tr"\n')
@@ -127,35 +127,35 @@ class Checks(Base):
 
 class Hooks(Base):
     def test_none_wired(self):
-        [r] = doctor.c_hooks(self.repo, self.which('autopilot'))
+        [r] = doctor.c_hooks(self.repo, self.which('nightlane'))
         self.assertEqual(r['status'], doctor.FAIL)
-        self.assertIn('autopilot init', r['fix'])
+        self.assertIn('nightlane init', r['fix'])
 
     def test_all_wired_any_scope(self):
         subs = [sub for _e, _m, sub, _t in init.HOOKS]
         self.wire(subs[:3])
         self.wire(subs[3:], where=os.path.join(self.home, '.claude', 'settings.json'))
-        [r] = doctor.c_hooks(self.repo, self.which('autopilot'))
+        [r] = doctor.c_hooks(self.repo, self.which('nightlane'))
         self.assertEqual(r['status'], doctor.OK, r)
         self.assertIn('project, user', r['detail'])
 
     def test_partial(self):
         self.wire(['hook-stop', 'hook-prompt'])
-        [r] = doctor.c_hooks(self.repo, self.which('autopilot'))
+        [r] = doctor.c_hooks(self.repo, self.which('nightlane'))
         self.assertEqual(r['status'], doctor.WARN)
         self.assertIn('hook-tool', r['detail'])
         self.wire(['hook-prompt'])
-        [r] = doctor.c_hooks(self.repo, self.which('autopilot'))
+        [r] = doctor.c_hooks(self.repo, self.which('nightlane'))
         self.assertEqual(r['status'], doctor.FAIL)  # no Stop hook = the lane ends after cycle 1
 
     def test_stale_program(self):
-        self.wire(prefix=os.path.join(self.tmp, 'gone', 'autopilot'))
-        rs = doctor.c_hooks(self.repo, self.which('autopilot'))
+        self.wire(prefix=os.path.join(self.tmp, 'gone', 'nightlane'))
+        rs = doctor.c_hooks(self.repo, self.which('nightlane'))
         self.assertEqual([r['status'] for r in rs], [doctor.OK, doctor.FAIL])
         self.assertIn('gone', rs[1]['detail'])
-        self.wire(prefix='autopilot')
-        self.assertEqual(len(doctor.c_hooks(self.repo, self.which())), 2)  # bare `autopilot` not on PATH
-        py = f'PYTHONPATH={ROOT} {sys.executable} -m autopilot'
+        self.wire(prefix='nightlane')
+        self.assertEqual(len(doctor.c_hooks(self.repo, self.which())), 2)  # bare `nightlane` not on PATH
+        py = f'PYTHONPATH={ROOT} {sys.executable} -m nightlane'
         self.wire(prefix=py)
         self.assertEqual(len(doctor.c_hooks(self.repo, self.which())), 1)  # env prefix skipped, python exists
 
@@ -163,24 +163,24 @@ class Hooks(Base):
         os.makedirs(os.path.join(self.repo, '.claude'))
         with open(os.path.join(self.repo, '.claude', 'settings.json'), 'w') as f:
             f.write('{ // comment\n}')
-        rs = doctor.c_hooks(self.repo, self.which('autopilot'))
+        rs = doctor.c_hooks(self.repo, self.which('nightlane'))
         self.assertEqual(rs[0]['status'], doctor.FAIL)
         self.assertIn('strict JSON', rs[0]['fix'])
 
     def test_after_init(self):
-        rc, _ = init.init_settings(os.path.join(self.repo, '.claude', 'settings.json'), 'autopilot')
+        rc, _ = init.init_settings(os.path.join(self.repo, '.claude', 'settings.json'), 'nightlane')
         self.assertEqual(rc, 0)
-        [r] = doctor.c_hooks(self.repo, self.which('autopilot'))
+        [r] = doctor.c_hooks(self.repo, self.which('nightlane'))
         self.assertEqual(r['status'], doctor.OK)
 
 
 class Notifier(Base):
     def test_states(self):
-        os.environ['AUTOPILOT_NO_NOTIFY'] = '1'
+        os.environ['NIGHTLANE_NO_NOTIFY'] = '1'
         self.assertEqual(doctor.c_notifier()[0]['status'], doctor.WARN)
-        del os.environ['AUTOPILOT_NO_NOTIFY']
+        del os.environ['NIGHTLANE_NO_NOTIFY']
         env = os.path.join(self.tmp, 'tg.env')
-        os.environ['AUTOPILOT_TELEGRAM_ENV'] = env
+        os.environ['NIGHTLANE_TELEGRAM_ENV'] = env
         self.assertEqual(doctor.c_notifier()[0]['status'], doctor.WARN)
         with open(env, 'w') as f:
             f.write('TG_BOT_TOKEN=secret-value\n')
@@ -246,7 +246,7 @@ class Headless(Base):
         self.assertNotIn('headless-z', r['detail'])
         self.assertNotIn('surf-1', r['detail'])
         self.assertIn('--backend headless', r['fix'])
-        self.assertIn('AUTOPILOT_LANE=headless-y-def456 autopilot stop', r['fix'])
+        self.assertIn('NIGHTLANE_LANE=headless-y-def456 nightlane stop', r['fix'])
 
 
 class Whole(Base):
@@ -254,17 +254,17 @@ class Whole(Base):
         subprocess.run(['git', 'init', '-q', self.repo], check=True)
         before = snapshot(self.tmp)
         out = io.StringIO()
-        with mock.patch.object(doctor.shutil, 'which', self.which('git', 'claude', 'autopilot')):
+        with mock.patch.object(doctor.shutil, 'which', self.which('git', 'claude', 'nightlane')):
             rc = doctor.cli([self.repo], out=out)
         self.assertEqual(rc, 1)  # no hooks wired
         text = out.getvalue()
         self.assertIn('✗ hooks', text)
-        self.assertIn('fix: run `autopilot init', text)
+        self.assertIn('fix: run `nightlane init', text)
         self.assertEqual(snapshot(self.tmp), before)
         self.wire()
         out = io.StringIO()
-        os.environ['AUTOPILOT_NO_NOTIFY'] = '1'
-        with mock.patch.object(doctor.shutil, 'which', self.which('git', 'claude', 'autopilot')):
+        os.environ['NIGHTLANE_NO_NOTIFY'] = '1'
+        with mock.patch.object(doctor.shutil, 'which', self.which('git', 'claude', 'nightlane')):
             rc = doctor.cli([self.repo, '--json'], out=out)
         self.assertEqual(rc, 0, out.getvalue())
         data = json.loads(out.getvalue())

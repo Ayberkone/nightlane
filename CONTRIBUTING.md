@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. autopilot is small on purpose, so a few rules keep it that way.
+Thanks for helping. nightlane is small on purpose, so a few rules keep it that way.
 
 ## Ground rules
 
@@ -9,7 +9,7 @@ Thanks for helping. autopilot is small on purpose, so a few rules keep it that w
 - **Every terminal/agent backend call is failure-tolerant.** A missing binary or a dead socket means "unknown", not a traceback.
 - **Back-compat:** existing env vars, state JSON (v1/v2) and the `hooks/*.py` entry points keep working. Add a shim instead of a break.
 - **Tests first** for new behaviour, and tests never depend on the wall clock: no hardcoded absolute dates that can expire. Use `now ± delta` or inject a clock.
-- Tests run in temp dirs. Set `AUTOPILOT_STATE_DIR`, `AUTOPILOT_NO_NOTIFY=1`, `AUTOPILOT_DRY_SPAWN=1`, `AUTOPILOT_SUP_NO_DAEMON=1` and `AUTOPILOT_CONFIG=/dev/null` (so your own `~/.autopilot/config.toml` is not read); never touch a real state dir or a real terminal.
+- Tests run in temp dirs. Set `NIGHTLANE_STATE_DIR`, `NIGHTLANE_NO_NOTIFY=1`, `NIGHTLANE_DRY_SPAWN=1`, `NIGHTLANE_SUP_NO_DAEMON=1` and `NIGHTLANE_CONFIG=/dev/null` (so your own `~/.nightlane/config.toml` is not read); never touch a real state dir or a real terminal.
 
 ## Running the tests
 
@@ -27,7 +27,7 @@ CI runs the suite with `-W error::ResourceWarning` and fails on any `ResourceWar
 
 On Python 3.13 CI also writes the supervisor's service files into the runner's temp dir and checks them with the OS's tools: `systemd-analyze verify --user` (ubuntu) and `plutil -lint` (macOS). If you change `systemd_unit()` or `launchd_plist()`, run `plutil -lint` on macOS; for the unit, the first CI run is the check.
 
-Any test that runs longer than 60 s fails with its name, and while it runs past that limit its thread stacks are printed to stderr (`tests/_fsutil.py`). A test that suddenly takes minutes is almost always waiting on the real clock, so inject the clock or wait for a condition instead of sleeping. On a slow machine, raise the limit with `AUTOPILOT_TEST_TIME_LIMIT=180` or turn it off with `AUTOPILOT_TEST_TIME_LIMIT=0`.
+Any test that runs longer than 60 s fails with its name, and while it runs past that limit its thread stacks are printed to stderr (`tests/_fsutil.py`). A test that suddenly takes minutes is almost always waiting on the real clock, so inject the clock or wait for a condition instead of sleeping. On a slow machine, raise the limit with `NIGHTLANE_TEST_TIME_LIMIT=180` or turn it off with `NIGHTLANE_TEST_TIME_LIMIT=0`.
 
 ## Pull requests
 

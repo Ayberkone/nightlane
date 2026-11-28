@@ -5,9 +5,9 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from autopilot import backends, core, supervisor  # noqa: E402
-from autopilot.backends.cmux import CmuxBackend  # noqa: E402
-from autopilot.backends.fake import FakeBackend  # noqa: E402
+from nightlane import backends, core, supervisor  # noqa: E402
+from nightlane.backends.cmux import CmuxBackend  # noqa: E402
+from nightlane.backends.fake import FakeBackend  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _r, _w  # noqa: E402
 
@@ -92,11 +92,11 @@ class CmuxArgv(unittest.TestCase):
         self.b.clear_status('WS')
         self.b.log_line('WS', 'g: hi', 'warning')
         self.assertEqual(self.calls(), [
-            ['set-status', 'autopilot', 'running · g', '--icon', 'bolt.fill', '--color', '#34C759', '--priority', '50',
+            ['set-status', 'nightlane', 'running · g', '--icon', 'bolt.fill', '--color', '#34C759', '--priority', '50',
              '--workspace', 'WS'],
             ['set-progress', '0.500', '--label', '1/2 units', '--workspace', 'WS'],
-            ['clear-status', 'autopilot', '--workspace', 'WS'], ['clear-progress', '--workspace', 'WS'],
-            ['log', '--level', 'warning', '--source', 'autopilot', '--workspace', 'WS', '--', 'g: hi']])
+            ['clear-status', 'nightlane', '--workspace', 'WS'], ['clear-progress', '--workspace', 'WS'],
+            ['log', '--level', 'warning', '--source', 'nightlane', '--workspace', 'WS', '--', 'g: hi']])
 
 
 class Selection(unittest.TestCase):
@@ -104,12 +104,12 @@ class Selection(unittest.TestCase):
         backends.use(None)
 
     def test_default_and_unknown_names_are_cmux(self):
-        with mock.patch.dict(os.environ, AUTOPILOT_CONFIG=os.devnull):
-            for k in ('AUTOPILOT_BACKEND', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV'):
+        with mock.patch.dict(os.environ, NIGHTLANE_CONFIG=os.devnull):
+            for k in ('NIGHTLANE_BACKEND', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV'):
                 os.environ.pop(k, None)
             self.assertEqual(backends.get().name, 'cmux')
             self.assertEqual(backends.get('no-such').name, 'cmux')
-            with mock.patch.dict(os.environ, AUTOPILOT_BACKEND='cmux'):
+            with mock.patch.dict(os.environ, NIGHTLANE_BACKEND='cmux'):
                 self.assertEqual(backends.get().name, 'cmux')
 
     def test_override_for_tests(self):
@@ -136,10 +136,10 @@ class Callers(unittest.TestCase):
 
     def test_begin_clears_then_pastes_the_start_prompt(self):
         m = {}
-        supervisor.begin('S1', m, 1_000_000, {'goal': '/g/AUTOPILOT-x.md', 'hours': 2})
+        supervisor.begin('S1', m, 1_000_000, {'goal': '/g/NIGHTLANE-x.md', 'hours': 2})
         self.assertEqual(self.f.sent()[0], ('send_text', 'S1', '/clear', True))
         self.assertEqual(self.f.sent()[1][:2], ('paste', 'S1'))
-        self.assertIn('/g/AUTOPILOT-x.md', self.f.sent()[1][2])
+        self.assertIn('/g/NIGHTLANE-x.md', self.f.sent()[1][2])
         self.assertEqual(m['pending']['tries'], 1)
 
     def test_idle_and_tab_exists_delegate(self):
@@ -174,18 +174,18 @@ class Callers(unittest.TestCase):
         self.assertEqual(m['wake'], 'x')
 
     def test_sidebar_paints_through_the_backend(self):
-        tmp = tempfile.mkdtemp(); goal = os.path.join(tmp, 'AUTOPILOT-x.md')
+        tmp = tempfile.mkdtemp(); goal = os.path.join(tmp, 'NIGHTLANE-x.md')
         _w(goal, '- [x] U1 a\n- [ ] U2 b\n')
-        with mock.patch.dict(os.environ, AUTOPILOT_CMUX_SIDEBAR='1'):
+        with mock.patch.dict(os.environ, NIGHTLANE_CMUX_SIDEBAR='1'):
             st = {'goal': goal, 'status': 'running', 'cycle': 2, 'max_cycles': 9, 'workspace': 'WS'}
             self.assertTrue(core.sidebar(st, 'S1', line='cycle 2 done', level='progress'))
             st['status'] = 'finished'
             core.sidebar(st, 'S1')
         names = [c[0] for c in self.f.calls]
         self.assertEqual(names, ['log_line', 'set_status', 'clear_status'])
-        self.assertEqual(self.f.calls[0], ('log_line', 'WS', 'AUTOPILOT-x: cycle 2 done', 'progress'))
+        self.assertEqual(self.f.calls[0], ('log_line', 'WS', 'NIGHTLANE-x: cycle 2 done', 'progress'))
         _, ws, text, icon, color, progress, label = self.f.calls[1]
-        self.assertEqual((ws, text, progress, label), ('WS', 'running · AUTOPILOT-x · U 1/2 · c 2/9', 0.5, '1/2 units'))
+        self.assertEqual((ws, text, progress, label), ('WS', 'running · NIGHTLANE-x · U 1/2 · c 2/9', 0.5, '1/2 units'))
 
 
 class TypeCommand(unittest.TestCase):
@@ -193,9 +193,9 @@ class TypeCommand(unittest.TestCase):
     def test_type_clear_and_paste_reach_cmux(self):
         tmp = tempfile.mkdtemp(); log = os.path.join(tmp, 'calls'); exe = os.path.join(tmp, 'cmux')
         _w(exe, FAKE); os.chmod(exe, 0o755)
-        env = dict(os.environ, CMUX_BUNDLED_CLI_PATH=exe, FAKE_LOG=log, AUTOPILOT_STATE_DIR=tmp,
-                   AUTOPILOT_CONFIG=os.devnull)
-        hook = os.path.join(ROOT, 'hooks', 'autopilot.py')
+        env = dict(os.environ, CMUX_BUNDLED_CLI_PATH=exe, FAKE_LOG=log, NIGHTLANE_STATE_DIR=tmp,
+                   NIGHTLANE_CONFIG=os.devnull)
+        hook = os.path.join(ROOT, 'hooks', 'nightlane.py')
         run = lambda *a: subprocess.run([sys.executable, hook, 'type', *a], env=env, capture_output=True).returncode
         self.assertEqual(run('cmux', 'S1', 'clear'), 0)
         self.assertEqual(run('cmux', 'S1', 'paste', 'next cycle'), 0)
@@ -210,7 +210,7 @@ class TypeCommand(unittest.TestCase):
 class NoDirectCmux(unittest.TestCase):
     def test_only_the_backend_runs_the_cmux_binary(self):
         for mod in ('core.py', 'supervisor.py'):
-            src = _r(os.path.join(ROOT, 'autopilot', mod))
+            src = _r(os.path.join(ROOT, 'nightlane', mod))
             body = src.split('class _LoneCmux', 1)[0] + src.split('def __getattr__', 1)[-1] if mod == 'core.py' else src
             self.assertNotIn("CMUX_BUNDLED_CLI_PATH') or 'cmux'", body, mod)
             self.assertNotIn("cmux('", body, mod)

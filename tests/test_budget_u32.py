@@ -7,13 +7,13 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
-from autopilot import core, headless, report, run  # noqa: E402
-from autopilot import dashboard_page as dp  # noqa: E402
+from nightlane import core, headless, report, run  # noqa: E402
+from nightlane import dashboard_page as dp  # noqa: E402
 from test_headless import Base  # noqa: E402
 from test_dashboard_page import lane as card_lane, NOW  # noqa: E402
 from _fsutil import _rj, _w  # noqa: E402
 
-HOOK = os.path.join(HERE, '..', 'autopilot', 'core.py')
+HOOK = os.path.join(HERE, '..', 'nightlane', 'core.py')
 WORK = {'commit': True, 'tick': True, 'next': 'more'}  # one fake cycle: 160 tokens (100+10+50), $0.25
 
 
@@ -44,19 +44,19 @@ class Parse(unittest.TestCase):
 
     def test_caps_from_flags_then_config(self):
         a = argparse.Namespace(max_tokens=None, max_cost=None)
-        with mock.patch.dict(os.environ, AUTOPILOT_LANE_MAX_TOKENS='1M', AUTOPILOT_LANE_MAX_COST='3'):
+        with mock.patch.dict(os.environ, NIGHTLANE_LANE_MAX_TOKENS='1M', NIGHTLANE_LANE_MAX_COST='3'):
             self.assertEqual(core.budget_caps(a), (1000000, 3.0))
             self.assertEqual(core.budget_caps(argparse.Namespace(max_tokens=7, max_cost=None)), (7, 3.0))
-        with mock.patch.dict(os.environ, AUTOPILOT_LANE_MAX_TOKENS='nonsense', AUTOPILOT_CONFIG=os.devnull):
-            os.environ.pop('AUTOPILOT_LANE_MAX_COST', None)
+        with mock.patch.dict(os.environ, NIGHTLANE_LANE_MAX_TOKENS='nonsense', NIGHTLANE_CONFIG=os.devnull):
+            os.environ.pop('NIGHTLANE_LANE_MAX_COST', None)
             self.assertEqual(core.budget_caps(a), (None, None))  # a bad config value never stops a lane
 
     def test_config_file_lane_section(self):
         d = tempfile.mkdtemp()
         cfg = os.path.join(d, 'config.toml')
         _w(cfg, '[lane]\nmax_tokens = "2M"\nmax_cost = 4.5\n')
-        env = {k: v for k, v in os.environ.items() if not k.startswith('AUTOPILOT_LANE_MAX')}
-        env['AUTOPILOT_CONFIG'] = cfg
+        env = {k: v for k, v in os.environ.items() if not k.startswith('NIGHTLANE_LANE_MAX')}
+        env['NIGHTLANE_CONFIG'] = cfg
         with mock.patch.dict(os.environ, env, clear=True):
             self.assertEqual(core.budget_caps(), (2000000, 4.5))
 
@@ -104,7 +104,7 @@ class Headless(Base):
 
     def test_config_cap_and_respawn_carries_it(self):
         self.steps(WORK, WORK, WORK)
-        with mock.patch.dict(os.environ, AUTOPILOT_LANE_MAX_TOKENS='200'):
+        with mock.patch.dict(os.environ, NIGHTLANE_LANE_MAX_TOKENS='200'):
             rc, out, st = self.run_lane()
         self.assertEqual(st['max_tokens'], 200)
         self.assertTrue(st['finished_reason'].startswith('budget cap reached'))
@@ -113,7 +113,7 @@ class Headless(Base):
         self.assertEqual(argv[argv.index('--max-cost') + 1], '2.5')
 
     def test_no_cap_runs_on(self):
-        self.steps(WORK, WORK, dict(WORK, result='all done\nAUTOPILOT: DONE'))
+        self.steps(WORK, WORK, dict(WORK, result='all done\nNIGHTLANE: DONE'))
         rc, out, st = self.run_lane()
         self.assertEqual(st['finished_reason'], 'model reported DONE')
         self.assertNotIn('max_tokens', st)
@@ -131,12 +131,12 @@ def _read_logs(d):
 class TabLane(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.env = dict(os.environ, AUTOPILOT_STATE_DIR=self.tmp, CMUX_SURFACE_ID='SURF-TEST', AUTOPILOT_DRY_SPAWN='1',
-                        AUTOPILOT_NO_NOTIFY='1', AUTOPILOT_NO_CAFFEINATE='1', AUTOPILOT_CONFIG=os.devnull)
-        for k in ('TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV', 'AUTOPILOT_BACKEND', 'AUTOPILOT_LANE_MAX_TOKENS',
-                  'AUTOPILOT_LANE_MAX_COST'):
+        self.env = dict(os.environ, NIGHTLANE_STATE_DIR=self.tmp, CMUX_SURFACE_ID='SURF-TEST', NIGHTLANE_DRY_SPAWN='1',
+                        NIGHTLANE_NO_NOTIFY='1', NIGHTLANE_NO_CAFFEINATE='1', NIGHTLANE_CONFIG=os.devnull)
+        for k in ('TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV', 'NIGHTLANE_BACKEND', 'NIGHTLANE_LANE_MAX_TOKENS',
+                  'NIGHTLANE_LANE_MAX_COST'):
             self.env.pop(k, None)
-        self.goal = os.path.join(self.tmp, 'AUTOPILOT-x.md')
+        self.goal = os.path.join(self.tmp, 'NIGHTLANE-x.md')
         _w(self.goal, '# goal\n- [ ] U1 a\n')
 
     def run_(self, *args, stdin=''):
@@ -157,7 +157,7 @@ class TabLane(unittest.TestCase):
         st['tokens'] = {'main': {'input': 150, 'output': 0, 'cache_read': 0, 'cache_create': 0}, 'side': {}}
         _w(p, json.dumps(st))
         _w(self.goal[:-3] + '-PROGRESS.md', '- did a unit\n', 'a')
-        r = self.run_('hook-stop', stdin=json.dumps({'last_assistant_message': 'x\nAUTOPILOT: CONTINUE'}))
+        r = self.run_('hook-stop', stdin=json.dumps({'last_assistant_message': 'x\nNIGHTLANE: CONTINUE'}))
         self.assertEqual(r.returncode, 0, r.stderr)
         st = _rj(p)
         self.assertEqual(st['status'], 'finished')
@@ -174,7 +174,7 @@ class Run(unittest.TestCase):
         args = run.lane_args(p)
         self.assertEqual(args[args.index('--max-tokens') + 1], '500000')
         self.assertEqual(args[args.index('--max-cost') + 1], '2.5')
-        self.assertIn('--max-tokens 500000', run.first_prompt(p, '/g.md', 'tmux', 'autopilot'))
+        self.assertIn('--max-tokens 500000', run.first_prompt(p, '/g.md', 'tmux', 'nightlane'))
         self.assertIn('--max-cost', run.headless_argv(p, '/g.md', '/tmp'))
         # and what lane_args hands over parses on the other side
         q = argparse.ArgumentParser()

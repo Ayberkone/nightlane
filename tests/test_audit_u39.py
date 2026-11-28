@@ -1,20 +1,20 @@
 """v3 U39: fixes from the Wave-4 newcomer walk-through (a budget-capped headless lane with a codex fallback, and
 `verify --at-commit` through the Action's own step).
 
-- `autopilot status|start|stop|pause|unpause|resume|supervisor|dashboard|statusline --help` print their usage
+- `nightlane status|start|stop|pause|unpause|resume|supervisor|dashboard|statusline --help` print their usage
   (before: a "needs a terminal tab" error, `supervisor status`, or the legacy chain page's docstring);
 - `--max-cost` can't see a codex/gemini cycle (no price): the start line says so, the cycle is marked `unpriced`,
   and the report's spend line counts those cycles;
 - English "1 units open" → "1 unit open";
 - the overnight-prompt hint is neutral (no private ops notes, no cmux-only advice);
-- argparse progs say `autopilot report|start`, not `autopilot.py`."""
+- argparse progs say `nightlane report|start`, not `nightlane.py`."""
 import contextlib, io, os, sys, time, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
-from autopilot import cli, core, headless, i18n, report  # noqa: E402
+from nightlane import cli, core, headless, i18n, report  # noqa: E402
 import test_fallback_u33 as fb  # noqa: E402  (a module import, so its tests aren't collected twice here)
 DONE, limit_reply = fb.DONE, fb.limit_reply
 
@@ -35,7 +35,7 @@ class SubHelp(unittest.TestCase):
             for flag in ('--help', '-h'):
                 rc, out = run_cli(cmd, flag)
                 self.assertEqual(rc, 0, cmd)
-                self.assertTrue(out.startswith('usage: autopilot '), (cmd, out))
+                self.assertTrue(out.startswith('usage: nightlane '), (cmd, out))
                 self.assertIn(cmd, out.splitlines()[0])
                 self.assertNotIn('terminal tab', out)
                 self.assertNotIn('run-chain', out)
@@ -53,7 +53,7 @@ class SubHelp(unittest.TestCase):
     def test_progs(self):
         rc, out = run_cli('report', '--help')
         self.assertEqual(rc, 0)
-        self.assertTrue(out.startswith('usage: autopilot report'), out[:60])
+        self.assertTrue(out.startswith('usage: nightlane report'), out[:60])
 
 
 class Singular(unittest.TestCase):
@@ -130,11 +130,11 @@ class OvernightHint(unittest.TestCase):
         for bad in ('owner', 'Nov', 'cmux new-workspace', 'run-chain', '150M'):
             self.assertNotIn(bad, h)
         self.assertIn(' start <that file> --until 08:00', h)
-        self.assertIn('autopilot run <goal.md>', h)
+        self.assertIn('nightlane run <goal.md>', h)
 
     def test_command(self):
-        with mock.patch('shutil.which', return_value='/x/autopilot'):
-            self.assertIn('`autopilot start <that file>', core.overnight_hint())
+        with mock.patch('shutil.which', return_value='/x/nightlane'):
+            self.assertIn('`nightlane start <that file>', core.overnight_hint())
         with mock.patch('shutil.which', return_value=None):
             self.assertIn('python3 ', core.overnight_hint())
 

@@ -1,11 +1,11 @@
-"""v3 U28: `autopilot run --worktree --worktree-copy GLOB…` brings untracked build inputs into the lane worktree:
+"""v3 U28: `nightlane run --worktree --worktree-copy GLOB…` brings untracked build inputs into the lane worktree:
 files are copied, directories (node_modules) symlinked, existing paths kept; off by default."""
 import os, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from test_worktree import Base, git, read, write  # noqa: E402  (Base has no tests of its own)
-from autopilot import worktree  # noqa: E402
+from nightlane import worktree  # noqa: E402
 
 
 class CopyBase(Base):

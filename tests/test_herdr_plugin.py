@@ -5,7 +5,7 @@ import importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from autopilot.backends.herdr import HerdrBackend  # noqa: E402
+from nightlane.backends.herdr import HerdrBackend  # noqa: E402
 
 PLUGIN = os.path.join(ROOT, 'integrations', 'herdr')
 MANIFEST = os.path.join(PLUGIN, 'herdr-plugin.toml')
@@ -54,7 +54,7 @@ class Manifest(unittest.TestCase):
                 self.assertRegex(str(p[k]), r'^\d+%?$')
 
     def test_version_matches_the_claude_plugin(self):
-        with open(os.path.join(ROOT, 'plugins', 'autopilot', '.claude-plugin', 'plugin.json')) as f:
+        with open(os.path.join(ROOT, 'plugins', 'nightlane', '.claude-plugin', 'plugin.json')) as f:
             self.assertEqual(manifest()['version'], json.load(f)['version'])
 
     def test_launcher_is_stdlib_only(self):
@@ -62,7 +62,7 @@ class Manifest(unittest.TestCase):
             src = f.read()
         mods = set(re.findall(r'^import (.+)$', src, re.M)[0].replace(' ', '').split(','))
         self.assertLessEqual(mods, {'glob', 'json', 'os', 'shlex', 'shutil', 'subprocess', 'sys'})
-        self.assertNotIn('from autopilot', src)  # the plugin dir is not the package: talk to the CLI only
+        self.assertNotIn('from nightlane', src)  # the plugin dir is not the package: talk to the CLI only
 
 
 class FakeRun:
@@ -82,12 +82,12 @@ class Launcher(unittest.TestCase):
         self.repo = os.path.realpath(os.path.join(self.tmp, 'repo'))
         os.makedirs(os.path.join(self.repo, 'docs', 'sub'))
         subprocess.run(['git', 'init', '-q', self.repo], check=True)
-        self.old = self.write('docs/AUTOPILOT-old.md', -100)
-        self.new = self.write('.claude/plans/active/AUTOPILOT-new.md', 0)
-        self.write('.claude/plans/active/AUTOPILOT-new-PROGRESS.md', 10)
+        self.old = self.write('docs/NIGHTLANE-old.md', -100)
+        self.new = self.write('.claude/plans/active/NIGHTLANE-new.md', 0)
+        self.write('.claude/plans/active/NIGHTLANE-new-PROGRESS.md', 10)
         self.cfg = os.path.join(self.tmp, 'cfg')
         os.makedirs(self.cfg)
-        self.env = {'AUTOPILOT_BIN': 'ap', 'HERDR_PLUGIN_CONFIG_DIR': self.cfg,
+        self.env = {'NIGHTLANE_BIN': 'ap', 'HERDR_PLUGIN_CONFIG_DIR': self.cfg,
                     'HERDR_PLUGIN_CONTEXT_JSON': json.dumps({'focused_pane_cwd': os.path.join(self.repo, 'docs',
                                                                                               'sub'),
                                                              'workspace_cwd': '/nonexistent'})}
@@ -109,16 +109,16 @@ class Launcher(unittest.TestCase):
         rc = L.entry(name, env or self.env, io.StringIO(keys), out, runner=r)
         return rc, out.getvalue(), r.calls
 
-    def test_autopilot_cmd(self):
-        self.assertEqual(L.autopilot_cmd({'AUTOPILOT_BIN': 'python3 -m autopilot'}), ['python3', '-m', 'autopilot'])
-        self.assertEqual(L.autopilot_cmd({}, which=lambda n: '/x/autopilot'), ['/x/autopilot'])
+    def test_nightlane_cmd(self):
+        self.assertEqual(L.nightlane_cmd({'NIGHTLANE_BIN': 'python3 -m nightlane'}), ['python3', '-m', 'nightlane'])
+        self.assertEqual(L.nightlane_cmd({}, which=lambda n: '/x/nightlane'), ['/x/nightlane'])
         old = os.environ.get('HOME')
-        os.environ['HOME'] = self.tmp  # no ~/.local/bin/autopilot here
+        os.environ['HOME'] = self.tmp  # no ~/.local/bin/nightlane here
         try:
-            got = L.autopilot_cmd({}, which=lambda n: None)
+            got = L.nightlane_cmd({}, which=lambda n: None)
         finally:
             os.environ['HOME'] = old
-        self.assertTrue(got is None or got[0] in ('/opt/homebrew/bin/autopilot', '/usr/local/bin/autopilot'))
+        self.assertTrue(got is None or got[0] in ('/opt/homebrew/bin/nightlane', '/usr/local/bin/nightlane'))
 
     def test_repo_is_the_focused_panes_git_root(self):
         self.assertEqual(L.repo_dir(self.env), self.repo)
@@ -137,8 +137,8 @@ class Launcher(unittest.TestCase):
         self.assertEqual(cmd, ['ap', 'run', self.new, '--backend', 'herdr', '--cwd', self.repo,
                                '--for', '8h', '--permission-mode', 'acceptEdits'])
         self.assertEqual(cwd, self.repo)
-        self.assertIn('1) .claude/plans/active/AUTOPILOT-new.md', out)
-        self.assertIn('2) docs/AUTOPILOT-old.md', out)
+        self.assertIn('1) .claude/plans/active/NIGHTLANE-new.md', out)
+        self.assertIn('2) docs/NIGHTLANE-old.md', out)
 
     def test_run_pick_and_flags_from_config_and_keyboard(self):
         with open(os.path.join(self.cfg, 'run-args'), 'w') as f:
@@ -150,8 +150,8 @@ class Launcher(unittest.TestCase):
         self.assertEqual(calls[0][0][-2:], ['--for', '2h'])
 
     def test_run_by_path_and_bad_choice(self):
-        rc, out, calls = self.go('run', 'docs/AUTOPILOT-old.md\n\n')
-        self.assertEqual(calls[0][0][2], os.path.join(self.repo, 'docs/AUTOPILOT-old.md'))
+        rc, out, calls = self.go('run', 'docs/NIGHTLANE-old.md\n\n')
+        self.assertEqual(calls[0][0][2], os.path.join(self.repo, 'docs/NIGHTLANE-old.md'))
         rc, out, calls = self.go('run', '9\n')
         self.assertEqual((rc, calls), (2, []))
         self.assertIn('not a goal: 9', out)
@@ -162,7 +162,7 @@ class Launcher(unittest.TestCase):
         env = dict(self.env, HERDR_PLUGIN_CONTEXT_JSON=json.dumps({'focused_pane_cwd': empty}))
         rc, out, calls = self.go('verify', env=env)
         self.assertEqual((rc, calls), (2, []))
-        self.assertIn('autopilot init', out)
+        self.assertIn('nightlane init', out)
 
     def test_verify_status_report(self):
         rc, out, calls = self.go('verify', '\n', runner=FakeRun(rc=1, stdout='CLAIMED U3\n'))
@@ -171,12 +171,12 @@ class Launcher(unittest.TestCase):
         self.assertIn('CLAIMED U3', out)
         self.assertEqual(self.go('status')[2][0][0], ['ap', 'status', '--all'])
         self.assertEqual(self.go('report')[2][0][0], ['ap', 'report'])
-        rc, out, calls = self.go('status', env={'AUTOPILOT_BIN': 'ap'})  # no pane dir: still fine
+        rc, out, calls = self.go('status', env={'NIGHTLANE_BIN': 'ap'})  # no pane dir: still fine
         self.assertEqual((rc, calls[0][1]), (0, None))
 
     def test_missing_cli_and_missing_cwd(self):
         env = dict(self.env)
-        del env['AUTOPILOT_BIN']
+        del env['NIGHTLANE_BIN']
         out = io.StringIO()
         old = os.environ.get('HOME')
         os.environ['HOME'] = self.tmp
@@ -184,18 +184,18 @@ class Launcher(unittest.TestCase):
             rc = L.entry('report', env, io.StringIO(), out, runner=FakeRun(), which=lambda n: None)
         finally:
             os.environ['HOME'] = old
-        if rc != 0:  # a real /opt/homebrew or /usr/local autopilot would be found instead
+        if rc != 0:  # a real /opt/homebrew or /usr/local nightlane would be found instead
             self.assertEqual(rc, 127)
             self.assertIn('pipx install', out.getvalue())
-        rc, out, calls = self.go('run', env={'AUTOPILOT_BIN': 'ap'})
+        rc, out, calls = self.go('run', env={'NIGHTLANE_BIN': 'ap'})
         self.assertEqual((rc, calls), (2, []))
         self.assertIn('no pane directory', out)
 
     def test_open_popup_and_main(self):
         r, out = FakeRun(), io.StringIO()
-        env = {'HERDR_BIN_PATH': '/h/herdr', 'HERDR_PLUGIN_ID': 'autopilot'}
+        env = {'HERDR_BIN_PATH': '/h/herdr', 'HERDR_PLUGIN_ID': 'nightlane'}
         self.assertEqual(L.main(['open', 'report'], env, io.StringIO(), out, runner=r), 0)
-        self.assertEqual(r.calls[0][0], ['/h/herdr', 'plugin', 'pane', 'open', '--plugin', 'autopilot',
+        self.assertEqual(r.calls[0][0], ['/h/herdr', 'plugin', 'pane', 'open', '--plugin', 'nightlane',
                                          '--entrypoint', 'report'])
         self.assertEqual(L.main(['open', 'nope'], env, io.StringIO(), out, runner=r), 2)
         self.assertEqual(L.main([], env, io.StringIO(), out, runner=r), 2)
@@ -231,15 +231,15 @@ class RealHerdrPlugin(unittest.TestCase):
         for d in (home, cfg, cls.repo):
             os.makedirs(d)
         subprocess.run(['git', 'init', '-q', cls.repo], check=True)
-        with open(os.path.join(cls.repo, 'AUTOPILOT.md'), 'w') as f:
+        with open(os.path.join(cls.repo, 'NIGHTLANE.md'), 'w') as f:
             f.write('# goal\n')
-        fake = os.path.join(cls.tmp, 'fake-autopilot')
+        fake = os.path.join(cls.tmp, 'fake-nightlane')
         with open(fake, 'w') as f:
-            f.write('#!/bin/sh\necho "FAKE-AUTOPILOT $*"\n')
+            f.write('#!/bin/sh\necho "FAKE-NIGHTLANE $*"\n')
         os.chmod(fake, 0o755)
         cls.sock = os.path.join(cls.tmp, 'h.sock')
         cls.env = dict(os.environ, HOME=home, HERDR_HOME=cfg, HERDR_CONFIG_PATH=os.path.join(cfg, 'config.toml'),
-                       HERDR_SOCKET_PATH=cls.sock, AUTOPILOT_BIN=fake)
+                       HERDR_SOCKET_PATH=cls.sock, NIGHTLANE_BIN=fake)
         for k in ('HERDR_ENV', 'HERDR_PANE_ID', 'HERDR_SESSION', 'HERDR_WORKSPACE_ID', 'HERDR_TAB_ID'):
             cls.env.pop(k, None)
         assert not cls.sock.startswith(os.path.expanduser('~'))
@@ -275,25 +275,25 @@ class RealHerdrPlugin(unittest.TestCase):
 
     def test_link_list_invoke_and_pane(self):
         linked = self.herdr('plugin', 'link', PLUGIN)['plugin']
-        self.assertEqual(linked['plugin_id'], 'autopilot')
+        self.assertEqual(linked['plugin_id'], 'nightlane')
         self.assertEqual(sorted(p['id'] for p in linked['panes']), sorted(L.ENTRIES))
         self.assertTrue(all(p['placement'] == 'popup' for p in linked['panes']))
-        actions = self.herdr('plugin', 'action', 'list', '--plugin', 'autopilot')['actions']
+        actions = self.herdr('plugin', 'action', 'list', '--plugin', 'nightlane')['actions']
         self.assertEqual(sorted(a['action_id'] for a in actions), sorted(L.ENTRIES))
 
         # the action runs `launcher.py open status`, which asks herdr for the popup (no client: herdr says ok)
-        self.herdr('plugin', 'action', 'invoke', 'autopilot.status')
+        self.herdr('plugin', 'action', 'invoke', 'nightlane.status')
         for _ in range(50):
-            logs = self.herdr('plugin', 'log', 'list', '--plugin', 'autopilot')['logs']
+            logs = self.herdr('plugin', 'log', 'list', '--plugin', 'nightlane')['logs']
             if logs and logs[0].get('status') != 'running':
                 break
             time.sleep(0.1)
         self.assertEqual((logs[0]['status'], logs[0]['exit_code']), ('succeeded', 0), logs[0])
 
         # the verify pane, as a split so it is a readable pane: picks the goal from the focused pane's repo
-        pane = self.herdr('plugin', 'pane', 'open', '--plugin', 'autopilot', '--entrypoint', 'verify',
+        pane = self.herdr('plugin', 'pane', 'open', '--plugin', 'nightlane', '--entrypoint', 'verify',
                           '--placement', 'split')['plugin_pane']['pane']['pane_id']
-        want = f'FAKE-AUTOPILOT verify {self.repo}/AUTOPILOT.md --repo {self.repo}'
+        want = f'FAKE-NIGHTLANE verify {self.repo}/NIGHTLANE.md --repo {self.repo}'
         screen = ''
         for step in ('goal [1-1', want):
             for _ in range(60):

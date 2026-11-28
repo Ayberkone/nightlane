@@ -6,7 +6,7 @@
 It copies DIR to a temp dir first and reads only the copy, so a live state dir is never
 touched (not even an atime-only lock file). It prints counts only: no goal names, paths,
 repo names, session ids or log text, so the output can go into a public post as is.
-Without --state-dir it uses $AUTOPILOT_STATE_DIR, then ~/.autopilot/state.
+Without --state-dir it uses $NIGHTLANE_STATE_DIR, then ~/.nightlane/state.
 
 Stdlib only, Python 3.9+.
 """
@@ -217,8 +217,8 @@ def markdown(stats):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('--state-dir', default=os.environ.get('AUTOPILOT_STATE_DIR')
-                    or os.path.join(os.path.expanduser('~'), '.autopilot', 'state'))
+    ap.add_argument('--state-dir', default=os.environ.get('NIGHTLANE_STATE_DIR')
+                    or os.path.join(os.path.expanduser('~'), '.nightlane', 'state'))
     ap.add_argument('--json', action='store_true', help='print the numbers as JSON')
     a = ap.parse_args(argv)
     stats = collect(os.path.expanduser(a.state_dir))

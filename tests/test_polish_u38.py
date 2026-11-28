@@ -5,7 +5,7 @@ import os, re, shutil, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
 sys.path.insert(0, HERE)
-from autopilot import dashboard_page as dp, doctor, i18n, plan, report  # noqa: E402
+from nightlane import dashboard_page as dp, doctor, i18n, plan, report  # noqa: E402
 import test_doctor  # noqa: E402
 
 
@@ -72,7 +72,7 @@ class DoctorGoals(test_doctor.Base):
         super().setUp()
         self.git('init', '-q')
         self.git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init')
-        self.goal = os.path.join(self.repo, 'AUTOPILOT-x.md')
+        self.goal = os.path.join(self.repo, 'NIGHTLANE-x.md')
         with open(self.goal, 'w') as f:
             f.write('# x\n- [ ] U1 a\n')
 
@@ -80,15 +80,15 @@ class DoctorGoals(test_doctor.Base):
         self.lane('L1')
         r = doctor.c_goals()
         self.assertEqual(r['status'], doctor.WARN)
-        self.assertIn('L1 (AUTOPILOT-x.md)', r['detail'])
-        self.assertIn('add AUTOPILOT-x.md', r['fix'])
-        self.assertIn('commit -m "goal: AUTOPILOT-x"', r['fix'])
+        self.assertIn('L1 (NIGHTLANE-x.md)', r['detail'])
+        self.assertIn('add NIGHTLANE-x.md', r['fix'])
+        self.assertIn('commit -m "goal: NIGHTLANE-x"', r['fix'])
         self.assertIn('goals', [x['name'] for x in doctor.diagnose(self.repo, which=self.which('git', 'claude'))])
 
     def test_tracked_goal_finished_lane_or_outside_git_is_ok(self):
         self.lane('L1', status='finished')
         self.assertEqual(doctor.c_goals()['status'], doctor.OK)
-        self.git('add', 'AUTOPILOT-x.md')
+        self.git('add', 'NIGHTLANE-x.md')
         self.lane('L1')
         self.assertEqual(doctor.c_goals()['status'], doctor.OK)
         out = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, out, True)

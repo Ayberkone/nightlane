@@ -6,7 +6,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from autopilot import cli as apcli, core, headless, supervisor  # noqa: E402
+from nightlane import cli as apcli, core, headless, supervisor  # noqa: E402
 
 # Plays the steps in $FAKE_PLAN (a JSON list), one per invocation (counter in $FAKE_PLAN.n). A step may: commit,
 # tick the next unit, append a progress entry with **Next:** <next>, then print the --output-format json object.
@@ -20,8 +20,8 @@ step = plan[min(n, len(plan) - 1)]
 if step.get("delay"):
     import time; time.sleep(step["delay"])
 with open(os.environ["FAKE_LOG"], "a") as f:
-    f.write(json.dumps({"argv": sys.argv[1:], "lane": os.environ.get("AUTOPILOT_LANE"),
-                        "headless": os.environ.get("AUTOPILOT_HEADLESS"), "cwd": os.getcwd(),
+    f.write(json.dumps({"argv": sys.argv[1:], "lane": os.environ.get("NIGHTLANE_LANE"),
+                        "headless": os.environ.get("NIGHTLANE_HEADLESS"), "cwd": os.getcwd(),
                         "surface": os.environ.get("CMUX_SURFACE_ID")}) + "\n")
 goal = os.environ["FAKE_GOAL"]
 if step.get("tick"):
@@ -37,7 +37,7 @@ if step.get("raw") is not None:
     sys.stdout.write(step["raw"])
     sys.exit(step.get("exit", 0))
 print(json.dumps({"type": "result", "subtype": "success", "is_error": step.get("is_error", False),
-                  "result": step.get("result", "did a unit\nAUTOPILOT: CONTINUE"), "session_id": f"sess-{n}",
+                  "result": step.get("result", "did a unit\nNIGHTLANE: CONTINUE"), "session_id": f"sess-{n}",
                   "num_turns": 4, "total_cost_usd": 0.25,
                   "usage": {"input_tokens": 100, "output_tokens": 10, "cache_read_input_tokens": 1000,
                             "cache_creation_input_tokens": 50}}))
@@ -65,22 +65,22 @@ class Base(unittest.TestCase):
         write(os.path.join(self.repo, 'README'), 'x\n')
         git(self.repo, 'add', '-A')
         git(self.repo, 'commit', '-qm', 'first')
-        self.goal = os.path.join(self.repo, 'AUTOPILOT-demo.md')
+        self.goal = os.path.join(self.repo, 'NIGHTLANE-demo.md')
         write(self.goal, '# goal\n- [ ] U1 a\n- [ ] U2 b\n- [ ] U3 c\n')
         self.agent = os.path.join(self.state, 'fake-claude')
         write(self.agent, FAKE)
         os.chmod(self.agent, 0o755)
         self.plan = os.path.join(self.state, 'plan.json')
         self.alog = os.path.join(self.state, 'agent.jsonl')
-        env = {'AUTOPILOT_NO_NOTIFY': '1', 'AUTOPILOT_DRY_SPAWN': '1', 'AUTOPILOT_HEADLESS_RETRY_WAIT': '0',
+        env = {'NIGHTLANE_NO_NOTIFY': '1', 'NIGHTLANE_DRY_SPAWN': '1', 'NIGHTLANE_HEADLESS_RETRY_WAIT': '0',
                'FAKE_PLAN': self.plan, 'FAKE_LOG': self.alog, 'FAKE_GOAL': self.goal,
-               'AUTOPILOT_AGENT_CMD': f'{sys.executable} {self.agent}'}
-        drop = ('CMUX_SURFACE_ID', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV', 'AUTOPILOT_LANE', 'AUTOPILOT_CONFIG')
+               'NIGHTLANE_AGENT_CMD': f'{sys.executable} {self.agent}'}
+        drop = ('CMUX_SURFACE_ID', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV', 'NIGHTLANE_LANE', 'NIGHTLANE_CONFIG')
         self.envp = mock.patch.dict(os.environ, env)
         self.envp.start()
         for k in drop:
             os.environ.pop(k, None)
-        os.environ['AUTOPILOT_CONFIG'] = os.devnull
+        os.environ['NIGHTLANE_CONFIG'] = os.devnull
         self.patches = [mock.patch.object(core, 'STATE_DIR', self.state), mock.patch.object(headless, 'POLL', 0.2),
                         mock.patch.object(headless, 'PAUSE_POLL', 0.2),
                         mock.patch.object(headless.random, 'uniform', return_value=0)]
@@ -117,7 +117,7 @@ class FullRun(Base):
     def test_three_cycles_then_done_with_verified_facts_tokens_cost_and_summary(self):
         start = git(self.repo, 'rev-parse', 'HEAD')
         self.steps(dict(WORK, next='U2'), dict(WORK, next='U3'),
-                   dict(WORK, next='-', result='all done\nAUTOPILOT: DONE'), {'result': 'Summary: three units shipped.', 'delay': 0.6})  # slower than POLL
+                   dict(WORK, next='-', result='all done\nNIGHTLANE: DONE'), {'result': 'Summary: three units shipped.', 'delay': 0.6})  # slower than POLL
         rc, out, st = self.run_lane('--model', 'sonnet', '--max-cycles', '9')
         self.assertEqual(rc, 0, out)
         self.assertEqual(st['status'], 'finished')
@@ -140,12 +140,12 @@ class FullRun(Base):
         self.assertIn('--model', a)
         self.assertEqual(a[a.index('--model') + 1], 'sonnet')
         self.assertIn('--append-system-prompt', a)
-        self.assertIn('AUTOPILOT RULES', a[a.index('--append-system-prompt') + 1])
+        self.assertIn('NIGHTLANE RULES', a[a.index('--append-system-prompt') + 1])
         self.assertTrue(a[-1].startswith(core.RESUME_PREFIX + ' cycle 1/9'))
         self.assertTrue(calls[2]['argv'][-1].startswith(core.RESUME_PREFIX + ' cycle 3/9'))
         self.assertTrue(calls[3]['argv'][-1].startswith(core.SUMMARY_PREFIX))
         lane = headless.lane_id(self.goal)
-        self.assertTrue(lane.startswith('headless-autopilot-demo-'))
+        self.assertTrue(lane.startswith('headless-nightlane-demo-'))
         self.assertTrue(all(c['lane'] == lane and c['headless'] == '1' and c['cwd'] == self.repo for c in calls))
         with open(os.path.join(self.state, lane + '.summary.md')) as f:
             summary = f.read()
@@ -156,7 +156,7 @@ class FullRun(Base):
         self.assertIn('finish', kinds)
 
     def test_missing_progress_entry_gets_one_follow_up_in_the_same_session(self):
-        self.steps({'commit': True, 'tick': True}, dict(next='U2', result='entry written\nAUTOPILOT: DONE'), {})
+        self.steps({'commit': True, 'tick': True}, dict(next='U2', result='entry written\nNIGHTLANE: DONE'), {})
         rc, out, st = self.run_lane()
         self.assertEqual(rc, 0, out)
         calls = self.calls()
@@ -186,7 +186,7 @@ class Failures(Base):
     def test_usage_limit_waits_for_the_reset_then_reruns_the_same_cycle(self):
         reset = int(time.time()) + 2
         self.steps({'is_error': True, 'result': f'Claude AI usage limit reached|{reset}'},
-                   dict(WORK, next='U2', result='AUTOPILOT: DONE'), {})
+                   dict(WORK, next='U2', result='NIGHTLANE: DONE'), {})
         t0 = time.time()
         rc, out, st = self.run_lane()
         self.assertEqual(rc, 0, out)
@@ -214,7 +214,7 @@ class Failures(Base):
 
     def test_crashes_retry_then_stall_and_the_same_command_continues(self):
         self.steps({'raw': 'boom', 'exit': 1}, {'raw': 'boom', 'exit': 1}, {'raw': '', 'exit': 1},
-                   dict(WORK, next='U2', result='AUTOPILOT: DONE'), {})
+                   dict(WORK, next='U2', result='NIGHTLANE: DONE'), {})
         rc, out, st = self.run_lane()
         self.assertEqual(rc, 1, out)
         self.assertEqual(st['status'], 'stalled')
@@ -242,13 +242,13 @@ class Failures(Base):
         slow = os.path.join(self.state, 'slow-agent')
         write(slow, '#!/bin/sh\nsleep 30\n')
         os.chmod(slow, 0o755)
-        os.environ['AUTOPILOT_AGENT_CMD'] = slow
+        os.environ['NIGHTLANE_AGENT_CMD'] = slow
         s = headless.lane_id(self.goal)
 
         def stopper():
             time.sleep(0.8)
-            env = dict(os.environ, AUTOPILOT_LANE=s, AUTOPILOT_STATE_DIR=self.state)
-            subprocess.run([sys.executable, '-m', 'autopilot', 'stop'], env=env, cwd=ROOT, capture_output=True)
+            env = dict(os.environ, NIGHTLANE_LANE=s, NIGHTLANE_STATE_DIR=self.state)
+            subprocess.run([sys.executable, '-m', 'nightlane', 'stop'], env=env, cwd=ROOT, capture_output=True)
         import threading
         th = threading.Thread(target=stopper)
         th.start()
@@ -262,27 +262,27 @@ class Failures(Base):
 
 
 class Integration(Base):
-    def test_surface_honours_autopilot_lane(self):
-        os.environ['AUTOPILOT_LANE'] = 'headless-x-1'
+    def test_surface_honours_nightlane_lane(self):
+        os.environ['NIGHTLANE_LANE'] = 'headless-x-1'
         self.assertEqual(core.surface(), 'headless-x-1')
 
     def test_stop_hook_and_spawn_stay_out_of_a_headless_lane(self):
         s = 'headless-x-2'
-        os.environ['AUTOPILOT_LANE'] = s
+        os.environ['NIGHTLANE_LANE'] = s
         st = {'status': 'running', 'backend': 'headless', 'goal': self.goal, 'progress': self.goal, 'cycle': 1,
               'max_cycles': 5, 'max_agents': 3, 'deadline': '2999-01-01T00:00:00', 'cycle_started': 0}
         core.save(st, s)
         with mock.patch('sys.stdout', io.StringIO()) as out:
-            self.assertEqual(core.hook_stop({'last_assistant_message': 'AUTOPILOT: CONTINUE', 'session_id': 'x'}), 0)
+            self.assertEqual(core.hook_stop({'last_assistant_message': 'NIGHTLANE: CONTINUE', 'session_id': 'x'}), 0)
         self.assertEqual(out.getvalue(), '')
         self.assertEqual(core.load(s)['cycle'], 1)
-        with mock.patch.dict(os.environ, {'AUTOPILOT_DRY_SPAWN': ''}), mock.patch.object(core.subprocess, 'Popen') as po:
+        with mock.patch.dict(os.environ, {'NIGHTLANE_DRY_SPAWN': ''}), mock.patch.object(core.subprocess, 'Popen') as po:
             core.spawn_next_cycle(core.load(s), s)
         po.assert_not_called()
 
-    def test_subagent_cap_reaches_the_lane_through_autopilot_lane(self):
+    def test_subagent_cap_reaches_the_lane_through_nightlane_lane(self):
         s = 'headless-x-3'
-        os.environ['AUTOPILOT_LANE'] = s
+        os.environ['NIGHTLANE_LANE'] = s
         core.save({'status': 'running', 'backend': 'headless', 'goal': self.goal, 'cycle': 1, 'max_agents': 1,
                    'agents_this_cycle': 1, 'max_cycles': 5, 'deadline': '2999-01-01T00:00:00'}, s)
         with mock.patch('sys.stdout', io.StringIO()) as out:

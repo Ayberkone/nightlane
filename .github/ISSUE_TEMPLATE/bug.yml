@@ -38,5 +38,5 @@ body:
     id: logs
     attributes:
       label: Relevant log lines
-      description: From the lane's event log or `autopilot status`. Remove tokens, names and private paths first.
+      description: From the lane's event log or `nightlane status`. Remove tokens, names and private paths first.
       render: text

@@ -1,15 +1,15 @@
 """v3 U7: the tmux backend — argv per method (fake tmux), draft/busy from the captured pane, selection, the lane's
-recorded backend, and a real smoke test against a throwaway tmux server (`tmux -L autopilot-test-<pid>`)."""
+recorded backend, and a real smoke test against a throwaway tmux server (`tmux -L nightlane-test-<pid>`)."""
 import json, os, shutil, stat, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
-HOOK = os.path.join(ROOT, 'autopilot', 'core.py')
+HOOK = os.path.join(ROOT, 'nightlane', 'core.py')
 sys.path.insert(0, ROOT)
-from autopilot import backends, core, supervisor  # noqa: E402
-from autopilot.backends import tmux as tmuxmod  # noqa: E402
-from autopilot.backends.tmux import TmuxBackend, screen_draft  # noqa: E402
+from nightlane import backends, core, supervisor  # noqa: E402
+from nightlane.backends import tmux as tmuxmod  # noqa: E402
+from nightlane.backends.tmux import TmuxBackend, screen_draft  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _r, _rj, _w, _wj  # noqa: E402
 
@@ -38,8 +38,8 @@ class FakeTmux(unittest.TestCase):
         os.chmod(exe, os.stat(exe).st_mode | stat.S_IEXEC)
         self.exe = exe
         self.log = os.path.join(self.tmp, 'calls')
-        p = mock.patch.dict(os.environ, AUTOPILOT_TMUX_BIN=exe, FAKE_LOG=self.log, FAKE_SCREEN=EMPTY_PROMPT,
-                            FAKE_SOCK='/s/sock', AUTOPILOT_CONFIG=os.devnull)
+        p = mock.patch.dict(os.environ, NIGHTLANE_TMUX_BIN=exe, FAKE_LOG=self.log, FAKE_SCREEN=EMPTY_PROMPT,
+                            FAKE_SOCK='/s/sock', NIGHTLANE_CONFIG=os.devnull)
         p.start(); self.addCleanup(p.stop)
         self.b = TmuxBackend(socket='/s/sock'); self.b.snap_wait = 0; self.b.submit_delay = 0
 
@@ -54,7 +54,7 @@ class Argv(FakeTmux):
     def test_every_call_names_the_server(self):
         self.b.read_screen('%1')
         self.assertEqual(self.calls()[0]['argv'][:2], ['-S', '/s/sock'])
-        with mock.patch.dict(os.environ, AUTOPILOT_TMUX_SERVER='srv'):
+        with mock.patch.dict(os.environ, NIGHTLANE_TMUX_SERVER='srv'):
             TmuxBackend().read_screen('%1')
         self.assertEqual(self.calls()[1]['argv'][:2], ['-L', 'srv'])
 
@@ -89,7 +89,7 @@ class Argv(FakeTmux):
         with mock.patch.dict(os.environ, FAKE_FAIL='paste-buffer'):
             self.assertFalse(self.b.paste('%1', 'x'))
         self.assertEqual(self.argv()[-1][0], 'delete-buffer')  # no stray buffer left behind
-        with mock.patch.dict(os.environ, AUTOPILOT_TMUX_BIN=os.path.join(self.tmp, 'nope')):
+        with mock.patch.dict(os.environ, NIGHTLANE_TMUX_BIN=os.path.join(self.tmp, 'nope')):
             self.assertFalse(self.b.send_text('%1', 'x'))
             self.assertIsNone(self.b.read_screen('%1'))
             self.assertIsNone(self.b.readiness('%1'))
@@ -115,8 +115,8 @@ class Argv(FakeTmux):
         self.b.set_status('%1', 'running · g · 1/3', icon='bolt.fill', color='#34C759', progress=0.333)
         self.b.clear_status('%1')
         self.assertFalse(self.b.log_line('%1', 'x'))
-        self.assertEqual(self.argv(), [['set-option', '-p', '-t', '%1', '@autopilot_status', 'running · g · 1/3 33%'],
-                                       ['set-option', '-p', '-u', '-t', '%1', '@autopilot_status']])
+        self.assertEqual(self.argv(), [['set-option', '-p', '-t', '%1', '@nightlane_status', 'running · g · 1/3 33%'],
+                                       ['set-option', '-p', '-u', '-t', '%1', '@nightlane_status']])
 
 
 class Draft(unittest.TestCase):
@@ -132,9 +132,9 @@ class Draft(unittest.TestCase):
 
 class Selection(unittest.TestCase):
     def setUp(self):
-        p = mock.patch.dict(os.environ, AUTOPILOT_CONFIG=os.devnull)
+        p = mock.patch.dict(os.environ, NIGHTLANE_CONFIG=os.devnull)
         p.start(); self.addCleanup(p.stop)
-        for k in ('AUTOPILOT_BACKEND', 'CMUX_SURFACE_ID', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV'):
+        for k in ('NIGHTLANE_BACKEND', 'CMUX_SURFACE_ID', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV'):
             os.environ.pop(k, None)
 
     def test_detect(self):
@@ -149,7 +149,7 @@ class Selection(unittest.TestCase):
             b = backends.get()
             self.assertEqual((b.name, b.socket), ('tmux', '/t/sock'))
             self.assertEqual(core.surface(), '%3')
-        with mock.patch.dict(os.environ, AUTOPILOT_BACKEND='tmux'):
+        with mock.patch.dict(os.environ, NIGHTLANE_BACKEND='tmux'):
             self.assertEqual(backends.get().name, 'tmux')
         self.assertEqual(backends.get('tmux').name, 'tmux')
         self.assertEqual(core.surface(), '')
@@ -173,17 +173,17 @@ class Selection(unittest.TestCase):
 class StartInTmux(FakeTmux):
     """`core.py start` inside a tmux pane: the lane id is the pane, and the backend + socket are recorded."""
     def run_hook(self, *args, **env):
-        e = dict(os.environ, AUTOPILOT_STATE_DIR=self.state, AUTOPILOT_DRY_SPAWN='1', AUTOPILOT_NO_NOTIFY='1',
-                 AUTOPILOT_NO_CAFFEINATE='1', AUTOPILOT_SUP_NO_DAEMON='1', TMUX='/t/sock,42,0', TMUX_PANE='%5')
+        e = dict(os.environ, NIGHTLANE_STATE_DIR=self.state, NIGHTLANE_DRY_SPAWN='1', NIGHTLANE_NO_NOTIFY='1',
+                 NIGHTLANE_NO_CAFFEINATE='1', NIGHTLANE_SUP_NO_DAEMON='1', TMUX='/t/sock,42,0', TMUX_PANE='%5')
         e.update(env)
-        for k in ('CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'AUTOPILOT_BACKEND', 'HERDR_ENV', 'HERDR_PANE_ID'):
+        for k in ('CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'NIGHTLANE_BACKEND', 'HERDR_ENV', 'HERDR_PANE_ID'):
             e.pop(k, None)
         return subprocess.run([sys.executable, HOOK, *args], capture_output=True, text=True, env=e, cwd=self.tmp)
 
     def setUp(self):
         super().setUp()
         self.state = os.path.join(self.tmp, 'state'); os.makedirs(self.state)
-        self.goal = os.path.join(self.tmp, 'AUTOPILOT-x.md')
+        self.goal = os.path.join(self.tmp, 'NIGHTLANE-x.md')
         _w(self.goal, '# g\n- [ ] U1 a\n')
 
     def test_start_records_the_tmux_lane(self):
@@ -198,7 +198,7 @@ class StartInTmux(FakeTmux):
     def test_forced_backend_that_disagrees_with_the_tab_is_refused(self):
         r = self.run_hook('start', self.goal, '--backend', 'cmux')
         self.assertEqual(r.returncode, 2)
-        self.assertIn('AUTOPILOT_BACKEND=cmux', r.stdout)
+        self.assertIn('NIGHTLANE_BACKEND=cmux', r.stdout)
         self.assertFalse(os.path.exists(os.path.join(self.state, '%5.json')))
 
     def test_outside_any_terminal_says_so(self):
@@ -227,7 +227,7 @@ TMUX = shutil.which('tmux')
 class RealTmux(unittest.TestCase):
     """Against a real, throwaway tmux server (never the owner's): type, read, draft refusal, tabs, the pill."""
     def setUp(self):
-        self.server = f'autopilot-test-{os.getpid()}'
+        self.server = f'nightlane-test-{os.getpid()}'
         self.addCleanup(subprocess.run, [TMUX, '-L', self.server, 'kill-server'], capture_output=True)
         r = subprocess.run([TMUX, '-L', self.server, '-f', os.devnull, 'new-session', '-d', '-x', '120', '-y', '30',
                             '-P', '-F', '#{pane_id}', 'cat'], capture_output=True, text=True,
@@ -246,8 +246,8 @@ class RealTmux(unittest.TestCase):
         self.fail(f'{needle!r} never appeared: {s!r}')
 
     def test_type_paste_read(self):
-        self.assertTrue(self.b.send_text(self.pane, 'hello-autopilot', submit=True))
-        s = self.wait_screen('hello-autopilot\nhello-autopilot')  # typed line + cat's echo
+        self.assertTrue(self.b.send_text(self.pane, 'hello-nightlane', submit=True))
+        s = self.wait_screen('hello-nightlane\nhello-nightlane')  # typed line + cat's echo
         self.assertTrue(self.b.paste(self.pane, 'pasted block'))
         self.wait_screen('pasted block\npasted block')
         self.assertTrue(self.b.tab_exists(self.pane))
@@ -262,7 +262,7 @@ class RealTmux(unittest.TestCase):
         self.assertTrue(self.b.has_draft(pane))
         self.assertFalse(self.b.send_text(pane, '/clear', submit=True))
         self.assertTrue(self.b.set_status(pane, 'running · g', progress=0.5))
-        v = subprocess.run([TMUX, '-L', self.server, 'show-options', '-p', '-v', '-t', pane, '@autopilot_status'],
+        v = subprocess.run([TMUX, '-L', self.server, 'show-options', '-p', '-v', '-t', pane, '@nightlane_status'],
                            capture_output=True, text=True).stdout.strip()
         self.assertEqual(v, 'running · g 50%')
         self.assertTrue(self.b.clear_status(pane))

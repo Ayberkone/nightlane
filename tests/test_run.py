@@ -1,4 +1,4 @@
-"""v3 U9b: `autopilot run <goal.md>` — backend choice, the tab command and its first prompt, the queue record the
+"""v3 U9b: `nightlane run <goal.md>` — backend choice, the tab command and its first prompt, the queue record the
 supervisor reads, the hooks warning, a detached headless runner, and a real tab in a throwaway tmux server."""
 import io, json, os, shlex, shutil, subprocess, sys, tempfile, time, unittest
 from unittest import mock
@@ -6,11 +6,11 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from autopilot import backends, cli as apcli, core, headless, run, supervisor  # noqa: E402
-from autopilot.backends.fake import FakeBackend  # noqa: E402
+from nightlane import backends, cli as apcli, core, headless, run, supervisor  # noqa: E402
+from nightlane.backends.fake import FakeBackend  # noqa: E402
 
 TERM_VARS = ('CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV',
-             'AUTOPILOT_LANE', 'AUTOPILOT_BACKEND', 'AUTOPILOT_AGENT_CMD')
+             'NIGHTLANE_LANE', 'NIGHTLANE_BACKEND', 'NIGHTLANE_AGENT_CMD')
 TMUX = shutil.which('tmux')
 
 
@@ -21,11 +21,11 @@ class Base(unittest.TestCase):
         self.home = os.path.join(self.tmp, 'home'); os.makedirs(self.home)
         self.state = os.path.join(self.tmp, 'state'); os.makedirs(self.state)
         self.repo = os.path.join(self.tmp, 'repo'); os.makedirs(self.repo)
-        self.goal = os.path.join(self.repo, 'AUTOPILOT-demo.md')
+        self.goal = os.path.join(self.repo, 'NIGHTLANE-demo.md')
         with open(self.goal, 'w') as f:
             f.write('# goal\n- [ ] U1 a\n')
-        envp = mock.patch.dict(os.environ, HOME=self.home, AUTOPILOT_STATE_DIR=self.state, AUTOPILOT_NO_NOTIFY='1', AUTOPILOT_PROTECTED_BRANCHES='none',
-                               AUTOPILOT_DRY_SPAWN='1', AUTOPILOT_SUP_NO_DAEMON='1', AUTOPILOT_CONFIG=os.devnull)
+        envp = mock.patch.dict(os.environ, HOME=self.home, NIGHTLANE_STATE_DIR=self.state, NIGHTLANE_NO_NOTIFY='1', NIGHTLANE_PROTECTED_BRANCHES='none',
+                               NIGHTLANE_DRY_SPAWN='1', NIGHTLANE_SUP_NO_DAEMON='1', NIGHTLANE_CONFIG=os.devnull)
         envp.start(); self.addCleanup(envp.stop)
         for k in TERM_VARS:
             os.environ.pop(k, None)
@@ -51,7 +51,7 @@ class Base(unittest.TestCase):
     def wire_hooks(self):
         os.makedirs(os.path.join(self.repo, '.claude'))
         with open(os.path.join(self.repo, '.claude', 'settings.json'), 'w') as f:
-            json.dump({'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'autopilot hook-stop'}]}]}}, f)
+            json.dump({'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'nightlane hook-stop'}]}]}}, f)
 
 
 class Pick(Base):
@@ -66,7 +66,7 @@ class Pick(Base):
                          'headless')
         self.assertEqual(run.pick_backend(None, env={}, which=lambda e: '/bin/' + e), 'headless')
         self.assertEqual(run.pick_backend(None, env={}, which=none), 'headless')
-        with mock.patch.dict(os.environ, AUTOPILOT_BACKEND='headless'):
+        with mock.patch.dict(os.environ, NIGHTLANE_BACKEND='headless'):
             self.assertEqual(run.pick_backend(None, env={'TMUX': '/s', 'TMUX_PANE': '%1'}, which=none), 'headless')
 
 
@@ -78,14 +78,14 @@ class TabCommand(Base):
         cmd = out.split('command: ', 1)[1].strip()
         words = shlex.split(cmd)
         self.assertEqual(words[:2], ['cd', self.repo])
-        self.assertIn('AUTOPILOT_BACKEND=tmux', words)
+        self.assertIn('NIGHTLANE_BACKEND=tmux', words)
         self.assertIn('CLAUDE_CODE_RETRY_WATCHDOG=1', words)
         i = words.index('exec')
         self.assertEqual(words[i + 1:i + 6], ['claude', '--model', 'opus', '--permission-mode', 'acceptEdits'])
         prompt = words[i + 6]
         self.assertEqual(len(words), i + 7, 'the first prompt is one argument')
         self.assertIn(f'start {self.goal} --for 6h --max-cycles 9 --max-agents 3 --backend tmux .', prompt)
-        self.assertIn('AUTOPILOT: CONTINUE or AUTOPILOT: DONE', prompt)
+        self.assertIn('NIGHTLANE: CONTINUE or NIGHTLANE: DONE', prompt)
         self.assertEqual(self.queue(), {}, 'a dry run records nothing')
 
     def test_goal_paths_with_spaces_survive_both_quotings(self):
@@ -105,7 +105,7 @@ class TabCommand(Base):
         out = io.StringIO()
         with mock.patch('sys.stdout', out):
             self.assertEqual(apcli.main(['run', self.goal, '--backend', 'headless', '--dry-run']), 0)
-        self.assertIn('autopilot headless', out.getvalue().replace("'", ''))
+        self.assertIn('nightlane headless', out.getvalue().replace("'", ''))
         with mock.patch('sys.stdout', io.StringIO()) as o:
             apcli.main(['--help'])
         self.assertIn('run <goal.md>', o.getvalue())
@@ -118,7 +118,7 @@ class OpenTab(Base):
         rc, out = self.run_cli(self.goal, '--backend', 'tmux', '--cwd', self.repo, '--permission-mode', 'acceptEdits')
         self.assertEqual(rc, 0, out)
         (_m, cwd, cmd, name), = [c for c in fake.calls if c[0] == 'new_tab']
-        self.assertEqual((cwd, name), (self.repo, 'autopilot AUTOPILOT-demo'))
+        self.assertEqual((cwd, name), (self.repo, 'nightlane NIGHTLANE-demo'))
         self.assertIn('--backend tmux', cmd)
         self.assertNotIn('warning', out)
         tab = out.split('tab ', 1)[1].split()[0]
@@ -144,7 +144,7 @@ class OpenTab(Base):
         backends.use(FakeBackend())
         rc, out = self.run_cli(self.goal, '--backend', 'cmux', '--cwd', self.repo)
         self.assertEqual(rc, 0)
-        self.assertIn('autopilot init', out)
+        self.assertIn('nightlane init', out)
 
     def test_a_tab_that_cannot_open_is_an_error(self):
         backends.use(FakeBackend(refuse=()))
@@ -157,9 +157,9 @@ class OpenTab(Base):
 
 AGENT = r'''#!/usr/bin/env python3
 import json, os, sys, time
-open(os.environ["FAKE_LOG"], "a").write(json.dumps({"argv": sys.argv[1:], "lane": os.environ.get("AUTOPILOT_LANE"),
+open(os.environ["FAKE_LOG"], "a").write(json.dumps({"argv": sys.argv[1:], "lane": os.environ.get("NIGHTLANE_LANE"),
                                                      "ppid": os.getppid()}) + "\n")
-print(json.dumps({"type": "result", "is_error": False, "result": "nothing left\nAUTOPILOT: DONE",
+print(json.dumps({"type": "result", "is_error": False, "result": "nothing left\nNIGHTLANE: DONE",
                   "session_id": "s1", "num_turns": 1, "total_cost_usd": 0.0, "usage": {}}))
 '''
 
@@ -182,7 +182,7 @@ class Headless(Base):
                                '--agent-cmd', f'{sys.executable} {agent}')
         self.assertEqual(rc, 0, out)
         lane = headless.lane_id(self.goal)
-        self.assertIn(f'AUTOPILOT_LANE={lane}', out)
+        self.assertIn(f'NIGHTLANE_LANE={lane}', out)
         logp = os.path.join(self.state, f'{lane}.runner.log')
         end = time.time() + 30
         st = None
@@ -198,7 +198,7 @@ class Headless(Base):
             call = json.loads(f.readline())
         self.assertEqual(call['lane'], lane)
         self.assertIn('-p', call['argv'])
-        self.assertIn('autopilot headless', self.read(logp))
+        self.assertIn('nightlane headless', self.read(logp))
 
     def test_refuses_a_second_runner(self):
         lane = headless.lane_id(self.goal)
@@ -213,12 +213,12 @@ class Headless(Base):
 class RealTmux(Base):
     """A real tab in a throwaway tmux server that does not run yet (`run` from a plain shell starts it)."""
     def test_run_starts_a_server_and_the_agent_gets_the_first_prompt(self):
-        server = f'autopilot-test-run-{os.getpid()}'
-        os.environ['AUTOPILOT_TMUX_SERVER'] = server
+        server = f'nightlane-test-run-{os.getpid()}'
+        os.environ['NIGHTLANE_TMUX_SERVER'] = server
         self.addCleanup(subprocess.run, [TMUX, '-L', server, 'kill-server'], capture_output=True)
         agent = os.path.join(self.tmp, 'agent.sh')
         with open(agent, 'w') as f:  # prints what it was started with, then stays like an agent would
-            f.write('#!/bin/sh\necho "BACKEND=$AUTOPILOT_BACKEND CWD=$(pwd)"\nfor a in "$@"; do echo "ARG:$a"; done\n'
+            f.write('#!/bin/sh\necho "BACKEND=$NIGHTLANE_BACKEND CWD=$(pwd)"\nfor a in "$@"; do echo "ARG:$a"; done\n'
                     'exec cat\n')
         os.chmod(agent, 0o755)
         self.wire_hooks()

@@ -6,11 +6,11 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
-HOOK = os.path.join(ROOT, 'autopilot', 'core.py')
+HOOK = os.path.join(ROOT, 'nightlane', 'core.py')
 sys.path.insert(0, ROOT)
-from autopilot import backends, core, supervisor  # noqa: E402
-from autopilot.backends import herdr as herdrmod  # noqa: E402
-from autopilot.backends.herdr import HerdrBackend, HerdrError  # noqa: E402
+from nightlane import backends, core, supervisor  # noqa: E402
+from nightlane.backends import herdr as herdrmod  # noqa: E402
+from nightlane.backends.herdr import HerdrBackend, HerdrError  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _rj, _w, _wj  # noqa: E402
 
@@ -91,7 +91,7 @@ class FakeSocket(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.sock = os.path.join(self.tmp, 'h.sock')
         self.h = FakeHerdr(self.sock); self.addCleanup(self.h.close)
-        p = mock.patch.dict(os.environ, AUTOPILOT_CONFIG=os.devnull)
+        p = mock.patch.dict(os.environ, NIGHTLANE_CONFIG=os.devnull)
         p.start(); self.addCleanup(p.stop)
         self.b = HerdrBackend(socket=self.sock); self.b.snap_wait = 0
 
@@ -173,12 +173,12 @@ class Methods(FakeSocket):
     def test_pill(self):
         self.assertTrue(self.b.set_status('w1:p1', 'U3 cycle 2', icon='bolt', color='#fff', progress=0.42))
         self.assertEqual(self.params('pane.report_metadata')[0],
-                         {'pane_id': 'w1:p1', 'source': 'autopilot', 'title': 'U3 cycle 2 42%',
-                          'tokens': {'autopilot': 'U3 cycle 2 42%'}})
+                         {'pane_id': 'w1:p1', 'source': 'nightlane', 'title': 'U3 cycle 2 42%',
+                          'tokens': {'nightlane': 'U3 cycle 2 42%'}})
         self.assertTrue(self.b.clear_status('w1:p1'))
         self.assertEqual(self.params('pane.report_metadata')[1],
-                         {'pane_id': 'w1:p1', 'source': 'autopilot', 'clear_title': True,
-                          'tokens': {'autopilot': None}})
+                         {'pane_id': 'w1:p1', 'source': 'nightlane', 'clear_title': True,
+                          'tokens': {'nightlane': None}})
         self.assertFalse(self.b.log_line('w1:p1', 'x'))
 
     def test_wait_state(self):
@@ -226,10 +226,10 @@ class Refusal(FakeSocket):
 
 class Selection(unittest.TestCase):
     def setUp(self):
-        p = mock.patch.dict(os.environ, AUTOPILOT_CONFIG=os.devnull)
+        p = mock.patch.dict(os.environ, NIGHTLANE_CONFIG=os.devnull)
         p.start(); self.addCleanup(p.stop)
-        for k in ('AUTOPILOT_BACKEND', 'CMUX_SURFACE_ID', 'TMUX', 'TMUX_PANE', 'HERDR_ENV', 'HERDR_PANE_ID',
-                  'HERDR_SOCKET_PATH', 'HERDR_SESSION', 'AUTOPILOT_HERDR_SOCKET'):
+        for k in ('NIGHTLANE_BACKEND', 'CMUX_SURFACE_ID', 'TMUX', 'TMUX_PANE', 'HERDR_ENV', 'HERDR_PANE_ID',
+                  'HERDR_SOCKET_PATH', 'HERDR_SESSION', 'NIGHTLANE_HERDR_SOCKET'):
             os.environ.pop(k, None)
         backends._cache.clear(); self.addCleanup(backends._cache.clear)
 
@@ -244,7 +244,7 @@ class Selection(unittest.TestCase):
 
     def test_socket_resolution(self):
         self.assertEqual(HerdrBackend().socket_path(), os.path.expanduser('~/.config/herdr/herdr.sock'))
-        with mock.patch.dict(os.environ, AUTOPILOT_HERDR_SOCKET='/c/cfg.sock'):
+        with mock.patch.dict(os.environ, NIGHTLANE_HERDR_SOCKET='/c/cfg.sock'):
             self.assertEqual(HerdrBackend().socket_path(), '/c/cfg.sock')
             with mock.patch.dict(os.environ, HERDR_SOCKET_PATH='/h/env.sock'):
                 self.assertEqual(HerdrBackend().socket_path(), '/h/env.sock')  # herdr's own injection wins
@@ -280,11 +280,11 @@ class Selection(unittest.TestCase):
 class StartInHerdr(FakeSocket):
     """`core.py start` inside a herdr pane records the pane + socket; `core.py type` reaches it from outside herdr."""
     def run_hook(self, *args, **env):
-        e = dict(os.environ, AUTOPILOT_STATE_DIR=self.state, AUTOPILOT_DRY_SPAWN='1', AUTOPILOT_NO_NOTIFY='1',
-                 AUTOPILOT_NO_CAFFEINATE='1', AUTOPILOT_SUP_NO_DAEMON='1', HERDR_ENV='1', HERDR_PANE_ID='w1:p1',
+        e = dict(os.environ, NIGHTLANE_STATE_DIR=self.state, NIGHTLANE_DRY_SPAWN='1', NIGHTLANE_NO_NOTIFY='1',
+                 NIGHTLANE_NO_CAFFEINATE='1', NIGHTLANE_SUP_NO_DAEMON='1', HERDR_ENV='1', HERDR_PANE_ID='w1:p1',
                  HERDR_SOCKET_PATH=self.sock)
         e.update(env)
-        for k in ('CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'AUTOPILOT_BACKEND', 'TMUX', 'TMUX_PANE'):
+        for k in ('CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'NIGHTLANE_BACKEND', 'TMUX', 'TMUX_PANE'):
             e.pop(k, None)
         for k in [k for k, v in e.items() if v == '']:
             e.pop(k)
@@ -293,7 +293,7 @@ class StartInHerdr(FakeSocket):
     def setUp(self):
         super().setUp()
         self.state = os.path.join(self.tmp, 'state'); os.makedirs(self.state)
-        self.goal = os.path.join(self.tmp, 'AUTOPILOT-x.md')
+        self.goal = os.path.join(self.tmp, 'NIGHTLANE-x.md')
         _w(self.goal, '# g\n- [ ] U1 a\n')
 
     def test_start_records_the_herdr_lane(self):
@@ -378,9 +378,9 @@ class RealHerdr(unittest.TestCase):
         self.assertTrue(self.screen_has('in-new-tab', p))
         self.assertTrue(self.b.set_status(p, 'U3', progress=0.5))
         info = self.b.pane(p)
-        self.assertEqual((info.get('title'), (info.get('tokens') or {}).get('autopilot')), ('U3 50%', 'U3 50%'))
+        self.assertEqual((info.get('title'), (info.get('tokens') or {}).get('nightlane')), ('U3 50%', 'U3 50%'))
         self.assertTrue(self.b.clear_status(p))
-        self.assertNotIn('autopilot', self.b.pane(p).get('tokens') or {})
+        self.assertNotIn('nightlane', self.b.pane(p).get('tokens') or {})
 
     def test_draft_is_refused(self):
         p = self.b.new_tab(cwd=self.tmp, command="printf '> half typed\\n'; cat")  # a fake prompt line + a held tty

@@ -6,7 +6,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
 sys.path.insert(0, HERE)
-from autopilot import gha, plan, run, verify  # noqa: E402
+from nightlane import gha, plan, run, verify  # noqa: E402
 from test_verify import Repo, git, write  # noqa: E402  (Repo has no tests of its own)
 
 
@@ -14,7 +14,7 @@ class LateGoal(Repo):
     def setUp(self):
         super().setUp()
         # the base fixture commits a goal; this one wants a goal file that git first sees after the work
-        self.goal = os.path.join(self.repo, 'plans', 'AUTOPILOT-late.md')
+        self.goal = os.path.join(self.repo, 'plans', 'NIGHTLANE-late.md')
 
     def test_ticks_that_arrive_with_the_goal_file_are_verified_with_a_note(self):
         a = self.commit('U1 work', {'a.py': 'x = 1\n'})
@@ -82,7 +82,7 @@ class LateGoal(Repo):
 class Reminders(Repo):
     def test_goal_untracked(self):
         self.assertFalse(run.goal_untracked(self.goal))  # the base fixture commits it
-        loose = os.path.join(self.repo, 'plans', 'AUTOPILOT-x.md')
+        loose = os.path.join(self.repo, 'plans', 'NIGHTLANE-x.md')
         write(loose, '- [ ] U1 a\n')
         self.assertTrue(run.goal_untracked(loose))
         outside = os.path.join(self.tmp, 'nogit', 'G.md')
@@ -94,18 +94,18 @@ class Reminders(Repo):
         cwd = os.getcwd()
         os.chdir(self.repo)
         self.addCleanup(os.chdir, cwd)
-        with mock.patch.dict(os.environ, AUTOPILOT_CONFIG=os.devnull):
+        with mock.patch.dict(os.environ, NIGHTLANE_CONFIG=os.devnull):
             rc = plan.cli(['greet cli', '--verify', 'true'], out=out)
         self.assertEqual(rc, 0)
         text = out.getvalue()
         steps = text[text.index('next:'):]
-        self.assertLess(steps.index('git add'), steps.index('autopilot run'))
-        self.assertIn('git commit -m "goal: AUTOPILOT-greet-cli"', steps)
+        self.assertLess(steps.index('git add'), steps.index('nightlane run'))
+        self.assertIn('git commit -m "goal: NIGHTLANE-greet-cli"', steps)
 
     def run_out(self, goal, *extra):
         out = io.StringIO()
         env = {k: v for k, v in os.environ.items() if k not in ('TMUX', 'CMUX_SURFACE_ID', 'HERDR_PANE_ID', 'HERDR_ENV')}
-        env.update(AUTOPILOT_CONFIG=os.devnull, HOME=self.tmp, AUTOPILOT_STATE_DIR=os.path.join(self.tmp, 'state'))
+        env.update(NIGHTLANE_CONFIG=os.devnull, HOME=self.tmp, NIGHTLANE_STATE_DIR=os.path.join(self.tmp, 'state'))
         with mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch.object(run, 'run_headless', return_value=0) as rh:
             rc = run.cli([goal, '--backend', 'headless', '--permission-mode', 'acceptEdits', '--cwd', self.repo,
@@ -113,7 +113,7 @@ class Reminders(Repo):
         return rc, out.getvalue(), rh
 
     def test_run_notes_an_untracked_goal(self):
-        loose = os.path.join(self.repo, 'plans', 'AUTOPILOT-x.md')
+        loose = os.path.join(self.repo, 'plans', 'NIGHTLANE-x.md')
         write(loose, '- [ ] U1 a\n')
         rc, text, rh = self.run_out(loose)
         self.assertEqual(rc, 0)
@@ -123,7 +123,7 @@ class Reminders(Repo):
 
     def test_run_is_quiet_for_a_committed_goal_and_on_dry_run(self):
         self.assertNotIn('not committed', self.run_out(self.goal)[1])
-        loose = os.path.join(self.repo, 'plans', 'AUTOPILOT-x.md')
+        loose = os.path.join(self.repo, 'plans', 'NIGHTLANE-x.md')
         write(loose, '- [ ] U1 a\n')
         self.assertNotIn('not committed', self.run_out(loose, '--dry-run')[1])
 

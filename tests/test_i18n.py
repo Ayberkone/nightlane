@@ -1,16 +1,16 @@
-"""v3 U5b: user-facing strings are English by default; AUTOPILOT_LANG=tr gives the old Turkish text."""
+"""v3 U5b: user-facing strings are English by default; NIGHTLANE_LANG=tr gives the old Turkish text."""
 import json, os, string, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-from autopilot import chain_status_page as csp, core, i18n, supervisor  # noqa: E402
-from autopilot.i18n import t  # noqa: E402
+from nightlane import chain_status_page as csp, core, i18n, supervisor  # noqa: E402
+from nightlane.i18n import t  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _w, _wj  # noqa: E402
 
-EN = {'AUTOPILOT_LANG': 'en', 'AUTOPILOT_CONFIG': os.devnull}
-TR = {'AUTOPILOT_LANG': 'tr', 'AUTOPILOT_CONFIG': os.devnull}
+EN = {'NIGHTLANE_LANG': 'en', 'NIGHTLANE_CONFIG': os.devnull}
+TR = {'NIGHTLANE_LANG': 'tr', 'NIGHTLANE_CONFIG': os.devnull}
 
 
 def fields(tpl):
@@ -34,7 +34,7 @@ class Table(unittest.TestCase):
             self.assertEqual(t('no.such.key'), 'no.such.key')
 
     def test_unknown_language_falls_back_to_english(self):
-        with mock.patch.dict(os.environ, {'AUTOPILOT_LANG': 'xx', 'AUTOPILOT_CONFIG': os.devnull}):
+        with mock.patch.dict(os.environ, {'NIGHTLANE_LANG': 'xx', 'NIGHTLANE_CONFIG': os.devnull}):
             self.assertEqual(t('sup.chain_end', name='G.md'), 'G.md finished, nothing else in the queue.')
 
 
@@ -49,19 +49,19 @@ class CoreNotifications(unittest.TestCase):
     def test_recover_english_by_default_and_turkish_as_a_locale(self):
         st = {'goal': '/x/G.md', 'cycle': 4}
         self.assertEqual(self.sent(EN, lambda: core.recover(dict(st), 's', 'tab alive')),
-                         ['✅ autopilot is running again — G.md, cycle 4: tab alive'])
+                         ['✅ nightlane is running again — G.md, cycle 4: tab alive'])
         self.assertEqual(self.sent(TR, lambda: core.recover(dict(st), 's', 'tab alive')),
-                         ['✅ autopilot devam ediyor — G.md, döngü 4: tab alive'])
+                         ['✅ nightlane devam ediyor — G.md, döngü 4: tab alive'])
 
     def test_old_turkish_texts_are_kept_verbatim(self):
         with mock.patch.dict(os.environ, TR):
             self.assertEqual(t('core.finished', reason='r', goal='G.md', cycle=3, progress='P.md'),
-                             '🤖 autopilot bitti — r\nhedef: G.md, 3 döngü\nilerleme: P.md')
+                             '🤖 nightlane bitti — r\nhedef: G.md, 3 döngü\nilerleme: P.md')
             self.assertEqual(t('core.limit', goal='G.md', cycle=2, kind='session', at='15:45') + t('core.limit_guess'),
-                             '⏳ autopilot limitte — G.md, döngü 2: session limiti, 15:45 sonra devam'
+                             '⏳ nightlane limitte — G.md, döngü 2: session limiti, 15:45 sonra devam'
                              ' (sıfırlanma saati okunamadı, tahmini)')
             self.assertEqual(t('core.stalled', goal='G.md', cycle=1),
-                             '⚠️ autopilot TAKILDI — G.md, döngü 1: devam komutu sekmeye ulaşmadı; '
+                             '⚠️ nightlane TAKILDI — G.md, döngü 1: devam komutu sekmeye ulaşmadı; '
                              'birkaç kez daha denenecek.')
 
     def test_turkish_prompt_detection_is_unchanged(self):
@@ -80,25 +80,25 @@ class SupervisorAlerts(unittest.TestCase):
 
     def test_alert_goes_out_in_english_and_the_manager_prompt_stays_english(self):
         out, m = self.alert(EN, 'sup.unreadable', name='G.md')
-        self.assertEqual(out, ['🛟 autopilot supervisor — G.md: the tab cannot be read (closed?).'])
+        self.assertEqual(out, ['🛟 nightlane supervisor — G.md: the tab cannot be read (closed?).'])
         self.assertEqual(m['wake'], 'manager prompt')
 
     def test_alert_in_turkish(self):
         out, m = self.alert(TR, 'sup.budget', name='G.md', n=2, left=3)
-        self.assertEqual(out, ['🛟 autopilot gözcü — G.md: bütçe 2 kez yenilendi, hâlâ 3 iş açık. Durdu.'])
+        self.assertEqual(out, ['🛟 nightlane gözcü — G.md: bütçe 2 kez yenilendi, hâlâ 3 iş açık. Durdu.'])
         self.assertEqual(m['wake'], 'manager prompt')
 
 
 class Page(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
-        goal = os.path.join(self.d, 'AUTOPILOT-W.md')
+        goal = os.path.join(self.d, 'NIGHTLANE-W.md')
         _w(goal, '- [x] a\n- [ ] b\n')
         _wj(os.path.join(self.d, 'W.json'), {'status': 'running', 'goal': goal, 'cycle': 1, 'max_cycles': 5, 'deadline': ''})
 
     def test_english_default(self):
         with mock.patch.dict(os.environ, EN):
-            body = csp.autopilot_section(self.d)[0]
+            body = csp.nightlane_section(self.d)[0]
             page = csp.page([body], False)
         for s in ('>Running<', 'cycle 1/5', 'Units: 1/2 done', '1 running', '0 finished (last 48 h)'):
             self.assertIn(s, body)
@@ -106,18 +106,18 @@ class Page(unittest.TestCase):
         self.assertIn('<title>Chain status</title>', page)
         self.assertNotIn('çalışıyor', page)
         with mock.patch.dict(os.environ, EN):
-            self.assertIn('No chain or autopilot lane found.', csp.page([], False))
+            self.assertIn('No chain or nightlane lane found.', csp.page([], False))
 
     def test_turkish_locale(self):
         with mock.patch.dict(os.environ, TR):
-            body = csp.autopilot_section(self.d)[0]
+            body = csp.nightlane_section(self.d)[0]
             page = csp.page([body], False)
             empty = csp.page([], False)
         for s in ('>Çalışıyor<', 'döngü 1/5', 'Birimler: 1/2 bitti', '1 hat çalışıyor', '0 bitti (son 48 sa)'):
             self.assertIn(s, body)
         self.assertIn('<html lang="tr">', page)
         self.assertIn('<title>Zincir Durumu</title>', page)
-        self.assertIn('Hiç zincir ya da autopilot hattı bulunamadı.', empty)
+        self.assertIn('Hiç zincir ya da nightlane hattı bulunamadı.', empty)
 
 
 if __name__ == '__main__':

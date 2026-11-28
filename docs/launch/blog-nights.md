@@ -3,9 +3,9 @@
 
 # 3 nights of unattended agents: what broke
 
-*Draft, nothing posted. All numbers are aggregates from one machine's autopilot state dir. No goal names, repos or paths.*
+*Draft, nothing posted. All numbers are aggregates from one machine's nightlane state dir. No goal names, repos or paths.*
 
-For five days I let Claude Code sessions work through goal files on their own, mostly at night, on a production monorepo and on autopilot itself. Each lane got a goal file with numbered units, a deadline, a cycle budget, and one rule: a unit only counts when git can see it. Here is what the state dir says happened.
+For five days I let Claude Code sessions work through goal files on their own, mostly at night, on a production monorepo and on nightlane itself. Each lane got a goal file with numbered units, a deadline, a cycle budget, and one rule: a unit only counts when git can see it. Here is what the state dir says happened.
 
 | What | Count |
 |---|---:|
@@ -35,9 +35,9 @@ For five days I let Claude Code sessions work through goal files on their own, m
 
 ## What broke
 
-**The prompt that never arrived (6 stalls).** The most common failure wasn't the model at all. Autopilot clears the session and types the resume prompt into the terminal tab. Six times the prompt didn't land: the tab was asleep, a half-typed draft was sitting in the input, or a dialog had focus. The session just sat there. Autopilot now checks that a new cycle actually started after it sends the prompt, and if not, retries with a longer wait. All 6 recovered without me. Before that check existed, a stuck tab meant a lost night.
+**The prompt that never arrived (6 stalls).** The most common failure wasn't the model at all. Nightlane clears the session and types the resume prompt into the terminal tab. Six times the prompt didn't land: the tab was asleep, a half-typed draft was sitting in the input, or a dialog had focus. The session just sat there. Nightlane now checks that a new cycle actually started after it sends the prompt, and if not, retries with a longer wait. All 6 recovered without me. Before that check existed, a stuck tab meant a lost night.
 
-**Double endings that looked like stalls.** Another Stop hook blocked a reply, so the old session ended its cycle a second time, after the next resume prompt was already queued. Autopilot started the next cycle twice, and the second start looked like a resume that never arrived. Another night, three endings in 4 seconds burned three cycles. The fix was boring: a session that already ended its cycle can't end it again, so the extra endings are no-ops.
+**Double endings that looked like stalls.** Another Stop hook blocked a reply, so the old session ended its cycle a second time, after the next resume prompt was already queued. Nightlane started the next cycle twice, and the second start looked like a resume that never arrived. Another night, three endings in 4 seconds burned three cycles. The fix was boring: a session that already ended its cycle can't end it again, so the extra endings are no-ops.
 
 **The terminal backend is not reliable (5 errors).** "Socket closed before reply", "Command timed out", "Request timed out after 7 seconds". The multiplexer's API fails now and then, at night too. Every backend call is failure-tolerant and hooks always exit 0, so a failed call doesn't kill the lane.
 
@@ -45,11 +45,11 @@ For five days I let Claude Code sessions work through goal files on their own, m
 
 **Tests that expired inside their own run.** A test had a hardcoded deadline of the same morning the lane was running. It passed in the evening and failed after 08:00. Rule since then: no absolute dates in tests, only `now ± delta` or an injected clock.
 
-**Stops I never typed (5 of 23 finished lanes).** Five lanes ended on an `autopilot stop` command, and none of them came from me. Three stopped in the same second, minutes after one of them hit `Not logged in`: an agent or the manager lane cleaned up on its own. That's fine as a decision, but the log only said "stopped by command", with no word on who sent it. The other 18 ended with the model reporting DONE.
+**Stops I never typed (5 of 23 finished lanes).** Five lanes ended on an `nightlane stop` command, and none of them came from me. Three stopped in the same second, minutes after one of them hit `Not logged in`: an agent or the manager lane cleaned up on its own. That's fine as a decision, but the log only said "stopped by command", with no word on who sent it. The other 18 ended with the model reporting DONE.
 
 ## What didn't break (this time)
 
-- **Usage limits: 0 in this window.** Autopilot waits out a usage limit (with jitter) and resumes after the reset. In these five days no lane hit one, so this table can't show that part working, and I won't claim it from these numbers.
+- **Usage limits: 0 in this window.** Nightlane waits out a usage limit (with jitter) and resumes after the reset. In these five days no lane hit one, so this table can't show that part working, and I won't claim it from these numbers.
 - **Quarantines: 0.** The supervisor quarantines a lane after more than 4 resumes or restarts in 2 hours. Nothing came close.
 - **Sleep.** The supervisor noticed the machine had slept once (its ticks were far apart). It shifted its quiet timers to now and sent no resumes that tick, so a wake-up didn't look like six stalled lanes.
 
@@ -59,20 +59,20 @@ This is the part I care about. In the 28 cycles with a per-cycle record, the age
 
 Two caveats, because that number looks too clean:
 
-1. "HEAD moved" is the weak check. The strong one is `autopilot verify <goal.md>`: every ticked unit needs `done: <sha>` that git can resolve, and its `verify:` command has to pass. The table only counts the weak one, because older lanes didn't record more.
+1. "HEAD moved" is the weak check. The strong one is `nightlane verify <goal.md>`: every ticked unit needs `done: <sha>` that git can resolve, and its `verify:` command has to pass. The table only counts the weak one, because older lanes didn't record more.
 2. Only 28 of 237 cycles have a per-cycle record. The older lanes ran before that existed. The 237 is real, but the claimed-vs-verified split only covers the newer lanes.
 
-Agents can claim work they didn't do, and that is why autopilot exists. In this window the discipline held. The morning report says VERIFIED or CLAIMED next to each unit, so you don't have to trust the agent or me.
+Agents can claim work they didn't do, and that is why nightlane exists. In this window the discipline held. The morning report says VERIFIED or CLAIMED next to each unit, so you don't have to trust the agent or me.
 
 ## Reproduce the numbers
 
 ```sh
-python3 docs/launch/night_stats.py --state-dir ~/.autopilot/state        # a markdown table
-python3 docs/launch/night_stats.py --state-dir ~/.autopilot/state --json # the raw counts
+python3 docs/launch/night_stats.py --state-dir ~/.nightlane/state        # a markdown table
+python3 docs/launch/night_stats.py --state-dir ~/.nightlane/state --json # the raw counts
 ```
 
 It copies the state dir to a temp dir and reads only the copy, so you can point it at a live run. It prints counts only.
 
 ---
 
-*nightlane (the `autopilot` command) is a personal project, v3.0.0 on PyPI, Claude Code first. It works with herdr, tmux, cmux or no multiplexer at all. Link: https://github.com/Ayberkone/nightlane*
+*nightlane is a personal project, on PyPI, Claude Code first. It works with herdr, tmux, cmux or no multiplexer at all. Link: https://github.com/Ayberkone/nightlane*

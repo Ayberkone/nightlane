@@ -1,13 +1,13 @@
-"""v3 U5: settings come from env > ~/.autopilot/config.toml > neutral defaults; English by default."""
+"""v3 U5: settings come from env > ~/.nightlane/config.toml > neutral defaults; English by default."""
 import json, os, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
-from autopilot import config, dashboard_page, report  # noqa: E402
+from nightlane import config, dashboard_page, report  # noqa: E402
 
-SAMPLE = '''# autopilot settings
+SAMPLE = '''# nightlane settings
 state_dir = "~/lanes/state"   # trailing comment
 lang = 'tr'
 worktree_repos = ["api", "web"]
@@ -28,8 +28,8 @@ class Env(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.cfg = os.path.join(self.tmp, 'config.toml')
-        keep = {k: v for k, v in os.environ.items() if not k.startswith(('AUTOPILOT_', 'XDG_'))}
-        keep.update(HOME=self.tmp, AUTOPILOT_CONFIG=self.cfg)
+        keep = {k: v for k, v in os.environ.items() if not k.startswith(('NIGHTLANE_', 'XDG_'))}
+        keep.update(HOME=self.tmp, NIGHTLANE_CONFIG=self.cfg)
         p = mock.patch.dict(os.environ, keep, clear=True)
         p.start()
         self.addCleanup(p.stop)
@@ -46,15 +46,15 @@ class Parsing(Env):
     def test_sample_flattens_to_env_names(self):
         self.write(SAMPLE)
         flat = config.load()
-        self.assertEqual(flat['AUTOPILOT_STATE_DIR'], '~/lanes/state')
-        self.assertEqual(flat['AUTOPILOT_LANG'], 'tr')
-        self.assertEqual(flat['AUTOPILOT_WORKTREE_REPOS'], 'api web')
-        self.assertEqual(flat['AUTOPILOT_CMUX_SIDEBAR'], '0')
-        self.assertEqual(flat['AUTOPILOT_PATH_WITH_HASH'], 'a#b')
-        self.assertEqual(flat['AUTOPILOT_ESCAPED'], 'say "hi"\tthere')
-        self.assertEqual(flat['AUTOPILOT_SUP_SILENT'], '3000')
-        self.assertEqual(flat['AUTOPILOT_SUP_BACKOFF'], '1.5')
-        self.assertEqual(flat['AUTOPILOT_TELEGRAM_ENV'], '~/.secrets/tg.env')
+        self.assertEqual(flat['NIGHTLANE_STATE_DIR'], '~/lanes/state')
+        self.assertEqual(flat['NIGHTLANE_LANG'], 'tr')
+        self.assertEqual(flat['NIGHTLANE_WORKTREE_REPOS'], 'api web')
+        self.assertEqual(flat['NIGHTLANE_CMUX_SIDEBAR'], '0')
+        self.assertEqual(flat['NIGHTLANE_PATH_WITH_HASH'], 'a#b')
+        self.assertEqual(flat['NIGHTLANE_ESCAPED'], 'say "hi"\tthere')
+        self.assertEqual(flat['NIGHTLANE_SUP_SILENT'], '3000')
+        self.assertEqual(flat['NIGHTLANE_SUP_BACKOFF'], '1.5')
+        self.assertEqual(flat['NIGHTLANE_TELEGRAM_ENV'], '~/.secrets/tg.env')
 
     def test_fallback_parser_matches_tomllib(self):
         try:
@@ -72,7 +72,7 @@ class Parsing(Env):
         self.write('this is = = not toml [')
         with mock.patch('sys.stderr'):
             self.assertEqual(config.load(), {})
-            self.assertEqual(config.get('AUTOPILOT_LANG', 'en'), 'en')
+            self.assertEqual(config.get('NIGHTLANE_LANG', 'en'), 'en')
 
     def test_missing_file_is_empty(self):
         self.assertEqual(config.load(), {})
@@ -81,12 +81,12 @@ class Parsing(Env):
 class Precedence(Env):
     def test_env_beats_file_beats_default(self):
         self.write('[sup]\nsilent = 42\n')
-        self.assertEqual(config.get_float('AUTOPILOT_SUP_SILENT', 3000), 42.0)
-        os.environ['AUTOPILOT_SUP_SILENT'] = '7'
-        self.assertEqual(config.get_float('AUTOPILOT_SUP_SILENT', 3000), 7.0)
-        os.environ['AUTOPILOT_SUP_SILENT'] = ''  # an empty env var counts as unset
-        self.assertEqual(config.get_float('AUTOPILOT_SUP_SILENT', 3000), 42.0)
-        self.assertEqual(config.get_float('AUTOPILOT_SUP_NOPE', 3000), 3000.0)
+        self.assertEqual(config.get_float('NIGHTLANE_SUP_SILENT', 3000), 42.0)
+        os.environ['NIGHTLANE_SUP_SILENT'] = '7'
+        self.assertEqual(config.get_float('NIGHTLANE_SUP_SILENT', 3000), 7.0)
+        os.environ['NIGHTLANE_SUP_SILENT'] = ''  # an empty env var counts as unset
+        self.assertEqual(config.get_float('NIGHTLANE_SUP_SILENT', 3000), 42.0)
+        self.assertEqual(config.get_float('NIGHTLANE_SUP_NOPE', 3000), 3000.0)
 
     def test_file_change_is_picked_up(self):
         self.write('lang = "tr"\n')
@@ -95,40 +95,40 @@ class Precedence(Env):
         self.assertEqual(config.lang(), 'en')
 
     def test_bad_number_falls_back_to_default(self):
-        os.environ['AUTOPILOT_SUP_SILENT'] = 'soon'
-        self.assertEqual(config.get_float('AUTOPILOT_SUP_SILENT', 30), 30.0)
+        os.environ['NIGHTLANE_SUP_SILENT'] = 'soon'
+        self.assertEqual(config.get_float('NIGHTLANE_SUP_SILENT', 30), 30.0)
 
 
 class Defaults(Env):
-    def test_state_and_dashboard_live_under_dot_autopilot(self):
+    def test_state_and_dashboard_live_under_dot_nightlane(self):
         with mock.patch.object(sys, 'platform', 'darwin'):
-            self.assertEqual(config.state_dir(), os.path.join(self.tmp, '.autopilot', 'state'))
-        self.assertEqual(config.dashboard_dir(), os.path.join(self.tmp, '.autopilot', 'dashboard'))
+            self.assertEqual(config.state_dir(), os.path.join(self.tmp, '.nightlane', 'state'))
+        self.assertEqual(config.dashboard_dir(), os.path.join(self.tmp, '.nightlane', 'dashboard'))
         self.assertEqual(config.config_path(), self.cfg)
 
     def test_xdg_state_home_on_linux_only(self):
         os.environ['XDG_STATE_HOME'] = os.path.join(self.tmp, 'xdg')
         with mock.patch.object(sys, 'platform', 'linux'):
-            self.assertEqual(config.state_dir(), os.path.join(self.tmp, 'xdg', 'autopilot'))
+            self.assertEqual(config.state_dir(), os.path.join(self.tmp, 'xdg', 'nightlane'))
         with mock.patch.object(sys, 'platform', 'darwin'):
-            self.assertEqual(config.state_dir(), os.path.join(self.tmp, '.autopilot', 'state'))
+            self.assertEqual(config.state_dir(), os.path.join(self.tmp, '.nightlane', 'state'))
 
     def test_env_and_file_override_state_dir(self):
         self.write('state_dir = "~/elsewhere"\n')
         self.assertEqual(config.state_dir(), os.path.join(self.tmp, 'elsewhere'))
-        os.environ['AUTOPILOT_STATE_DIR'] = os.path.join(self.tmp, 'env')
+        os.environ['NIGHTLANE_STATE_DIR'] = os.path.join(self.tmp, 'env')
         self.assertEqual(config.state_dir(), os.path.join(self.tmp, 'env'))
 
     def test_lang_defaults_to_english(self):
         self.assertEqual(config.lang(), 'en')
-        os.environ['AUTOPILOT_LANG'] = 'TR'
+        os.environ['NIGHTLANE_LANG'] = 'TR'
         self.assertEqual(config.lang(), 'tr')
-        os.environ['AUTOPILOT_LANG'] = 'klingon'
+        os.environ['NIGHTLANE_LANG'] = 'klingon'
         self.assertEqual(config.lang(), 'en')
 
     def test_hook_uses_neutral_state_dir_in_a_fresh_interpreter(self):
         env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
-        code = 'from autopilot import core, statusline, supervisor; print(core.STATE_DIR); print(statusline.STATE_DIR)'
+        code = 'from nightlane import core, statusline, supervisor; print(core.STATE_DIR); print(statusline.STATE_DIR)'
         out = subprocess.run([sys.executable, '-I', '-c', f'import sys; sys.path.insert(0, {ROOT!r}); {code}'],
                              env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -150,7 +150,7 @@ class EnglishFirst(Env):
             en = dashboard_page.page(dict(model))
             tr = dashboard_page.page(dict(model, lang='tr'))
         except Exception:  # the page wants a fuller model; build one from an empty state dir
-            from autopilot import dashboard_data
+            from nightlane import dashboard_data
             base = dashboard_data.build(os.path.join(self.tmp, 'state'))
             en = dashboard_page.page(dict(base, lang='en'))
             tr = dashboard_page.page(dict(base, lang='tr'))
@@ -158,9 +158,9 @@ class EnglishFirst(Env):
         self.assertIn('data-lang="tr"', tr)
 
     def test_no_private_project_name_in_package_code(self):
-        for name in os.listdir(os.path.join(ROOT, 'autopilot')):
+        for name in os.listdir(os.path.join(ROOT, 'nightlane')):
             if name.endswith('.py'):
-                with open(os.path.join(ROOT, 'autopilot', name), encoding='utf-8') as f:
+                with open(os.path.join(ROOT, 'nightlane', name), encoding='utf-8') as f:
                     self.assertNotIn('farma' + 'link', f.read().lower(), name)
 
 

@@ -26,14 +26,13 @@ classifiers = [
 ]
 
 [project.scripts]
-autopilot = "autopilot.cli:main"
-nightlane = "autopilot.cli:main"
+nightlane = "nightlane.cli:main"
 
 [tool.setuptools]
-packages = ["autopilot", "autopilot.backends"]
+packages = ["nightlane", "nightlane.backends"]
 
 [tool.setuptools.package-data]
-autopilot = ["templates/*.md"]
+nightlane = ["templates/*.md"]
 
 [tool.setuptools.dynamic]
-version = { attr = "autopilot.__version__" }
+version = { attr = "nightlane.__version__" }

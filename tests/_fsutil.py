@@ -23,7 +23,7 @@ def _wj(path, obj, **kw):
 
 
 # --- v3 U40: suite speed guard -------------------------------------------------------------------------------
-# A test over AUTOPILOT_TEST_TIME_LIMIT seconds (default 60; 0 = off, for slow machines) fails with its name, so a
+# A test over NIGHTLANE_TEST_TIME_LIMIT seconds (default 60; 0 = off, for slow machines) fails with its name, so a
 # real-clock wait (the 45-minute limit fallback that hid as "machine load" for a week, U39) can't pass silently.
 # While a test runs past the limit, faulthandler dumps every thread's stack to stderr once, to show where it waits.
 # Installed on import; every suite run imports this module (test_speed_u40 does, among ~25 others).
@@ -36,7 +36,7 @@ import unittest
 
 def time_limit():
     try:
-        return float(os.environ.get('AUTOPILOT_TEST_TIME_LIMIT', '60'))
+        return float(os.environ.get('NIGHTLANE_TEST_TIME_LIMIT', '60'))
     except ValueError:
         return 60.0
 
@@ -60,14 +60,14 @@ def _guarded_run(self, result=None):
         took = time.monotonic() - t0
         if took > limit:
             msg = (f'{self.id()} took {took:.1f}s, over the {limit:g}s test time limit: a real-clock wait? '
-                   f'Inject the clock, or set AUTOPILOT_TEST_TIME_LIMIT=0 on a slow machine.')
+                   f'Inject the clock, or set NIGHTLANE_TEST_TIME_LIMIT=0 on a slow machine.')
             result.addFailure(self, (AssertionError, AssertionError(msg), None))
 
 
-if not getattr(unittest.TestCase.run, '_autopilot_guard', False):
+if not getattr(unittest.TestCase.run, '_nightlane_guard', False):
     _ORIG_RUN = unittest.TestCase.run
-    _guarded_run._autopilot_guard = True
+    _guarded_run._nightlane_guard = True
     unittest.TestCase.run = _guarded_run
 else:  # imported twice under two names (tests/ on sys.path and as a package): keep the first wrapper
-    _ORIG_RUN = unittest.TestCase.run._autopilot_orig
-_guarded_run._autopilot_orig = _ORIG_RUN
+    _ORIG_RUN = unittest.TestCase.run._nightlane_orig
+_guarded_run._nightlane_orig = _ORIG_RUN

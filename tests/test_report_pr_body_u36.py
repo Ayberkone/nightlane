@@ -1,10 +1,10 @@
-"""v3 U36: `autopilot report --pr-body` — the morning report as a GitHub PR description, plus the scheduled-lane docs."""
+"""v3 U36: `nightlane report --pr-body` — the morning report as a GitHub PR description, plus the scheduled-lane docs."""
 import os, re, subprocess, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 sys.path.insert(0, HERE)
-from autopilot import report  # noqa: E402
+from nightlane import report  # noqa: E402
 import test_report as base  # noqa: E402
 from _fsutil import _r  # noqa: E402
 
@@ -15,7 +15,7 @@ class PrBody(base.ReportModel):
     def gitlane(self, **kw):
         repo, start, sha1 = self.mkrepo()
         st = dict(repo=repo, start_sha=start, start_units=0, finished_reason='deadline reached',
-                  branch='autopilot/night-1')
+                  branch='nightlane/night-1')
         st.update(kw)
         self.lane('G', f'- [x] U1 add | pipes done: {sha1[:8]}\n- [x] U2 b\n- [x] U3 c done: deadbeef\n- [ ] U4 d\n'
                        '  - BLOCKED(owner): which db?\n',
@@ -31,8 +31,8 @@ class PrBody(base.ReportModel):
         self.assertIsNone(units[2]['commit'])
         self.assertEqual(len(r['commits']), 2)
         md = report.render_pr_body([r], at=self.now)
-        self.assertIn('## autopilot: G.md — ', md)
-        self.assertIn('Branch `autopilot/night-1` · 2 commit(s) · 2 files +3/-0 · units 3/4 ticked', md)
+        self.assertIn('## nightlane: G.md — ', md)
+        self.assertIn('Branch `nightlane/night-1` · 2 commit(s) · 2 files +3/-0 · units 3/4 ticked', md)
         self.assertIn(':warning: **1/3 unit(s) ticked in this run are proven by git.**', md)
         self.assertIn(f'| :white_check_mark: | U1 add \\| pipes | VERIFIED | `{sha1[:7]}` U1 |', md)
         self.assertIn('| :x: | U2 b | CLAIMED | no `done: <sha>` |', md)
@@ -70,7 +70,7 @@ class PrBody(base.ReportModel):
         self.gitlane()
         self.lane('Z', '- [ ] U1 a\n')
         reps = report.build(self.state, at=self.now)
-        for key in ('G', 'g.md', 'G', 'autopilot/night-1'):
+        for key in ('G', 'g.md', 'G', 'nightlane/night-1'):
             self.assertEqual([r['surface'] for r in report.pick(reps, key)], ['G'], key)
         self.assertEqual(report.pick(reps, 'nope'), [])
         self.assertEqual(len(report.pick(reps, None)), 2)
@@ -80,7 +80,7 @@ class PrBody(base.ReportModel):
         self.lane('Z', '- [ ] U1 a\n')
         r = self.cli('--pr-body', '--lane', 'G')
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(r.stdout.startswith('## autopilot: G.md'), r.stdout[:80])
+        self.assertTrue(r.stdout.startswith('## nightlane: G.md'), r.stdout[:80])
         self.assertNotIn('Z.md', r.stdout)
         out = os.path.join(self.tmp, 'body.md')
         r = self.cli('--pr-body', '--lane', 'G', '--out', out)
@@ -90,20 +90,20 @@ class PrBody(base.ReportModel):
         self.assertEqual(self.cli('--pr-body', '--json').returncode, 2)
         self.assertEqual(self.cli('--out', os.path.join(self.tmp, 'no', 'dir', 'x.md')).returncode, 2)
         r = self.cli('--lang', 'en')  # the plain report is unchanged
-        self.assertIn('autopilot morning report', r.stdout)
+        self.assertIn('nightlane morning report', r.stdout)
 
 
 class ScheduledLaneDocs(unittest.TestCase):
     def test_github_action_doc_has_the_scheduled_lane(self):
         doc = _r(os.path.join(ROOT, 'docs', 'reference', 'github-action.md'))
         sec = doc[doc.index('## Scheduled lane'):]
-        for needle in ('schedule:', 'cron:', 'autopilot run', '--backend headless', '--worktree', '--foreground', 'report --pr-body',
+        for needle in ('schedule:', 'cron:', 'nightlane run', '--backend headless', '--worktree', '--foreground', 'report --pr-body',
                        'gh pr create', '--body-file', 'contents: write', 'pull-requests: write', 'timeout-minutes'):
             self.assertIn(needle, sec, needle)
 
     def test_cli_doc_mentions_pr_body(self):
         self.assertIn('--pr-body', _r(os.path.join(ROOT, 'docs', 'reference', 'cli.md')))
-        from autopilot import cli
+        from nightlane import cli
         self.assertIn('--pr-body', cli.USAGE)
 
 

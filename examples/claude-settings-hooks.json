@@ -1,30 +1,30 @@
 {
-  "statusLine": { "type": "command", "command": "python3 ~/autopilot/scripts/statusline-tee.py" },
+  "statusLine": { "type": "command", "command": "python3 ~/nightlane/scripts/statusline-tee.py" },
   "hooks": {
     "PreToolUse": [
       { "matcher": "Agent|Task|Workflow",
-        "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-agent" }] },
+        "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-agent" }] },
       { "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-bash" }] }
+        "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-bash" }] }
     ],
     "PostToolUse": [
       { "matcher": "*",
-        "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-tool" }] }
+        "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-tool" }] }
     ],
     "UserPromptSubmit": [
       { "hooks": [
-        { "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-prompt" },
-        { "type": "command", "command": "python3 ~/autopilot/hooks/autopilot_supervisor.py ensure" }
+        { "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-prompt" },
+        { "type": "command", "command": "python3 ~/nightlane/hooks/nightlane_supervisor.py ensure" }
       ] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-stop" }] }
+      { "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-stop" }] }
     ],
     "StopFailure": [
-      { "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-stopfail" }] }
+      { "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-stopfail" }] }
     ],
     "Notification": [
-      { "hooks": [{ "type": "command", "command": "python3 ~/autopilot/hooks/autopilot.py hook-notify" }] }
+      { "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-notify" }] }
     ]
   }
 }

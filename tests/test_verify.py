@@ -1,11 +1,11 @@
-"""v3 U13: `autopilot verify` — VERIFIED vs CLAIMED ticks for any repo + goal file, suspicious flags, --run-verify."""
+"""v3 U13: `nightlane verify` — VERIFIED vs CLAIMED ticks for any repo + goal file, suspicious flags, --run-verify."""
 import io, json, os, shutil, subprocess, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from autopilot import cli as apcli, goalfile, verify  # noqa: E402
+from nightlane import cli as apcli, goalfile, verify  # noqa: E402
 
 
 def git(repo, *args):

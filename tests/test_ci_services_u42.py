@@ -28,12 +28,12 @@ class CIServiceFiles(unittest.TestCase):
         b = step('systemd-analyze')
         self.assertIn("runner.os == 'Linux'", b)
         self.assertIn('supervisor install-systemd --dir "$RUNNER_TEMP"', b)
-        self.assertIn('systemd-analyze verify --user "$RUNNER_TEMP/autopilot-supervisor.service"', b)
+        self.assertIn('systemd-analyze verify --user "$RUNNER_TEMP/nightlane-supervisor.service"', b)
         self.assertIn('set -euo pipefail', b)
-        self.assertIn('AUTOPILOT_STATE_DIR', b)  # never the runner's real ~/.autopilot
+        self.assertIn('NIGHTLANE_STATE_DIR', b)  # never the runner's real ~/.nightlane
 
     def test_plutil_step(self):
-        from autopilot import supervisor
+        from nightlane import supervisor
         b = step('plutil')
         self.assertIn("runner.os == 'macOS'", b)
         self.assertIn('supervisor install-launchd --dir "$RUNNER_TEMP"', b)
@@ -41,7 +41,7 @@ class CIServiceFiles(unittest.TestCase):
         self.assertIn('set -euo pipefail', b)
 
     def test_names_match_the_code(self):
-        from autopilot import supervisor
+        from nightlane import supervisor
         self.assertIn(supervisor.SYSTEMD_UNIT, step('systemd-analyze'))
         self.assertIn(supervisor.LAUNCHD_LABEL, step('plutil'))
 

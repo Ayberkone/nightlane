@@ -1,0 +1,11 @@
+#!/bin/sh
+# nightlane Claude Code plugin: forward one hook to the nightlane CLI. Always exits 0, so a missing CLI never
+# breaks a session. NIGHTLANE_BIN overrides the program (e.g. "python3 -m nightlane" from a checkout).
+if [ -n "$NIGHTLANE_BIN" ]; then
+  exec $NIGHTLANE_BIN plugin-hook "$@"
+fi
+if command -v nightlane >/dev/null 2>&1; then
+  exec nightlane plugin-hook "$@"
+fi
+echo "nightlane plugin: the nightlane CLI is not on PATH, so the '$*' hook did nothing. Install it: pipx install nightlane" >&2
+exit 0

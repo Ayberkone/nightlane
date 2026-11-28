@@ -12,7 +12,7 @@ The problem isn't the model's coding. It's that "✅ all done" sometimes has no 
 
 3/
 So a tick only counts with a `done: <sha>` that git confirms.
-VERIFIED (git) vs CLAIMED (progress file), in the morning report, on the dashboard, and in `autopilot verify` for agents you ran some other way (exit 1 = something is only claimed, so it works in CI).
+VERIFIED (git) vs CLAIMED (progress file), in the morning report, on the dashboard, and in `nightlane verify` for agents you ran some other way (exit 1 = something is only claimed, so it works in CI).
 
 4/
 Overnight it:
@@ -26,6 +26,6 @@ Overnight it:
 Works with herdr, tmux, cmux, or headless (`claude -p` per cycle: Linux, CI, cron). Claude Code plugin included. Python 3.9+ stdlib, no deps, MIT.
 
 30-second demo, no API key:
-pipx install nightlane && autopilot demo
+pipx install nightlane && nightlane demo
 
 https://github.com/Ayberkone/nightlane

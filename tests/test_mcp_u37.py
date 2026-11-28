@@ -4,7 +4,7 @@ import json, os, sys, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from autopilot import mcp_server  # noqa: E402
+from nightlane import mcp_server  # noqa: E402
 from test_mcp import Base  # noqa: E402
 
 V = 'io.modelcontextprotocol/protocolVersion'
@@ -35,7 +35,7 @@ class Stateless(Base):
         self.assertGreaterEqual(out['ttlMs'], 0)
         self.assertIn(out['cacheScope'], ('public', 'private'))
         self.assertIn('verify', out['instructions'])
-        self.assertEqual(out['_meta'][INFO]['name'], 'autopilot')
+        self.assertEqual(out['_meta'][INFO]['name'], 'nightlane')
         self.assertTrue(out['_meta'][INFO]['version'])
 
     def test_tools_list_and_call_are_stateless(self):
@@ -80,7 +80,7 @@ class Stateless(Base):
         self.assertEqual(self.req('server/discover')['result']['resultType'], 'complete')
         init = self.srv.init()['result']
         self.assertEqual(init['protocolVersion'], '2025-11-25')
-        self.assertEqual(init['serverInfo']['name'], 'autopilot')
+        self.assertEqual(init['serverInfo']['name'], 'nightlane')
         legacy = self.srv.request('tools/list')['result']
         self.assertNotIn('resultType', legacy)  # 2025 results stay exactly as they were
         self.assertEqual(len(legacy['tools']), 6)

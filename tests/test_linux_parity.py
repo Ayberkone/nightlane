@@ -6,7 +6,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from test_headless import Base, git  # noqa: E402
-from autopilot import core, headless, supervisor  # noqa: E402
+from nightlane import core, headless, supervisor  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _r  # noqa: E402
 
@@ -34,7 +34,7 @@ class Awake(unittest.TestCase):
 
     def test_keep_awake_spawns_the_inhibitor_and_release_kills_it(self):
         st = {'deadline': (core.now().replace(microsecond=0) + core.dt.timedelta(hours=1)).isoformat()}
-        env = {k: v for k, v in os.environ.items() if k not in ('AUTOPILOT_DRY_SPAWN', 'AUTOPILOT_NO_CAFFEINATE')}
+        env = {k: v for k, v in os.environ.items() if k not in ('NIGHTLANE_DRY_SPAWN', 'NIGHTLANE_NO_CAFFEINATE')}
         fake = mock.Mock(pid=4242)
         with mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch.object(core, 'awake_argv', return_value=['systemd-inhibit', 'sleep', '3600']) as aw, \
@@ -50,7 +50,7 @@ class Awake(unittest.TestCase):
 
     def test_keep_awake_survives_a_missing_binary(self):
         st = {'deadline': (core.now() + core.dt.timedelta(hours=1)).isoformat(timespec='seconds')}
-        env = {k: v for k, v in os.environ.items() if k not in ('AUTOPILOT_DRY_SPAWN', 'AUTOPILOT_NO_CAFFEINATE')}
+        env = {k: v for k, v in os.environ.items() if k not in ('NIGHTLANE_DRY_SPAWN', 'NIGHTLANE_NO_CAFFEINATE')}
         with mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch.object(core, 'awake_argv', return_value=['no-such-inhibitor-xyz']):
             core.keep_awake(st)
@@ -59,7 +59,7 @@ class Awake(unittest.TestCase):
 
 class Systemd(unittest.TestCase):
     def test_unit_runs_the_supervisor_forever_with_restart(self):
-        with mock.patch.dict(os.environ, {'AUTOPILOT_STATE_DIR': '/srv/ap state', 'PATH': '/usr/bin:/bin'}):
+        with mock.patch.dict(os.environ, {'NIGHTLANE_STATE_DIR': '/srv/ap state', 'PATH': '/usr/bin:/bin'}):
             unit = supervisor.systemd_unit()
         lines = unit.splitlines()
         self.assertIn('[Service]', lines)
@@ -67,8 +67,8 @@ class Systemd(unittest.TestCase):
         self.assertIn('WantedBy=default.target', lines)
         exec_line = next(l for l in lines if l.startswith('ExecStart='))
         self.assertTrue(exec_line.endswith('supervisor.py" "run"'), exec_line)
-        self.assertIn('Environment="AUTOPILOT_STATE_DIR=/srv/ap state"', lines)
-        self.assertIn('Environment="AUTOPILOT_SUP_FOREVER=1"', lines)
+        self.assertIn('Environment="NIGHTLANE_STATE_DIR=/srv/ap state"', lines)
+        self.assertIn('Environment="NIGHTLANE_SUP_FOREVER=1"', lines)
         self.assertIn('Environment="PATH=/usr/bin:/bin"', lines)
 
     def test_quoting_escapes_specifiers_quotes_and_dollars(self):
@@ -86,10 +86,10 @@ class Systemd(unittest.TestCase):
             rc = supervisor.cli(['install-systemd', '--dir', d])
         self.assertEqual(rc, 0)
         run.assert_not_called()
-        self.assertEqual(os.listdir(d), ['autopilot-supervisor.service'])  # no temp file left
-        with open(os.path.join(d, 'autopilot-supervisor.service')) as f:
+        self.assertEqual(os.listdir(d), ['nightlane-supervisor.service'])  # no temp file left
+        with open(os.path.join(d, 'nightlane-supervisor.service')) as f:
             self.assertIn(f'StandardOutput=append:{os.path.join(sup, "log")}', f.read())
-        self.assertIn('systemctl --user enable --now autopilot-supervisor.service', out.getvalue())
+        self.assertIn('systemctl --user enable --now nightlane-supervisor.service', out.getvalue())
         self.assertIn('loginctl enable-linger', out.getvalue())
         self.assertTrue(os.path.isdir(sup))
 
@@ -99,9 +99,9 @@ class Systemd(unittest.TestCase):
         sup = os.path.join(x, 'sup')
         with mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': x}), mock.patch.object(supervisor, 'SUP_DIR', sup), \
                 mock.patch.object(supervisor, 'LOG', os.path.join(sup, 'log')), mock.patch('sys.stdout', io.StringIO()):
-            os.environ.pop('AUTOPILOT_SYSTEMD_DIR', None)
+            os.environ.pop('NIGHTLANE_SYSTEMD_DIR', None)
             supervisor.install_systemd([])
-        self.assertTrue(os.path.exists(os.path.join(x, 'systemd', 'user', 'autopilot-supervisor.service')))
+        self.assertTrue(os.path.exists(os.path.join(x, 'systemd', 'user', 'nightlane-supervisor.service')))
 
 
 class WatchdogBase(Base):
@@ -145,7 +145,7 @@ class Watchdog(WatchdogBase):
     def test_respawn_argv_carries_the_lane_flags(self):
         st = self.lane(model='sonnet', permission_mode='acceptEdits', agent='codex', allow_push=True)
         argv = headless.respawn_argv(st)
-        self.assertEqual(argv[1:5], ['-m', 'autopilot', 'headless', self.goal])
+        self.assertEqual(argv[1:5], ['-m', 'nightlane', 'headless', self.goal])
         for pair in (['--max-cycles', '7'], ['--max-agents', '2'], ['--cwd', self.repo], ['--model', 'sonnet'],
                      ['--permission-mode', 'acceptEdits'], ['--agent', 'codex']):
             i = argv.index(pair[0])
@@ -169,7 +169,7 @@ class Watchdog(WatchdogBase):
         self.assertIsNone(supervisor.watchdog(self.s, self.lane(deadline=past), m, self.at))
         self.assertEqual(supervisor.watchdog(self.s, self.lane(heartbeat=int(self.at) - 5), m, self.at), 'wait')
         self.assertEqual(supervisor.watchdog(self.s, self.lane(), m, self.at, hold='slept'), 'wait')
-        with mock.patch.dict(os.environ, {'AUTOPILOT_SUP_WATCHDOG': '0'}):
+        with mock.patch.dict(os.environ, {'NIGHTLANE_SUP_WATCHDOG': '0'}):
             self.assertIsNone(supervisor.watchdog(self.s, self.lane(), m, self.at))
         self.assertNotIn('watchdog restart', self.slog())
 
@@ -193,7 +193,7 @@ class Watchdog(WatchdogBase):
         self.assertIn(f'DRY watchdog restart {self.s}', self.slog())
 
     def test_ctrl_c_marks_the_lane_interrupted_and_a_rerun_clears_it(self):
-        self.steps({'result': 'x\nAUTOPILOT: CONTINUE'})
+        self.steps({'result': 'x\nNIGHTLANE: CONTINUE'})
         with mock.patch.object(headless.Runner, 'run', side_effect=KeyboardInterrupt):
             rc, _out, st = self.run_lane()
         self.assertEqual(rc, 130)
@@ -206,10 +206,10 @@ class Watchdog(WatchdogBase):
     def test_real_restart_continues_the_lane_at_its_cycle(self):
         """End to end: a lane whose runner is gone at cycle 2 → the watchdog starts a real detached runner, which
         picks the lane up at cycle 2 with the fake agent, finishes it, and logs to <lane>.runner.log."""
-        self.steps({'commit': True, 'tick': True, 'next': 'U2', 'result': 'did U1\nAUTOPILOT: DONE'})
+        self.steps({'commit': True, 'tick': True, 'next': 'U2', 'result': 'did U1\nNIGHTLANE: DONE'})
         self.lane(start_sha=git(self.repo, 'rev-parse', 'HEAD'), start_units=0, started=core.now().isoformat(),
                   cycle_started=time.time(), agents_this_cycle=0)
-        env = {'AUTOPILOT_STATE_DIR': self.state, 'AUTOPILOT_NO_CAFFEINATE': '1'}
+        env = {'NIGHTLANE_STATE_DIR': self.state, 'NIGHTLANE_NO_CAFFEINATE': '1'}
         procs, real_spawn = [], headless.spawn
 
         def spawn(*a, **kw):  # keep the detached runner so the test reaps it (no 'still running' ResourceWarning)
@@ -225,7 +225,7 @@ class Watchdog(WatchdogBase):
                     p.kill(); p.wait()
         self.addCleanup(reap)
         with mock.patch.dict(os.environ, env), mock.patch.object(headless, 'spawn', spawn):
-            os.environ.pop('AUTOPILOT_DRY_SPAWN', None)
+            os.environ.pop('NIGHTLANE_DRY_SPAWN', None)
             self.assertEqual(supervisor.watchdog(self.s, core.load(self.s), {}, self.at), 'restart')
         self.assertEqual(len(procs), 1)
         deadline = time.time() + 60

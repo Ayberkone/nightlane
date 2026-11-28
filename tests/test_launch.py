@@ -21,8 +21,8 @@ class LaunchKit(unittest.TestCase):
     def test_tape_writes_the_readme_gif(self):
         tape = _read('docs', 'launch', 'demo.tape')
         self.assertRegex(tape, r'(?m)^Output docs/assets/demo\.gif$')
-        self.assertIn('autopilot demo', tape)
-        self.assertIn('AUTOPILOT_CONFIG=/dev/null', tape)  # no personal config in the recording
+        self.assertIn('nightlane demo', tape)
+        self.assertIn('NIGHTLANE_CONFIG=/dev/null', tape)  # no personal config in the recording
 
     def test_drafts_are_private_and_marked(self):
         d = os.path.join(ROOT, 'docs', 'launch')

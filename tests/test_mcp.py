@@ -1,10 +1,10 @@
-"""v3 U24: `autopilot mcp` — an MCP server over stdio, driven over real pipes like a client would."""
+"""v3 U24: `nightlane mcp` — an MCP server over stdio, driven over real pipes like a client would."""
 import datetime as dt, json, os, select, subprocess, sys, tempfile, textwrap, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from autopilot import cli, mcp_server  # noqa: E402
+from nightlane import cli, mcp_server  # noqa: E402
 
 
 def iso(t):
@@ -16,10 +16,10 @@ def git(repo, *args):
 
 
 class Server:
-    """One `python3 -m autopilot mcp` process; send() writes a line, recv() reads one with a timeout."""
+    """One `python3 -m nightlane mcp` process; send() writes a line, recv() reads one with a timeout."""
 
     def __init__(self, env, cwd):
-        self.p = subprocess.Popen([sys.executable, '-m', 'autopilot', 'mcp'], cwd=cwd, env=env, text=True,
+        self.p = subprocess.Popen([sys.executable, '-m', 'nightlane', 'mcp'], cwd=cwd, env=env, text=True,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=1)
         self.n = 0
 
@@ -73,10 +73,10 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.state = os.path.join(self.tmp, 'state')
         os.makedirs(self.state)
-        self.env = dict(os.environ, HOME=self.tmp, AUTOPILOT_STATE_DIR=self.state, AUTOPILOT_CONFIG='/dev/null',
-                        AUTOPILOT_DRY_SPAWN='1', AUTOPILOT_NO_NOTIFY='1', AUTOPILOT_SUP_NO_DAEMON='1',
+        self.env = dict(os.environ, HOME=self.tmp, NIGHTLANE_STATE_DIR=self.state, NIGHTLANE_CONFIG='/dev/null',
+                        NIGHTLANE_DRY_SPAWN='1', NIGHTLANE_NO_NOTIFY='1', NIGHTLANE_SUP_NO_DAEMON='1',
                         PYTHONPATH=ROOT)
-        for k in ('AUTOPILOT_LANE', 'CMUX_SURFACE_ID', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID'):
+        for k in ('NIGHTLANE_LANE', 'CMUX_SURFACE_ID', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID'):
             self.env.pop(k, None)
         self.srv = Server(self.env, self.tmp)
         self.addCleanup(self.srv.close)
@@ -108,7 +108,7 @@ class Lifecycle(Base):
         r = out['result']
         self.assertEqual(r['protocolVersion'], '2025-11-25')
         self.assertEqual(r['capabilities'], {'tools': {'listChanged': False}})
-        self.assertEqual(r['serverInfo']['name'], 'autopilot')
+        self.assertEqual(r['serverInfo']['name'], 'nightlane')
         self.assertTrue(r['serverInfo']['version'])
         self.assertIn('VERIFIED', r['instructions'])
 
@@ -307,7 +307,7 @@ class InProcess(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             self.assertEqual(cli.main(['mcp', '--help']), 0)
-        self.assertIn('claude mcp add autopilot -- autopilot mcp', buf.getvalue())
+        self.assertIn('claude mcp add nightlane -- nightlane mcp', buf.getvalue())
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main(['mcp', 'extra']), 2)
         buf = io.StringIO()
@@ -318,10 +318,10 @@ class InProcess(unittest.TestCase):
     def test_docs(self):
         with open(os.path.join(ROOT, 'docs', 'reference', 'mcp.md')) as f:
             doc = f.read()
-        for needle in ('claude mcp add autopilot -- autopilot mcp', '2025-11-25', 'status', 'queue', 'mcpServers'):
+        for needle in ('claude mcp add nightlane -- nightlane mcp', '2025-11-25', 'status', 'queue', 'mcpServers'):
             self.assertIn(needle, doc)
         with open(os.path.join(ROOT, 'docs', 'reference', 'cli.md')) as f:
-            self.assertIn('autopilot mcp', f.read())
+            self.assertIn('nightlane mcp', f.read())
 
 
 if __name__ == '__main__':

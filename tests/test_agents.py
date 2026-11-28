@@ -7,7 +7,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
-from autopilot import agents, cli as apcli, core, headless, run as aprun  # noqa: E402
+from nightlane import agents, cli as apcli, core, headless, run as aprun  # noqa: E402
 from test_headless import Base, git, write  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _r  # noqa: E402
@@ -21,7 +21,7 @@ n = int(open(nf).read()) if os.path.exists(nf) else 0
 open(nf, "w").write(str(n + 1))
 step = plan[min(n, len(plan) - 1)]
 with open(os.environ["FAKE_LOG"], "a") as f:
-    f.write(json.dumps({"argv": sys.argv[1:], "lane": os.environ.get("AUTOPILOT_LANE"), "cwd": os.getcwd()}) + "\n")
+    f.write(json.dumps({"argv": sys.argv[1:], "lane": os.environ.get("NIGHTLANE_LANE"), "cwd": os.getcwd()}) + "\n")
 goal = os.environ["FAKE_GOAL"]
 if step.get("tick"):
     t = open(goal).read().replace("- [ ]", "- [x]", 1)
@@ -40,7 +40,7 @@ if step.get("fail"):
 else:
     ev.append({"type": "item.completed", "item": {"id": "item_2", "type": "reasoning", "text": "thinking"}})
     ev.append({"type": "item.completed", "item": {"id": "item_3", "type": "agent_message",
-                                                  "text": step.get("result", "did a unit\nAUTOPILOT: CONTINUE")}})
+                                                  "text": step.get("result", "did a unit\nNIGHTLANE: CONTINUE")}})
     ev.append({"type": "turn.completed", "usage": {"input_tokens": 200, "cached_input_tokens": 150,
                                                    "output_tokens": 20, "reasoning_output_tokens": 5}})
 for e in ev:
@@ -57,11 +57,11 @@ class CodexLane(Base):
         self.codex = os.path.join(self.state, 'fake-codex')
         write(self.codex, FAKE_CODEX)
         os.chmod(self.codex, 0o755)
-        os.environ['AUTOPILOT_CODEX_CMD'] = f'{sys.executable} {self.codex}'
-        os.environ['AUTOPILOT_AGENT_CMD'] = '/nonexistent/claude'  # a claude wrapper must not leak into codex
+        os.environ['NIGHTLANE_CODEX_CMD'] = f'{sys.executable} {self.codex}'
+        os.environ['NIGHTLANE_AGENT_CMD'] = '/nonexistent/claude'  # a claude wrapper must not leak into codex
 
     def test_codex_lane_runs_three_cycles_with_verified_facts_and_tokens(self):
-        self.steps(dict(WORK, next='U2'), dict(WORK, next='U3'), dict(WORK, next='-', result='done\nAUTOPILOT: DONE'),
+        self.steps(dict(WORK, next='U2'), dict(WORK, next='U3'), dict(WORK, next='-', result='done\nNIGHTLANE: DONE'),
                    {'result': 'Summary: three units.'})
         rc, out, st = self.run_lane('--agent', 'codex', '--model', 'gpt-5-codex', '--max-cycles', '9')
         self.assertEqual(rc, 0, out)
@@ -81,12 +81,12 @@ class CodexLane(Base):
         self.assertEqual(a[a.index('--model') + 1], 'gpt-5-codex')
         self.assertEqual(a[a.index('--sandbox') + 1], 'workspace-write')  # codex's read-only default can't commit
         self.assertNotIn('--append-system-prompt', a)
-        self.assertIn('AUTOPILOT RULES', a[-1])
+        self.assertIn('NIGHTLANE RULES', a[-1])
         self.assertIn(core.RESUME_PREFIX + ' cycle 1/9', a[-1])
         self.assertIn('three units', _r(os.path.join(self.state, headless.lane_id(self.goal) + '.summary.md')))
 
     def test_missing_progress_entry_resumes_the_codex_thread(self):
-        self.steps({'commit': True, 'tick': True}, dict(next='U2', result='entry written\nAUTOPILOT: DONE'), {})
+        self.steps({'commit': True, 'tick': True}, dict(next='U2', result='entry written\nNIGHTLANE: DONE'), {})
         rc, out, st = self.run_lane('--agent', 'codex')
         self.assertEqual(rc, 0, out)
         a = self.calls()[1]['argv']
@@ -95,7 +95,7 @@ class CodexLane(Base):
 
     def test_codex_usage_limit_waits_then_reruns_the_same_cycle(self):
         self.steps({'fail': "You've hit your usage limit. Try again in 1 second."},
-                   dict(WORK, next='U2', result='AUTOPILOT: DONE'), {})
+                   dict(WORK, next='U2', result='NIGHTLANE: DONE'), {})
         rc, out, st = self.run_lane('--agent', 'codex')
         self.assertEqual(rc, 0, out)
         self.assertIn('usage limit', out)
@@ -110,8 +110,8 @@ class CodexLane(Base):
         self.assertEqual(st['status'], 'stalled')
 
 
-# These tests run `autopilot run` against this repo's own checkout, which may be on main (CI).
-@mock.patch.dict(os.environ, {'AUTOPILOT_PROTECTED_BRANCHES': 'none'})
+# These tests run `nightlane run` against this repo's own checkout, which may be on main (CI).
+@mock.patch.dict(os.environ, {'NIGHTLANE_PROTECTED_BRANCHES': 'none'})
 class Adapters(unittest.TestCase):
     def test_claude_argv_is_unchanged(self):
         st = {'agent_cmd': 'my-claude --x', 'model': 'm', 'permission_mode': 'dontAsk'}
@@ -122,7 +122,7 @@ class Adapters(unittest.TestCase):
 
     def test_codex_permission_modes_map_to_sandboxes(self):
         c = agents.get('codex')
-        with mock.patch.dict(os.environ, {'AUTOPILOT_CODEX_CMD': 'codex', 'AUTOPILOT_CONFIG': os.devnull}):
+        with mock.patch.dict(os.environ, {'NIGHTLANE_CODEX_CMD': 'codex', 'NIGHTLANE_CONFIG': os.devnull}):
             argv = lambda pm: c.argv({'permission_mode': pm}, 'P', 'R')
             self.assertEqual(argv(None)[:4], ['codex', 'exec', '--json', '--sandbox'])
             self.assertEqual(argv('plan')[argv('plan').index('--sandbox') + 1], 'read-only')
@@ -144,7 +144,7 @@ class Adapters(unittest.TestCase):
 
     def test_codex_limit_only_counts_in_errors(self):
         c = agents.get('codex')
-        ok = {'result': "I fixed the 'hit your usage limit' banner\nAUTOPILOT: CONTINUE", 'is_error': False}
+        ok = {'result': "I fixed the 'hit your usage limit' banner\nNIGHTLANE: CONTINUE", 'is_error': False}
         self.assertEqual(headless.classify(ok, 0, c), 'ok')
         lim = {'result': '', 'error': "You've hit your usage limit. Try again in 3 hours.", 'is_error': True}
         self.assertEqual(headless.classify(lim, 1, c), 'limit')

@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.0.1 — 2026-11-28
+
+### Changed (breaking)
+- **Renamed to nightlane everywhere.** The command is `nightlane` (the `autopilot` command is gone), the Python package is `nightlane`, and all output, the morning report, the dashboard, docs and the demo GIF say nightlane.
+- Env vars are `NIGHTLANE_*` (was `AUTOPILOT_*`), state and config live in `~/.nightlane/` (was `~/.autopilot/`), and goal files are `NIGHTLANE-*.md` (was `AUTOPILOT-*.md`).
+- The Claude Code plugin and the herdr plugin are now `nightlane` (`/nightlane:start`, `/nightlane:status`, `/nightlane:report`, `/nightlane:verify`). Reinstall them, and re-run `nightlane init` in repos set up with 3.0.0.
+
 ## v3.0.0 — 2026-11-28
 
 v3 turns a personal overnight rig into a standalone tool: one package and one command, any terminal, any agent CLI, and proof (git) instead of claims. Tests went from 249 to 866.

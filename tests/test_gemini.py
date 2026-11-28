@@ -9,7 +9,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
-from autopilot import agents, core, doctor, headless, run as aprun  # noqa: E402
+from nightlane import agents, core, doctor, headless, run as aprun  # noqa: E402
 from test_headless import Base, git, write  # noqa: E402
 
 FAKE_GEMINI = r'''#!/usr/bin/env python3
@@ -20,7 +20,7 @@ n = int(open(nf).read()) if os.path.exists(nf) else 0
 open(nf, "w").write(str(n + 1))
 step = plan[min(n, len(plan) - 1)]
 with open(os.environ["FAKE_LOG"], "a") as f:
-    f.write(json.dumps({"argv": sys.argv[1:], "lane": os.environ.get("AUTOPILOT_LANE"), "cwd": os.getcwd()}) + "\n")
+    f.write(json.dumps({"argv": sys.argv[1:], "lane": os.environ.get("NIGHTLANE_LANE"), "cwd": os.getcwd()}) + "\n")
 goal = os.environ["FAKE_GOAL"]
 if step.get("tick"):
     t = open(goal).read().replace("- [ ]", "- [x]", 1)
@@ -40,7 +40,7 @@ if step.get("fail"):
     sys.stderr.write(json.dumps({"session_id": sid, "error": err}, indent=2) + "\n")
     sys.exit(step["code"] if isinstance(step.get("code"), int) and step["code"] < 256 else 1)
 tokens = {"input": 150, "prompt": 400, "candidates": 30, "total": 450, "cached": 250, "thoughts": 10, "tool": 0}
-out = {"session_id": sid, "response": step.get("result", "did a unit\nAUTOPILOT: CONTINUE"),
+out = {"session_id": sid, "response": step.get("result", "did a unit\nNIGHTLANE: CONTINUE"),
        "stats": {"models": {"gemini-2.5-pro": {"api": {"totalRequests": 2, "totalErrors": 0, "totalLatencyMs": 9},
                                                "tokens": tokens, "roles": {}}},
                  "tools": {"totalCalls": 1}, "files": {"totalLinesAdded": 1, "totalLinesRemoved": 0}}}
@@ -56,11 +56,11 @@ class GeminiLane(Base):
         self.gemini = os.path.join(self.state, 'fake-gemini')
         write(self.gemini, FAKE_GEMINI)
         os.chmod(self.gemini, 0o755)
-        os.environ['AUTOPILOT_GEMINI_CMD'] = f'{sys.executable} {self.gemini}'
-        os.environ['AUTOPILOT_AGENT_CMD'] = '/nonexistent/claude'  # a claude wrapper must not leak into gemini
+        os.environ['NIGHTLANE_GEMINI_CMD'] = f'{sys.executable} {self.gemini}'
+        os.environ['NIGHTLANE_AGENT_CMD'] = '/nonexistent/claude'  # a claude wrapper must not leak into gemini
 
     def test_gemini_lane_runs_three_cycles_with_verified_facts_and_tokens(self):
-        self.steps(dict(WORK, next='U2'), dict(WORK, next='U3'), dict(WORK, next='-', result='done\nAUTOPILOT: DONE'),
+        self.steps(dict(WORK, next='U2'), dict(WORK, next='U3'), dict(WORK, next='-', result='done\nNIGHTLANE: DONE'),
                    {'result': 'Summary: three units.'})
         rc, out, st = self.run_lane('--agent', 'gemini', '--model', 'gemini-2.5-pro', '--permission-mode',
                                     'bypassPermissions', '--max-cycles', '9')
@@ -81,14 +81,14 @@ class GeminiLane(Base):
         self.assertEqual(a[a.index('--model') + 1], 'gemini-2.5-pro')
         self.assertEqual(a[a.index('--approval-mode') + 1], 'yolo')
         self.assertEqual(a[-2], '--prompt')
-        self.assertIn('AUTOPILOT RULES', a[-1])
+        self.assertIn('NIGHTLANE RULES', a[-1])
         self.assertIn(core.RESUME_PREFIX + ' cycle 1/9', a[-1])
         self.assertNotIn('--append-system-prompt', a)
         with open(os.path.join(self.state, headless.lane_id(self.goal) + '.summary.md')) as f:
             self.assertIn('three units', f.read())
 
     def test_missing_progress_entry_resumes_the_gemini_session(self):
-        self.steps({'commit': True, 'tick': True}, dict(next='U2', result='entry written\nAUTOPILOT: DONE'), {})
+        self.steps({'commit': True, 'tick': True}, dict(next='U2', result='entry written\nNIGHTLANE: DONE'), {})
         rc, out, st = self.run_lane('--agent', 'gemini')
         self.assertEqual(rc, 0, out)
         a = self.calls()[1]['argv']
@@ -98,7 +98,7 @@ class GeminiLane(Base):
     def test_gemini_quota_error_on_stderr_waits_then_reruns_the_same_cycle(self):
         self.steps({'fail': 'You have exhausted your capacity on this model. Your quota will reset after 1s.',
                     'type': 'TerminalQuotaError', 'code': 429},
-                   dict(WORK, next='U2', result='AUTOPILOT: DONE'), {})
+                   dict(WORK, next='U2', result='NIGHTLANE: DONE'), {})
         rc, out, st = self.run_lane('--agent', 'gemini')
         self.assertEqual(rc, 0, out)
         self.assertEqual([c['n'] for c in st['cycles']], [1])
@@ -121,13 +121,13 @@ class GeminiLane(Base):
         self.assertEqual(st['status'], 'stalled')
 
 
-# These tests run `autopilot run` against this repo's own checkout, which may be on main (CI).
-@mock.patch.dict(os.environ, {'AUTOPILOT_PROTECTED_BRANCHES': 'none'})
+# These tests run `nightlane run` against this repo's own checkout, which may be on main (CI).
+@mock.patch.dict(os.environ, {'NIGHTLANE_PROTECTED_BRANCHES': 'none'})
 class Adapter(unittest.TestCase):
     g = agents.get('gemini')
 
     def test_permission_modes_map_to_approval_modes(self):
-        with mock.patch.dict(os.environ, {'AUTOPILOT_GEMINI_CMD': 'gemini', 'AUTOPILOT_CONFIG': os.devnull}):
+        with mock.patch.dict(os.environ, {'NIGHTLANE_GEMINI_CMD': 'gemini', 'NIGHTLANE_CONFIG': os.devnull}):
             argv = lambda pm: self.g.argv({'permission_mode': pm}, 'P', 'R')
             mode = lambda pm: argv(pm)[argv(pm).index('--approval-mode') + 1]
             self.assertEqual(argv(None), ['gemini', '--output-format', 'json', '--skip-trust', '--prompt',
@@ -151,7 +151,7 @@ class Adapter(unittest.TestCase):
         self.assertEqual(r['usage'], {'input_tokens': 60, 'output_tokens': 5, 'cache_read_input_tokens': 40})
 
     def test_limit_counts_only_in_errors(self):
-        ok = {'result': 'I documented the "exhausted your daily quota" message\nAUTOPILOT: CONTINUE'}
+        ok = {'result': 'I documented the "exhausted your daily quota" message\nNIGHTLANE: CONTINUE'}
         self.assertEqual(headless.classify(ok, 0, self.g), 'ok')
         lim = {'result': '', 'error': 'TerminalQuotaError: You have exhausted your daily quota on this model.',
                'is_error': True}
@@ -178,8 +178,8 @@ class Adapter(unittest.TestCase):
 
     def test_doctor_says_which_agent_clis_have_adapters(self):
         which = lambda n: f'/bin/{n}' if n in ('claude', 'gemini', 'aider') else None
-        with mock.patch.dict(os.environ, {'AUTOPILOT_CONFIG': os.devnull}):
-            os.environ.pop('AUTOPILOT_AGENT_CMD', None)
+        with mock.patch.dict(os.environ, {'NIGHTLANE_CONFIG': os.devnull}):
+            os.environ.pop('NIGHTLANE_AGENT_CMD', None)
             d = doctor.c_agent(which)['detail']
         self.assertIn('--agent ready: gemini', d)
         self.assertIn('aider (no adapter yet)', d)

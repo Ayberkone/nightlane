@@ -1,10 +1,10 @@
-"""v3 U9a: `autopilot init` merges hooks next to existing ones, idempotently, with a backup."""
+"""v3 U9a: `nightlane init` merges hooks next to existing ones, idempotently, with a backup."""
 import glob, json, os, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from autopilot import init  # noqa: E402
+from nightlane import init  # noqa: E402
 
 PAI = os.path.join(HERE, 'fixtures', 'settings-pai-style.json')
 SUBS = [h[2] for h in init.HOOKS]
@@ -17,18 +17,18 @@ def read(path):
 
 class Merge(unittest.TestCase):
     def test_empty_settings_get_every_hook_and_the_statusline(self):
-        new, changes = init.merge({}, 'autopilot')
+        new, changes = init.merge({}, 'nightlane')
         self.assertTrue(all(init.wired(new).values()))
-        self.assertEqual(new['statusLine']['command'], 'autopilot statusline')
+        self.assertEqual(new['statusLine']['command'], 'nightlane statusline')
         self.assertEqual(new['hooks']['PreToolUse'][0]['matcher'], 'Agent|Task|Workflow')
         cmds = [h['command'] for h in new['hooks']['UserPromptSubmit'][0]['hooks']]
-        self.assertEqual(cmds, ['autopilot hook-prompt', 'autopilot supervisor ensure'])
+        self.assertEqual(cmds, ['nightlane hook-prompt', 'nightlane supervisor ensure'])
         self.assertEqual(len([c for c in changes if c.startswith('+')]), len(SUBS) + 1)
-        self.assertNotIn('_autopilot', json.dumps(new))
+        self.assertNotIn('_nightlane', json.dumps(new))
 
     def test_existing_pai_style_hooks_survive_in_place_and_order(self):
         old = json.loads(read(PAI))
-        new, _ = init.merge(old, 'autopilot')
+        new, _ = init.merge(old, 'nightlane')
         for ev, groups in old['hooks'].items():
             self.assertEqual(new['hooks'][ev][:len(groups)], groups, ev)  # untouched prefix, same order
         self.assertEqual(new['hooks']['SessionStart'], old['hooks']['SessionStart'])  # not an event we use
@@ -39,35 +39,35 @@ class Merge(unittest.TestCase):
         self.assertEqual(json.loads(read(PAI)), old)  # input not mutated
 
     def test_second_merge_is_a_no_op(self):
-        once, _ = init.merge(json.loads(read(PAI)), 'autopilot')
-        twice, changes = init.merge(once, 'autopilot')
+        once, _ = init.merge(json.loads(read(PAI)), 'nightlane')
+        twice, changes = init.merge(once, 'nightlane')
         self.assertEqual(once, twice)
         self.assertFalse([c for c in changes if c.startswith('+')])
 
     def test_old_shim_and_module_spellings_count_as_wired(self):
         s = json.loads(read(os.path.join(ROOT, 'examples', 'claude-settings-hooks.json')))
         self.assertTrue(all(init.wired(s).values()))
-        new, changes = init.merge(s, 'autopilot')
+        new, changes = init.merge(s, 'nightlane')
         self.assertEqual(new, s)
-        s2 = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'python3 -m autopilot hook-stop'}]}]}}
+        s2 = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'python3 -m nightlane hook-stop'}]}]}}
         self.assertTrue(init.wired(s2)['hook-stop'])
         self.assertFalse(init.wired(s2)['hook-stopfail'])  # hook-stop must not match hook-stopfail…
-        s3 = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'autopilot hook-stopfail'}]}]}}
+        s3 = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'nightlane hook-stopfail'}]}]}}
         self.assertFalse(init.wired(s3)['hook-stop'])  # …nor the other way round
         self.assertFalse(init.wired({'hooks': {'Stop': [{'hooks': [{'command': 'other hook-stop'}]}]}})['hook-stop'])
 
     def test_partial_wiring_only_adds_what_is_missing(self):
-        s = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': '/x/autopilot hook-stop'}]}]}}
-        new, changes = init.merge(s, 'autopilot', statusline=False)
+        s = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': '/x/nightlane hook-stop'}]}]}}
+        new, changes = init.merge(s, 'nightlane', statusline=False)
         self.assertEqual(len(new['hooks']['Stop']), 1)
         self.assertIn('+ hooks.StopFailure: hook-stopfail', changes)
         self.assertNotIn('statusLine', new)
 
     def test_malformed_hooks_raise(self):
         with self.assertRaises(ValueError):
-            init.merge({'hooks': []}, 'autopilot')
+            init.merge({'hooks': []}, 'nightlane')
         with self.assertRaises(ValueError):
-            init.merge({'hooks': {'Stop': {}}}, 'autopilot')
+            init.merge({'hooks': {'Stop': {}}}, 'nightlane')
 
 
 class Cli(unittest.TestCase):
@@ -76,13 +76,13 @@ class Cli(unittest.TestCase):
         self.proj = os.path.join(self.tmp, 'proj')
         os.makedirs(os.path.join(self.proj, '.git'))
         self.env = dict(os.environ, HOME=os.path.join(self.tmp, 'home'), PYTHONPATH=ROOT,
-                        AUTOPILOT_STATE_DIR=os.path.join(self.tmp, 'state'), AUTOPILOT_NO_NOTIFY='1')
-        self.env.pop('AUTOPILOT_GOAL_DIR', None)
+                        NIGHTLANE_STATE_DIR=os.path.join(self.tmp, 'state'), NIGHTLANE_NO_NOTIFY='1')
+        self.env.pop('NIGHTLANE_GOAL_DIR', None)
         os.makedirs(self.env['HOME'])
         self.settings = os.path.join(self.proj, '.claude', 'settings.json')
 
     def run_(self, *args):
-        return subprocess.run([sys.executable, '-m', 'autopilot', 'init', *args], capture_output=True, text=True,
+        return subprocess.run([sys.executable, '-m', 'nightlane', 'init', *args], capture_output=True, text=True,
                               env=self.env, cwd=self.proj, timeout=60)
 
     def put(self, text):
@@ -91,29 +91,29 @@ class Cli(unittest.TestCase):
             f.write(text)
 
     def test_clean_project(self):
-        r = self.run_('--command', 'autopilot')
+        r = self.run_('--command', 'nightlane')
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         s = json.loads(read(self.settings))
         self.assertTrue(all(init.wired(s).values()))
-        self.assertEqual(glob.glob(self.settings + '.autopilot-bak-*'), [])  # nothing to back up
-        goal = os.path.join(self.proj, '.claude', 'plans', 'active', 'AUTOPILOT-main.md')
+        self.assertEqual(glob.glob(self.settings + '.nightlane-bak-*'), [])  # nothing to back up
+        goal = os.path.join(self.proj, '.claude', 'plans', 'active', 'NIGHTLANE-main.md')
         self.assertEqual(read(goal), read(init.TEMPLATE))
-        self.assertTrue(read(goal[:-3] + '-PROGRESS.md').startswith('# Autopilot progress'))
+        self.assertTrue(read(goal[:-3] + '-PROGRESS.md').startswith('# Nightlane progress'))
         self.assertIn(init.BACKUP_GLOB, read(os.path.join(self.proj, '.gitignore')).splitlines())
-        self.assertIn('autopilot run .claude/plans/active/AUTOPILOT-main.md', r.stdout)  # U12: matches the README
+        self.assertIn('nightlane run .claude/plans/active/NIGHTLANE-main.md', r.stdout)  # U12: matches the README
 
     def test_pai_project_twice_backs_up_once_and_keeps_everything(self):
         original = read(PAI)
         self.put(original)
         with open(os.path.join(self.proj, '.gitignore'), 'w') as f:
             f.write('node_modules/')  # no trailing newline
-        goal = os.path.join(self.proj, '.claude', 'plans', 'active', 'AUTOPILOT-main.md')
+        goal = os.path.join(self.proj, '.claude', 'plans', 'active', 'NIGHTLANE-main.md')
         os.makedirs(os.path.dirname(goal))
         with open(goal, 'w') as f:
             f.write('my goal\n')
-        r = self.run_('--command', 'autopilot')
+        r = self.run_('--command', 'nightlane')
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        baks = glob.glob(self.settings + '.autopilot-bak-*')
+        baks = glob.glob(self.settings + '.nightlane-bak-*')
         self.assertEqual(len(baks), 1)
         self.assertEqual(read(baks[0]), original)
         first = read(self.settings)
@@ -122,11 +122,11 @@ class Cli(unittest.TestCase):
             self.assertEqual(new['hooks'][ev][:len(groups)], groups)
         self.assertEqual(read(goal), 'my goal\n')  # never overwritten
         self.assertIn('exists, kept', r.stdout)
-        r2 = self.run_('--command', 'autopilot')
+        r2 = self.run_('--command', 'nightlane')
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertIn('already wired', r2.stdout)
         self.assertEqual(read(self.settings), first)
-        self.assertEqual(len(glob.glob(self.settings + '.autopilot-bak-*')), 1)
+        self.assertEqual(len(glob.glob(self.settings + '.nightlane-bak-*')), 1)
         gi = read(os.path.join(self.proj, '.gitignore'))
         self.assertTrue(gi.startswith('node_modules/\n'))
         self.assertEqual(gi.count(init.BACKUP_GLOB), 1)
@@ -138,7 +138,7 @@ class Cli(unittest.TestCase):
         self.assertIn('not valid JSON', r.stdout)
         self.assertEqual(read(self.settings), '{ "hooks": { // a comment\n }')
         self.assertFalse(os.path.exists(os.path.join(self.proj, '.claude', 'plans')))
-        self.assertEqual(glob.glob(self.settings + '.autopilot-bak-*'), [])
+        self.assertEqual(glob.glob(self.settings + '.nightlane-bak-*'), [])
 
     def test_dry_run_writes_nothing(self):
         r = self.run_('--dry-run')
@@ -147,14 +147,14 @@ class Cli(unittest.TestCase):
         self.assertEqual(os.listdir(self.proj), ['.git'])
 
     def test_global_writes_home_settings_and_no_gitignore(self):
-        r = self.run_('--global', '--no-goal', '--command', 'autopilot')
+        r = self.run_('--global', '--no-goal', '--command', 'nightlane')
         self.assertEqual(r.returncode, 0, r.stderr)
         s = json.loads(read(os.path.join(self.env['HOME'], '.claude', 'settings.json')))
         self.assertTrue(all(init.wired(s).values()))
         self.assertEqual(os.listdir(self.proj), ['.git'])
 
     def test_default_command_runs_the_hooks(self):
-        """The written command must actually execute (here: no `autopilot` on PATH → interpreter + package)."""
+        """The written command must actually execute (here: no `nightlane` on PATH → interpreter + package)."""
         self.env['PATH'] = '/usr/bin:/bin'
         r = self.run_('--no-goal')
         self.assertEqual(r.returncode, 0, r.stderr)

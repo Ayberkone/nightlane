@@ -1,11 +1,11 @@
-"""v3 U23: `autopilot plan` — idea/issue → goal file, the deterministic template, --agent with validation."""
+"""v3 U23: `nightlane plan` — idea/issue → goal file, the deterministic template, --agent with validation."""
 import io, json, os, shlex, stat, subprocess, sys, tempfile, textwrap, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from autopilot import cli, goalfile, plan  # noqa: E402
+from nightlane import cli, goalfile, plan  # noqa: E402
 
 GOOD = textwrap.dedent("""\
     # Export as JSON
@@ -163,9 +163,9 @@ class Cli(unittest.TestCase):
         self.repo = os.path.join(self.d, 'repo')
         os.makedirs(os.path.join(self.repo, 'tests'))
         subprocess.run(['git', 'init', '-q', '-b', 'main', self.repo], check=True)
-        self.env = mock.patch.dict(os.environ, {'AUTOPILOT_CONFIG': os.devnull}, clear=False)
+        self.env = mock.patch.dict(os.environ, {'NIGHTLANE_CONFIG': os.devnull}, clear=False)
         self.env.start()
-        os.environ.pop('AUTOPILOT_GOAL_DIR', None)
+        os.environ.pop('NIGHTLANE_GOAL_DIR', None)
 
     def tearDown(self):
         self.env.stop()
@@ -180,13 +180,13 @@ class Cli(unittest.TestCase):
     def test_writes_goal_and_progress_and_refuses_overwrite(self):
         rc, out, _ = self.run_cli('Add a --json flag to export!')
         self.assertEqual(rc, 0)
-        goal = os.path.join(self.repo, '.claude/plans/active/AUTOPILOT-json-flag-export.md')
+        goal = os.path.join(self.repo, '.claude/plans/active/NIGHTLANE-json-flag-export.md')
         self.assertEqual(plan.validate(read(goal)), [])
         self.assertIn('on branch `main`', read(goal))
         self.assertIn('python3 -m unittest discover -s tests', read(goal))
         self.assertTrue(os.path.exists(goal[:-3] + '-PROGRESS.md'))
         self.assertIn('5 units, template; ready now: U1', out)
-        self.assertIn('autopilot run ', out)
+        self.assertIn('nightlane run ', out)
         rc, _, err = self.run_cli('Add a --json flag to export!')
         self.assertEqual(rc, 1)
         self.assertIn('--force', err)
@@ -206,7 +206,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.run_cli('x', '--out', target)[0], 0)
         self.assertTrue(os.path.exists(os.path.join(self.d, 'goal-PROGRESS.md')))
         self.assertEqual(self.run_cli('x', '--name', 'night1')[0], 0)
-        self.assertTrue(os.path.exists(os.path.join(self.repo, '.claude/plans/active/AUTOPILOT-night1.md')))
+        self.assertTrue(os.path.exists(os.path.join(self.repo, '.claude/plans/active/NIGHTLANE-night1.md')))
         self.assertEqual(self.run_cli()[0], 2)
         self.assertEqual(self.run_cli('x', '--name', 'a/b')[0], 2)
 
@@ -221,7 +221,7 @@ class Cli(unittest.TestCase):
         write(p, json.dumps({'number': 9, 'title': 'Export as JSON', 'body': '- [ ] a\n- [ ] b\n', 'url': 'u'}))
         rc, out, _ = self.run_cli('--from-issue', p)
         self.assertEqual(rc, 0)
-        goal = os.path.join(self.repo, '.claude/plans/active/AUTOPILOT-issue-9.md')
+        goal = os.path.join(self.repo, '.claude/plans/active/NIGHTLANE-issue-9.md')
         g = goalfile.parse_goal(goal)
         self.assertEqual(g['total'], 3)
         self.assertIn('# Export as JSON', read(goal))
@@ -281,8 +281,8 @@ class Cli(unittest.TestCase):
 
 class Docs(unittest.TestCase):
     def test_documented(self):
-        self.assertIn('autopilot plan', read(os.path.join(ROOT, 'docs/reference/cli.md')))
-        self.assertIn('autopilot plan', read(os.path.join(ROOT, 'README.md')))
+        self.assertIn('nightlane plan', read(os.path.join(ROOT, 'docs/reference/cli.md')))
+        self.assertIn('nightlane plan', read(os.path.join(ROOT, 'README.md')))
 
 
 if __name__ == '__main__':

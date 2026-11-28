@@ -1,4 +1,4 @@
-"""v3 U22: the GitHub Action for `autopilot verify` — Markdown renderer, the gha wrapper (inputs, outputs,
+"""v3 U22: the GitHub Action for `nightlane verify` — Markdown renderer, the gha wrapper (inputs, outputs,
 job summary, annotations, exit codes), shallow-clone detection, and the action.yml / CI dogfood shape."""
 import io, json, os, re, shutil, subprocess, sys, tempfile, unittest
 import unittest.mock
@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
-from autopilot import gha, verify  # noqa: E402
+from nightlane import gha, verify  # noqa: E402
 from test_verify import Repo, git, write  # noqa: E402
 
 
@@ -40,7 +40,7 @@ class Markdown(Repo):
         a = self.commit('U1 work | with a pipe', {'a.py': 'x = 1\n'})
         self.set_goal(f'- [x] U1 a. done: {a[:7]}\n- [x] U2 b | c. done: deadbee\n- [ ] U3 open\n')
         md = verify.render_markdown(self.audit())
-        self.assertIn('### autopilot verify: 1/2 ticks proven by git', md)
+        self.assertIn('### nightlane verify: 1/2 ticks proven by git', md)
         self.assertIn('**1 verified**, **1 claimed**', md)
         self.assertIn('1 open', md)
         self.assertIn('| :white_check_mark: | U1 | VERIFIED | `' + a[:7] + '` U1 work \\| with a pipe |', md)
@@ -150,7 +150,7 @@ class Wrapper(Repo):
                         ({'AP_GOAL': 'docs/MISSING.md'}, 'cannot read goal file')):
             rc, log = self.run_main(**kw)
             self.assertEqual(rc, 2, kw)
-            self.assertIn('::error title=autopilot verify::', log)
+            self.assertIn('::error title=nightlane verify::', log)
             self.assertIn(msg, log)
 
     def test_write_output_multiline_and_escaping(self):
@@ -190,11 +190,11 @@ class ActionShape(Repo):
 
     def test_shell_harness_runs_the_step_from_a_foreign_workspace(self):
         """Run the action's `run:` line with bash the way the runner does: cwd is the workspace (which holds a
-        decoy `autopilot/` package), GITHUB_ACTION_PATH is this checkout, inputs arrive as AP_* env."""
+        decoy `nightlane/` package), GITHUB_ACTION_PATH is this checkout, inputs arrive as AP_* env."""
         a = self.commit('U1 work', {'a.py': 'x\n'})
         self.set_goal(f'- [x] U1 a. done: {a[:7]}\n- [x] U2 b. done: deadbee\n')
-        write(os.path.join(self.repo, 'autopilot', '__init__.py'), 'raise SystemExit("decoy imported")\n')
-        write(os.path.join(self.repo, 'autopilot', 'gha.py'), 'raise SystemExit("decoy imported")\n')
+        write(os.path.join(self.repo, 'nightlane', '__init__.py'), 'raise SystemExit("decoy imported")\n')
+        write(os.path.join(self.repo, 'nightlane', 'gha.py'), 'raise SystemExit("decoy imported")\n')
         run = re.search(r'\n\s+run: (.*)', action_text()).group(1)
         runner = os.path.join(self.tmp, 'runner')
         os.makedirs(runner)

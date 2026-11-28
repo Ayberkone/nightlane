@@ -11,7 +11,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, 'docs', 'launch', 'night_stats.py')
 BLOG = os.path.join(ROOT, 'docs', 'launch', 'blog-nights.md')
-SECRET_GOAL = 'AUTOPILOT-secret-client-goal.md'
+SECRET_GOAL = 'NIGHTLANE-secret-client-goal.md'
 SECRET_REPO = '/home/someone/secret-repo'
 LANE_A = 'AAAAAAAA-1111-2222-3333-444444444444'
 LANE_B = 'BBBBBBBB-1111-2222-3333-444444444444'
@@ -148,7 +148,7 @@ class NightStats(unittest.TestCase):
                 self.assertNotIn(secret, out, (args, secret))
 
     def test_markdown_table_and_env_default(self):
-        r = run(env={'AUTOPILOT_STATE_DIR': self.state})
+        r = run(env={'NIGHTLANE_STATE_DIR': self.state})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('| What | Count |', r.stdout)
         self.assertIn('| Lanes (one goal file each) | 2 |', r.stdout)
@@ -179,7 +179,7 @@ class BlogDraft(unittest.TestCase):
         self.assertIn('night_stats.py', text)
         self.assertIn('| What | Count |', text)
         self.assertIn('VERIFIED', text)
-        for bad in ('/Users/', '/home/', 'AUTOPILOT-'):
+        for bad in ('/Users/', '/home/', 'NIGHTLANE-'):
             self.assertNotIn(bad, text)
         self.assertNotRegex(text.lower(), r'private-client')
         self.assertNotRegex(text, r'[0-9A-F]{8}-[0-9A-F]{4}-')   # no lane/session ids

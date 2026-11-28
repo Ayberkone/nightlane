@@ -1,4 +1,4 @@
-"""v3 U41: `autopilot plan --from-milestone N|TITLE` — one unit per open issue of a GitHub milestone, read with a
+"""v3 U41: `nightlane plan --from-milestone N|TITLE` — one unit per open issue of a GitHub milestone, read with a
 fake `gh` (the real API is never called)."""
 import io, json, os, subprocess, sys, tempfile, textwrap, unittest
 from unittest import mock
@@ -6,7 +6,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from autopilot import cli, goalfile, plan  # noqa: E402
+from nightlane import cli, goalfile, plan  # noqa: E402
 
 MILESTONES = [
     {'number': 2, 'title': 'v1.0', 'description': 'First release.', 'html_url': 'https://github.com/o/r/milestone/2'},
@@ -61,10 +61,10 @@ class FakeGh(unittest.TestCase):
         os.makedirs(os.path.join(self.repo, 'tests'))
         subprocess.run(['git', 'init', '-q', '-b', 'main', self.repo], check=True)
         self.env = mock.patch.dict(os.environ, {
-            'AUTOPILOT_CONFIG': os.devnull, 'FAKE_GH_DIR': self.d,
+            'NIGHTLANE_CONFIG': os.devnull, 'FAKE_GH_DIR': self.d,
             'PATH': self.bin + os.pathsep + os.environ.get('PATH', '')})
         self.env.start()
-        os.environ.pop('AUTOPILOT_GOAL_DIR', None)
+        os.environ.pop('NIGHTLANE_GOAL_DIR', None)
 
     def tearDown(self):
         self.env.stop()
@@ -144,7 +144,7 @@ class Cli(FakeGh):
     def test_goal_from_milestone(self):
         rc, out, err = self.run_cli('--from-milestone', 'v1.0', '--repo', self.repo, '--gh-repo', 'o/r')
         self.assertEqual(rc, 0, err)
-        goal = os.path.join(self.repo, '.claude/plans/active/AUTOPILOT-milestone-2.md')
+        goal = os.path.join(self.repo, '.claude/plans/active/NIGHTLANE-milestone-2.md')
         text = read(goal)
         self.assertEqual(plan.validate(text), [])
         g = goalfile.parse_goal(goal)
@@ -172,7 +172,7 @@ class Cli(FakeGh):
     def test_gh_repo_default_and_name(self):
         rc, _, err = self.run_cli('--from-milestone', '2', '--repo', self.repo, '--name', 'release')
         self.assertEqual(rc, 0, err)
-        self.assertTrue(os.path.exists(os.path.join(self.repo, '.claude/plans/active/AUTOPILOT-release.md')))
+        self.assertTrue(os.path.exists(os.path.join(self.repo, '.claude/plans/active/NIGHTLANE-release.md')))
         self.assertEqual(self.calls()[0], ['repo', 'view', '--json', 'nameWithOwner'])
 
     def test_dependency_cycle_writes_nothing(self):

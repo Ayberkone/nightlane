@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
 from test_verify import Repo, git, write  # noqa: E402
-from autopilot import gha, verify  # noqa: E402
+from nightlane import gha, verify  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 
@@ -158,7 +158,7 @@ class Action(AtCommit):
         buf = io.StringIO()
         self.assertEqual(gha.main(self.env(AP_RUN_VERIFY='true', AP_AT_COMMIT='true', AP_UNIT_AGE='true',
                                            AP_FAIL_ON_CLAIMED='false'), out=buf), 0)
-        with open(os.path.join(self.tmp, 'autopilot-verify.json')) as f:
+        with open(os.path.join(self.tmp, 'nightlane-verify.json')) as f:
             res = json.load(f)
         self.assertTrue(res['summary']['verify_at_commit'])
         self.assertTrue(res['summary']['unit_age'])

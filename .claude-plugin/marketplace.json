@@ -1,17 +1,17 @@
 {
-  "name": "autopilot",
+  "name": "nightlane",
   "owner": {
     "name": "Ayberk Baytok"
   },
   "metadata": {
-    "description": "autopilot: run coding agents overnight, wake up to commits, not claims."
+    "description": "nightlane: run coding agents overnight, wake up to commits, not claims."
   },
   "plugins": [
     {
-      "name": "autopilot",
-      "source": "./plugins/autopilot",
-      "description": "Run coding agents unattended overnight and keep only the progress git can prove: lane hooks plus /autopilot:start, status, report and verify. Needs the autopilot CLI (pipx install).",
-      "version": "3.0.0",
+      "name": "nightlane",
+      "source": "./plugins/nightlane",
+      "description": "Run coding agents unattended overnight and keep only the progress git can prove: lane hooks plus /nightlane:start, status, report and verify. Needs the nightlane CLI (pipx install).",
+      "version": "3.0.1",
       "license": "MIT",
       "keywords": [
         "autonomous",

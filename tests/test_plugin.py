@@ -1,4 +1,4 @@
-"""v3 U14: the Claude Code plugin — manifests, hooks.json == `autopilot init`'s hooks, skills, the hook wrapper,
+"""v3 U14: the Claude Code plugin — manifests, hooks.json == `nightlane init`'s hooks, skills, the hook wrapper,
 `plugin-hook` stepping aside for hooks a settings.json already wires, and doctor seeing an enabled plugin."""
 import io, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -7,10 +7,10 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from autopilot import __version__, cli as apcli, doctor, init, plugin  # noqa: E402
+from nightlane import __version__, cli as apcli, doctor, init, plugin  # noqa: E402
 
-PLUGIN = os.path.join(ROOT, 'plugins', 'autopilot')
-WRAPPER = os.path.join(PLUGIN, 'scripts', 'autopilot-hook')
+PLUGIN = os.path.join(ROOT, 'plugins', 'nightlane')
+WRAPPER = os.path.join(PLUGIN, 'scripts', 'nightlane-hook')
 NAME_RE = re.compile(r'^[a-z0-9]+(-[a-z0-9]+)*$')
 
 
@@ -31,7 +31,7 @@ def frontmatter(path):
 class Manifests(unittest.TestCase):
     def test_plugin_json(self):
         pj = load(os.path.join(PLUGIN, '.claude-plugin', 'plugin.json'))
-        self.assertEqual(pj['name'], 'autopilot')
+        self.assertEqual(pj['name'], 'nightlane')
         self.assertRegex(pj['name'], NAME_RE)
         self.assertTrue(pj['description'])
         self.assertEqual(pj['license'], 'MIT')
@@ -57,7 +57,7 @@ class Manifests(unittest.TestCase):
             for g in groups:
                 for h in g['hooks']:
                     self.assertEqual(h['type'], 'command')
-                    m = re.fullmatch(r'"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/autopilot-hook" (.+)', h['command'])
+                    m = re.fullmatch(r'"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/nightlane-hook" (.+)', h['command'])
                     self.assertTrue(m, h['command'])
                     got.append((ev, g.get('matcher'), m.group(1)))
         want = [(ev, m, sub) for ev, m, sub, _t in init.HOOKS]
@@ -70,8 +70,8 @@ class Manifests(unittest.TestCase):
             fm, body = frontmatter(os.path.join(PLUGIN, 'skills', n, 'SKILL.md'))
             self.assertEqual(fm['name'], n)
             self.assertTrue(fm['description'])
-            self.assertIn('Bash(autopilot', fm['allowed-tools'])
-            self.assertIn(f'autopilot {n} $ARGUMENTS', body)
+            self.assertIn('Bash(nightlane', fm['allowed-tools'])
+            self.assertIn(f'nightlane {n} $ARGUMENTS', body)
         fm, _ = frontmatter(os.path.join(PLUGIN, 'skills', 'start', 'SKILL.md'))
         self.assertEqual(fm.get('disable-model-invocation'), 'true')  # never start a lane on the model's own idea
 
@@ -92,7 +92,7 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.home = os.path.join(self.tmp, 'home'); os.makedirs(self.home)
         self.repo = os.path.join(self.tmp, 'repo'); os.makedirs(self.repo)
-        p = mock.patch.dict(os.environ, HOME=self.home, CLAUDE_PROJECT_DIR=self.repo, AUTOPILOT_CONFIG=os.devnull)
+        p = mock.patch.dict(os.environ, HOME=self.home, CLAUDE_PROJECT_DIR=self.repo, NIGHTLANE_CONFIG=os.devnull)
         p.start(); self.addCleanup(p.stop)
 
     def settings(self, data, where='project'):
@@ -103,7 +103,7 @@ class Base(unittest.TestCase):
             json.dump(data, f)
 
     def wired_settings(self, subs):
-        s, _ = init.merge({}, 'autopilot', statusline=False)
+        s, _ = init.merge({}, 'nightlane', statusline=False)
         for ev in list(s['hooks']):
             for g in s['hooks'][ev]:
                 g['hooks'] = [h for h in g['hooks'] if any(init.is_ours(h['command'], t) for _e, _m, sub, t
@@ -115,8 +115,8 @@ class Base(unittest.TestCase):
 class PluginHook(Base):
     def call(self, *args):
         err = io.StringIO()
-        with mock.patch('autopilot.core.cli', return_value=0) as core_cli, \
-                mock.patch('autopilot.supervisor.cli', return_value=0) as sup_cli, redirect_stderr(err):
+        with mock.patch('nightlane.core.cli', return_value=0) as core_cli, \
+                mock.patch('nightlane.supervisor.cli', return_value=0) as sup_cli, redirect_stderr(err):
             rc = apcli.main(['plugin-hook', *args])
         return rc, core_cli, sup_cli, err.getvalue()
 
@@ -141,21 +141,21 @@ class PluginHook(Base):
         self.assertEqual(rc, 0)
         core_cli.assert_not_called()
         self.assertIn('unknown hook', err)
-        with mock.patch('autopilot.core.cli', side_effect=RuntimeError('boom')), redirect_stderr(io.StringIO()):
+        with mock.patch('nightlane.core.cli', side_effect=RuntimeError('boom')), redirect_stderr(io.StringIO()):
             self.assertEqual(plugin.hook(['hook-stop']), 0)
 
     def test_hook_decision_rc_is_passed_through(self):
-        with mock.patch('autopilot.core.cli', return_value=0):
+        with mock.patch('nightlane.core.cli', return_value=0):
             self.assertEqual(plugin.hook(['hook-agent']), 0)
-        with mock.patch('autopilot.core.cli', side_effect=SystemExit(0)):
+        with mock.patch('nightlane.core.cli', side_effect=SystemExit(0)):
             self.assertEqual(plugin.hook(['hook-agent']), 0)
 
     def test_plugin_enabled(self):
-        self.assertTrue(plugin.plugin_enabled({'enabledPlugins': {'autopilot@autopilot': True}}))
-        self.assertTrue(plugin.plugin_enabled({'enabledPlugins': {'autopilot@someone-else': True}}))
-        self.assertFalse(plugin.plugin_enabled({'enabledPlugins': {'autopilot@autopilot': False}}))
-        self.assertFalse(plugin.plugin_enabled({'enabledPlugins': {'autopilot-x@m': True}}))
-        self.assertFalse(plugin.plugin_enabled({'enabledPlugins': ['autopilot@m']}))
+        self.assertTrue(plugin.plugin_enabled({'enabledPlugins': {'nightlane@nightlane': True}}))
+        self.assertTrue(plugin.plugin_enabled({'enabledPlugins': {'nightlane@someone-else': True}}))
+        self.assertFalse(plugin.plugin_enabled({'enabledPlugins': {'nightlane@nightlane': False}}))
+        self.assertFalse(plugin.plugin_enabled({'enabledPlugins': {'nightlane-x@m': True}}))
+        self.assertFalse(plugin.plugin_enabled({'enabledPlugins': ['nightlane@m']}))
         self.assertFalse(plugin.plugin_enabled([]))
 
 
@@ -172,7 +172,7 @@ class Wrapper(Base):
 
     def test_forwards_args_and_stdin(self):
         log = os.path.join(self.tmp, 'log')
-        fake = os.path.join(self.tmp, 'bin', 'autopilot')
+        fake = os.path.join(self.tmp, 'bin', 'nightlane')
         os.makedirs(os.path.dirname(fake))
         with open(fake, 'w') as f:
             f.write(f'#!/bin/sh\necho "$@" > {log}\ncat >> {log}\n')
@@ -183,9 +183,9 @@ class Wrapper(Base):
         with open(log) as f:
             self.assertEqual(f.read(), 'plugin-hook supervisor ensure\n{"hook":"json"}')
 
-    def test_autopilot_bin_override_runs_the_checkout(self):
+    def test_nightlane_bin_override_runs_the_checkout(self):
         env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': self.home, 'CLAUDE_PROJECT_DIR': self.repo,
-               'AUTOPILOT_BIN': f'env PYTHONPATH={ROOT} {sys.executable} -m autopilot', 'AUTOPILOT_CONFIG': os.devnull}
+               'NIGHTLANE_BIN': f'env PYTHONPATH={ROOT} {sys.executable} -m nightlane', 'NIGHTLANE_CONFIG': os.devnull}
         r = self.run_wrapper(env, 'hook-bogus')
         self.assertEqual(r.returncode, 0)
         self.assertIn('unknown hook', r.stderr)
@@ -193,10 +193,10 @@ class Wrapper(Base):
 
 class Doctor(Base):
     def test_enabled_plugin_counts_as_wired(self):
-        [r] = doctor.c_hooks(self.repo, lambda _p: '/usr/local/bin/autopilot')
+        [r] = doctor.c_hooks(self.repo, lambda _p: '/usr/local/bin/nightlane')
         self.assertEqual(r['status'], doctor.FAIL)
-        self.settings({'enabledPlugins': {'autopilot@autopilot': True}}, where='user')
-        [r] = doctor.c_hooks(self.repo, lambda _p: '/usr/local/bin/autopilot')
+        self.settings({'enabledPlugins': {'nightlane@nightlane': True}}, where='user')
+        [r] = doctor.c_hooks(self.repo, lambda _p: '/usr/local/bin/nightlane')
         self.assertEqual(r['status'], doctor.OK, r)
         self.assertIn('plugin via user', r['detail'])
 

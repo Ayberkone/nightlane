@@ -1,9 +1,9 @@
-# autopilot verify as a GitHub Action: which ticked units of a goal file are VERIFIED by git, and which are
+# nightlane verify as a GitHub Action: which ticked units of a goal file are VERIFIED by git, and which are
 # only CLAIMED. Composite, Python 3 stdlib only, no install step. Linux and macOS runners.
 # Docs: docs/reference/github-action.md. Check out with `fetch-depth: 0` (a shallow clone hides older commits).
-name: autopilot verify
+name: nightlane verify
 description: Audit a goal file against git. Each ticked unit is VERIFIED (a real commit) or only CLAIMED.
-author: autopilot contributors
+author: nightlane contributors
 branding:
   icon: check-circle
   color: green
@@ -61,7 +61,7 @@ outputs:
     description: Path to the same Markdown in RUNNER_TEMP (for `gh pr comment --body-file`).
     value: ${{ steps.verify.outputs.comment-file }}
   json-file:
-    description: Path to the `autopilot verify --json` result in RUNNER_TEMP.
+    description: Path to the `nightlane verify --json` result in RUNNER_TEMP.
     value: ${{ steps.verify.outputs.json-file }}
 runs:
   using: composite
@@ -76,6 +76,6 @@ runs:
         AP_AT_COMMIT: ${{ inputs.at-commit }}
         AP_UNIT_AGE: ${{ inputs.unit-age }}
         AP_TIMEOUT: ${{ inputs.timeout }}
-      # Run from the action's own checkout so its `autopilot` package is the one imported (a directory named
-      # `autopilot` in the audited repo can't shadow it). Relative paths resolve against GITHUB_WORKSPACE.
-      run: cd "$GITHUB_ACTION_PATH" && python3 -m autopilot.gha
+      # Run from the action's own checkout so its `nightlane` package is the one imported (a directory named
+      # `nightlane` in the audited repo can't shadow it). Relative paths resolve against GITHUB_WORKSPACE.
+      run: cd "$GITHUB_ACTION_PATH" && python3 -m nightlane.gha

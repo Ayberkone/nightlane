@@ -8,9 +8,9 @@ Verify-all: `python3 -m unittest discover -s tests` (exit 0, and no test count l
 - Work only in `<repo>` on branch `<branch>`. Commit once per unit: `feat: U<n> <summary>`.
 - Do ONE unit per cycle, then append a block to the PROGRESS file (format below).
 - When a unit needs an owner decision, do not guess: write `BLOCKED(owner): <question> — since <date>` under it,
-  add `**Ask:** <question>` to the progress block, and move to another ready unit (or end with `AUTOPILOT: DONE`).
+  add `**Ask:** <question>` to the progress block, and move to another ready unit (or end with `NIGHTLANE: DONE`).
 
-## Conventions (parsed by `autopilot/goalfile.py`)
+## Conventions (parsed by `nightlane/goalfile.py`)
 - Each unit is a checkbox line starting with an id: `- [ ] U<n> Title`.
 - `after:U1,U2` — dependencies; the unit is ready once those are ticked.
 - `[P]` — may run in parallel with other `[P]` units.

@@ -1,34 +1,34 @@
 #!/usr/bin/env python3
-"""autopilot herdr plugin: a thin launcher between herdr and the `autopilot` CLI (stdlib only).
+"""nightlane herdr plugin: a thin launcher between herdr and the `nightlane` CLI (stdlib only).
 
   launcher.py open <entry>   (an action) open the plugin's <entry> popup through $HERDR_BIN_PATH
-  launcher.py run            (the popup) pick a goal file in the focused pane's repo, `autopilot run --backend herdr`
-  launcher.py status|report  (the popup) show `autopilot status --all` / `autopilot report`
-  launcher.py verify         (the popup) pick a goal file, show `autopilot verify <goal> --repo <repo>`
-  launcher.py event          (the [[events]] hook) a pane turned blocked/idle/done → `autopilot supervisor kick`
+  launcher.py run            (the popup) pick a goal file in the focused pane's repo, `nightlane run --backend herdr`
+  launcher.py status|report  (the popup) show `nightlane status --all` / `nightlane report`
+  launcher.py verify         (the popup) pick a goal file, show `nightlane verify <goal> --repo <repo>`
+  launcher.py event          (the [[events]] hook) a pane turned blocked/idle/done → `nightlane supervisor kick`
 
 herdr runs plugin commands from the plugin directory, so the repo comes from HERDR_PLUGIN_CONTEXT_JSON
-(focused_pane_cwd, then workspace_cwd). AUTOPILOT_BIN overrides the program (e.g. "python3 -m autopilot").
+(focused_pane_cwd, then workspace_cwd). NIGHTLANE_BIN overrides the program (e.g. "python3 -m nightlane").
 Extra `run` flags: the first line of $HERDR_PLUGIN_CONFIG_DIR/run-args (default: DEFAULT_RUN_ARGS).
 """
 import glob, json, os, shlex, shutil, subprocess, sys
 
-PLUGIN_ID = 'autopilot'
+PLUGIN_ID = 'nightlane'
 ENTRIES = ('run', 'status', 'report', 'verify')
 DEFAULT_RUN_ARGS = '--for 8h --permission-mode acceptEdits'
-GOAL_GLOBS = ('.claude/plans/active/AUTOPILOT*.md', 'docs/AUTOPILOT*.md', 'AUTOPILOT*.md', 'goals/*.md')
-INSTALL_HINT = ('the autopilot CLI is not on PATH. Install it (pipx install nightlane), '
-                'or set AUTOPILOT_BIN, e.g. "python3 -m autopilot", in the environment herdr starts from.')
+GOAL_GLOBS = ('.claude/plans/active/NIGHTLANE*.md', 'docs/NIGHTLANE*.md', 'NIGHTLANE*.md', 'goals/*.md')
+INSTALL_HINT = ('the nightlane CLI is not on PATH. Install it (pipx install nightlane), '
+                'or set NIGHTLANE_BIN, e.g. "python3 -m nightlane", in the environment herdr starts from.')
 
 
-def autopilot_cmd(env, which=shutil.which):
-    """The argv prefix that runs the autopilot CLI, or None."""
-    if env.get('AUTOPILOT_BIN'):
-        return shlex.split(env['AUTOPILOT_BIN'])
-    found = which('autopilot')
+def nightlane_cmd(env, which=shutil.which):
+    """The argv prefix that runs the nightlane CLI, or None."""
+    if env.get('NIGHTLANE_BIN'):
+        return shlex.split(env['NIGHTLANE_BIN'])
+    found = which('nightlane')
     if found:
         return [found]
-    for p in ('~/.local/bin/autopilot', '/opt/homebrew/bin/autopilot', '/usr/local/bin/autopilot'):
+    for p in ('~/.local/bin/nightlane', '/opt/homebrew/bin/nightlane', '/usr/local/bin/nightlane'):
         p = os.path.expanduser(p)  # herdr may start with a short PATH that misses pipx's bin dir
         if os.access(p, os.X_OK):
             return [p]
@@ -46,7 +46,7 @@ def context(env):
 def repo_dir(env):
     """The focused pane's repo (git top level when there is one); never the plugin directory."""
     ctx = context(env)
-    cwd = ctx.get('focused_pane_cwd') or ctx.get('workspace_cwd') or env.get('AUTOPILOT_HERDR_CWD')
+    cwd = ctx.get('focused_pane_cwd') or ctx.get('workspace_cwd') or env.get('NIGHTLANE_HERDR_CWD')
     if not cwd or not os.path.isdir(cwd):
         return None
     try:
@@ -97,7 +97,7 @@ def ask(prompt, inp, out, default=''):
 def pick_goal(root, inp, out):
     found = goals(root)
     if not found:
-        out.write(f'No goal file in {root}.\nCreate one with:  autopilot init {root}\n')
+        out.write(f'No goal file in {root}.\nCreate one with:  nightlane init {root}\n')
         return None
     for i, p in enumerate(found, 1):
         out.write(f'  {i}) {os.path.relpath(p, root)}\n')
@@ -117,7 +117,7 @@ def show(cmd, root, out, runner):
     try:
         p = runner(cmd, cwd=root, capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.SubprocessError) as e:
-        out.write(f'autopilot plugin: could not run it: {e}\n')
+        out.write(f'nightlane plugin: could not run it: {e}\n')
         return 1
     out.write(p.stdout or '')
     out.write(p.stderr or '')
@@ -125,13 +125,13 @@ def show(cmd, root, out, runner):
 
 
 def entry(name, env, inp, out, runner=subprocess.run, which=shutil.which):
-    base = autopilot_cmd(env, which)
+    base = nightlane_cmd(env, which)
     if base is None:
-        out.write('autopilot plugin: ' + INSTALL_HINT + '\n')
+        out.write('nightlane plugin: ' + INSTALL_HINT + '\n')
         return 127
     root = repo_dir(env)
     if name in ('run', 'verify') and not root:
-        out.write('autopilot plugin: herdr gave no pane directory, so there is no repo to work in.\n')
+        out.write('nightlane plugin: herdr gave no pane directory, so there is no repo to work in.\n')
         return 2
     if name == 'status':
         return show(base + ['status', '--all'], root, out, runner)
@@ -161,7 +161,7 @@ def event(env, out, runner=subprocess.run, which=shutil.which):
     pane, status = data.get('pane_id') or env.get('HERDR_PANE_ID'), data.get('agent_status')
     if not pane or status not in KICK_ON:
         return 0
-    base = autopilot_cmd(env, which)
+    base = nightlane_cmd(env, which)
     if base is None:
         return 0
     try:
@@ -178,7 +178,7 @@ def open_popup(name, env, out, runner=subprocess.run):
     try:
         p = runner(cmd, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as e:
-        out.write(f'autopilot plugin: could not open the {name} popup: {e}\n')
+        out.write(f'nightlane plugin: could not open the {name} popup: {e}\n')
         return 1
     if p.returncode != 0:
         out.write((p.stdout or '') + (p.stderr or ''))

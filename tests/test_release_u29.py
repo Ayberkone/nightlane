@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from _fsutil import _r  # noqa: E402
-from autopilot import __version__  # noqa: E402
+from nightlane import __version__  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -34,7 +34,7 @@ class Version(unittest.TestCase):
 
     def test_manifests_match(self):
         want = semver(__version__)
-        with open(os.path.join(ROOT, 'plugins', 'autopilot', '.claude-plugin', 'plugin.json')) as f:
+        with open(os.path.join(ROOT, 'plugins', 'nightlane', '.claude-plugin', 'plugin.json')) as f:
             self.assertEqual(json.load(f)['version'], want)
         with open(os.path.join(ROOT, '.claude-plugin', 'marketplace.json')) as f:
             self.assertEqual([p['version'] for p in json.load(f)['plugins']], [want])

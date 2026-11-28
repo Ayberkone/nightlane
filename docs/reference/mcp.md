@@ -1,20 +1,20 @@
 # MCP server
 
-`autopilot mcp` is a [Model Context Protocol](https://modelcontextprotocol.io/) server on stdio. Any MCP client, such as Claude Code, Claude Desktop, Cursor, Codex or Gemini CLI, can use it to check your lanes, read the morning report, audit a goal file against git, and pause, resume or chain lanes. It has no dependencies (stdlib Python), no network listener and no API key.
+`nightlane mcp` is a [Model Context Protocol](https://modelcontextprotocol.io/) server on stdio. Any MCP client, such as Claude Code, Claude Desktop, Cursor, Codex or Gemini CLI, can use it to check your lanes, read the morning report, audit a goal file against git, and pause, resume or chain lanes. It has no dependencies (stdlib Python), no network listener and no API key.
 
 ## Add it
 
 Claude Code:
 
 ```sh
-claude mcp add autopilot -- autopilot mcp                 # this project only (scope: local)
-claude mcp add --scope user autopilot -- autopilot mcp    # every project
+claude mcp add nightlane -- nightlane mcp                 # this project only (scope: local)
+claude mcp add --scope user nightlane -- nightlane mcp    # every project
 ```
 
 Gemini CLI:
 
 ```sh
-gemini mcp add autopilot autopilot mcp
+gemini mcp add nightlane nightlane mcp
 ```
 
 Clients that use an `mcpServers` JSON file (Claude Desktop's `claude_desktop_config.json`, Cursor's `.cursor/mcp.json`, Gemini's `settings.json`):
@@ -22,7 +22,7 @@ Clients that use an `mcpServers` JSON file (Claude Desktop's `claude_desktop_con
 ```json
 {
   "mcpServers": {
-    "autopilot": { "command": "autopilot", "args": ["mcp"] }
+    "nightlane": { "command": "nightlane", "args": ["mcp"] }
   }
 }
 ```
@@ -30,12 +30,12 @@ Clients that use an `mcpServers` JSON file (Claude Desktop's `claude_desktop_con
 Codex (`~/.codex/config.toml`, see the [Codex MCP docs](https://developers.openai.com/codex/mcp)):
 
 ```toml
-[mcp_servers.autopilot]
-command = "autopilot"
+[mcp_servers.nightlane]
+command = "nightlane"
 args = ["mcp"]
 ```
 
-If `autopilot` isn't on the client's `PATH`, use the absolute path from `command -v autopilot`. From a checkout you can also use `python3 -m autopilot mcp` with `PYTHONPATH` set to the checkout. The server reads the same settings as the CLI (`AUTOPILOT_STATE_DIR`, `~/.autopilot/config.toml`), so set any of those with `-e KEY=value` or an `"env"` block.
+If `nightlane` isn't on the client's `PATH`, use the absolute path from `command -v nightlane`. From a checkout you can also use `python3 -m nightlane mcp` with `PYTHONPATH` set to the checkout. The server reads the same settings as the CLI (`NIGHTLANE_STATE_DIR`, `~/.nightlane/config.toml`), so set any of those with `-e KEY=value` or an `"env"` block.
 
 ## Tools
 
@@ -43,10 +43,10 @@ If `autopilot` isn't on the client's `PATH`, use the absolute path from `command
 |---|---|---|
 | `status` | `lane?` | Lists every lane (id, status, cycle, goal, deadline, why it finished, how long its log has been idle). With `lane`, returns that lane's full state. Read-only. |
 | `report` | `since?` (`12h`), `lang?` (`en`/`tr`) | The [morning report](cli.md#inside-a-lane): what git proves, what's only claimed, what needs you. Read-only, and it never sends a notification. |
-| `verify` | `goal`, `repo?`, `run_verify?` (false), `timeout?` (300) | `autopilot verify` on any repo and goal file: each tick is VERIFIED or CLAIMED, plus suspicious flags. `run_verify` also runs each unit's `verify:` command in the repo, which is why the tool isn't marked read-only. |
-| `pause` | `lane?` | Holds a running or stalled lane, the same as `AUTOPILOT_LANE=<lane> autopilot pause`. |
-| `resume` | `lane?` | Unpauses a paused lane, or sends the resume prompt again to a stalled, blocked or quarantined one (`autopilot resume`). A headless lane's runner starts its own next cycle. |
-| `queue` | `lane?`, `goal?`, `hours?` (12), `max_cycles?` (30) | With no `goal`, lists the supervisor's goal chains. With `lane` and `goal`, queues the goal to start in that lane's tab once its current goal ends (`autopilot supervisor queue`). |
+| `verify` | `goal`, `repo?`, `run_verify?` (false), `timeout?` (300) | `nightlane verify` on any repo and goal file: each tick is VERIFIED or CLAIMED, plus suspicious flags. `run_verify` also runs each unit's `verify:` command in the repo, which is why the tool isn't marked read-only. |
+| `pause` | `lane?` | Holds a running or stalled lane, the same as `NIGHTLANE_LANE=<lane> nightlane pause`. |
+| `resume` | `lane?` | Unpauses a paused lane, or sends the resume prompt again to a stalled, blocked or quarantined one (`nightlane resume`). A headless lane's runner starts its own next cycle. |
+| `queue` | `lane?`, `goal?`, `hours?` (12), `max_cycles?` (30) | With no `goal`, lists the supervisor's goal chains. With `lane` and `goal`, queues the goal to start in that lane's tab once its current goal ends (`nightlane supervisor queue`). |
 
 You can leave out `lane` when exactly one lane is in a state the tool applies to. Otherwise the tool returns an error that lists the candidates. Pass absolute paths: the server's working directory is whatever the client chose.
 
@@ -75,7 +75,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"sh","version":"0"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}' \
-  | autopilot mcp
+  | nightlane mcp
 ```
 
 The same call the stateless `2026-07-28` way, with no handshake:
@@ -84,5 +84,5 @@ The same call the stateless `2026-07-28` way, with no handshake:
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' \
-  | autopilot mcp
+  | nightlane mcp
 ```

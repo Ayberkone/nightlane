@@ -1,12 +1,12 @@
 """v3 U35: the sandbox (Dockerfile, .dockerignore, .devcontainer) checked statically, an optional real build, and
-`autopilot run` refusing a non-worktree lane on a protected branch unless --allow-protected."""
+`nightlane run` refusing a non-worktree lane on a protected branch unless --allow-protected."""
 import io, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from autopilot import run  # noqa: E402
+from nightlane import run  # noqa: E402
 
 
 def read(rel):
@@ -58,11 +58,11 @@ class Dockerfile(unittest.TestCase):
         self.assertIn('npm install -g $AGENT_CLIS', self.runs)
         self.assertEqual(self.args['AGENT_CLIS'], '@anthropic-ai/claude-code')
 
-    def test_git_installed_and_autopilot_from_source(self):
+    def test_git_installed_and_nightlane_from_source(self):
         self.assertRegex(self.runs, r'apt-get install -y --no-install-recommends [^&]*\bgit\b')
         self.assertIn('rm -rf /var/lib/apt/lists/*', self.runs)
-        self.assertIn('. /opt/autopilot', self.first('COPY'))
-        self.assertIn('pip install --no-cache-dir /opt/autopilot', self.runs)
+        self.assertIn('. /opt/nightlane', self.first('COPY'))
+        self.assertIn('pip install --no-cache-dir /opt/nightlane', self.runs)
 
     def test_runs_as_a_non_root_user_in_the_mounted_repo(self):
         users = self.first('USER')
@@ -76,10 +76,10 @@ class Dockerfile(unittest.TestCase):
         self.assertFalse([a for k, a in self.ins[last:] if k == 'RUN' and ('apt-get' in a or 'npm install' in a)])
 
     def test_entrypoint_state_volume_and_no_secrets(self):
-        self.assertEqual(json.loads(self.first('ENTRYPOINT')[-1]), ['autopilot'])
-        self.assertEqual(json.loads(self.first('VOLUME')[-1]), ['/home/agent/.autopilot'])
+        self.assertEqual(json.loads(self.first('ENTRYPOINT')[-1]), ['nightlane'])
+        self.assertEqual(json.loads(self.first('VOLUME')[-1]), ['/home/agent/.nightlane'])
         env = ' '.join(self.first('ENV'))
-        self.assertIn('AUTOPILOT_NO_CAFFEINATE=1', env)
+        self.assertIn('NIGHTLANE_NO_CAFFEINATE=1', env)
         for k, a in self.ins:
             if k in ('ENV', 'ARG'):
                 self.assertNotRegex(a, r'(?i)(api_key|token|secret|password)\s*=', a)
@@ -88,7 +88,7 @@ class Dockerfile(unittest.TestCase):
         lines = {l.strip() for l in read('.dockerignore').splitlines() if l.strip() and not l.startswith('#')}
         for must in ('.git', 'docs/private', '.claude', 'build', '*.egg-info', '**/__pycache__'):
             self.assertIn(must, lines)
-        self.assertNotIn('autopilot', lines)
+        self.assertNotIn('nightlane', lines)
         self.assertNotIn('pyproject.toml', lines)
 
 
@@ -102,7 +102,7 @@ class Devcontainer(unittest.TestCase):
         self.assertIn('target=/work', d['workspaceMount'])
         self.assertEqual(d['remoteUser'], 'agent')
         self.assertIn('USER agent', read('Dockerfile'))
-        self.assertTrue(any('target=/home/agent/.autopilot' in m for m in d['mounts']))
+        self.assertTrue(any('target=/home/agent/.nightlane' in m for m in d['mounts']))
         self.assertEqual(d['remoteEnv']['ANTHROPIC_API_KEY'], '${localEnv:ANTHROPIC_API_KEY}')
         self.assertEqual(b['args']['AGENT_CLIS'], '@anthropic-ai/claude-code')
 
@@ -113,11 +113,11 @@ class Devcontainer(unittest.TestCase):
         self.assertIn('reference/sandbox.md', read('docs/index.md'))
         self.assertIn('sandbox.md', read('docs/reference/safety.md'))
         self.assertIn('--allow-protected', read('docs/reference/cli.md'))
-        self.assertIn('AUTOPILOT_PROTECTED_BRANCHES', read('docs/reference/configuration.md'))
+        self.assertIn('NIGHTLANE_PROTECTED_BRANCHES', read('docs/reference/configuration.md'))
 
 
 def docker_ready():
-    if os.environ.get('AUTOPILOT_TEST_DOCKER') != '1' or not shutil.which('docker'):
+    if os.environ.get('NIGHTLANE_TEST_DOCKER') != '1' or not shutil.which('docker'):
         return False
     try:
         return subprocess.run(['docker', 'info'], capture_output=True, timeout=20).returncode == 0
@@ -125,16 +125,16 @@ def docker_ready():
         return False
 
 
-@unittest.skipUnless(docker_ready(), 'set AUTOPILOT_TEST_DOCKER=1 with a running Docker daemon to build the image')
+@unittest.skipUnless(docker_ready(), 'set NIGHTLANE_TEST_DOCKER=1 with a running Docker daemon to build the image')
 class Build(unittest.TestCase):
-    def test_image_builds_and_runs_autopilot_as_agent(self):
-        tag = 'autopilot-u35-test'
+    def test_image_builds_and_runs_nightlane_as_agent(self):
+        tag = 'nightlane-u35-test'
         r = subprocess.run(['docker', 'build', '-q', '-t', tag, '--build-arg', 'AGENT_CLIS=', ROOT],
                            capture_output=True, text=True, timeout=1800)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         self.addCleanup(subprocess.run, ['docker', 'image', 'rm', '-f', tag], capture_output=True)
         r = subprocess.run(['docker', 'run', '--rm', '--entrypoint', 'sh', tag, '-c',
-                            'id -un && git --version && node --version && autopilot --help >/dev/null && echo ok'],
+                            'id -un && git --version && node --version && nightlane --help >/dev/null && echo ok'],
                            capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.split()[0], 'agent')
@@ -152,15 +152,15 @@ class Protected(unittest.TestCase):
         self.repo = os.path.join(self.tmp, 'repo'); os.makedirs(self.repo)
         git(self.repo, 'init', '-q', '-b', 'main')
         git(self.repo, 'config', 'user.email', 't@example.com'); git(self.repo, 'config', 'user.name', 't')
-        self.goal = os.path.join(self.repo, 'AUTOPILOT-demo.md')
+        self.goal = os.path.join(self.repo, 'NIGHTLANE-demo.md')
         with open(self.goal, 'w') as f:
             f.write('# goal\n- [ ] U1 a\n')
         git(self.repo, 'add', '.'); git(self.repo, 'commit', '-qm', 'goal')
         env = {k: v for k, v in os.environ.items()
                if k not in ('TMUX', 'TMUX_PANE', 'CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'HERDR_PANE_ID', 'HERDR_ENV',
-                            'AUTOPILOT_BACKEND', 'AUTOPILOT_PROTECTED_BRANCHES', 'AUTOPILOT_LANE')}
-        env.update(AUTOPILOT_CONFIG=os.devnull, HOME=self.tmp, AUTOPILOT_STATE_DIR=os.path.join(self.tmp, 'state'),
-                   AUTOPILOT_NO_NOTIFY='1', AUTOPILOT_DRY_SPAWN='1', AUTOPILOT_SUP_NO_DAEMON='1')
+                            'NIGHTLANE_BACKEND', 'NIGHTLANE_PROTECTED_BRANCHES', 'NIGHTLANE_LANE')}
+        env.update(NIGHTLANE_CONFIG=os.devnull, HOME=self.tmp, NIGHTLANE_STATE_DIR=os.path.join(self.tmp, 'state'),
+                   NIGHTLANE_NO_NOTIFY='1', NIGHTLANE_DRY_SPAWN='1', NIGHTLANE_SUP_NO_DAEMON='1')
         p = mock.patch.dict(os.environ, env, clear=True); p.start(); self.addCleanup(p.stop)
 
     def run_cli(self, *extra, dry=True):
@@ -175,14 +175,14 @@ class Protected(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertFalse(rh.called)
         self.assertIn("protected branch 'main'", text)
-        for hint in ('--worktree', 'git switch -c', '--allow-protected', 'AUTOPILOT_PROTECTED_BRANCHES'):
+        for hint in ('--worktree', 'git switch -c', '--allow-protected', 'NIGHTLANE_PROTECTED_BRANCHES'):
             self.assertIn(hint, text)
         self.assertEqual(self.run_cli()[0], 2)  # --dry-run says so too
 
     def test_master_is_refused_and_a_work_branch_is_not(self):
         git(self.repo, 'branch', '-m', 'master')
         self.assertIn("'master'", self.run_cli()[1])
-        git(self.repo, 'switch', '-qc', 'autopilot/night')
+        git(self.repo, 'switch', '-qc', 'nightlane/night')
         rc, text, rh = self.run_cli(dry=False)
         self.assertEqual(rc, 0, text)
         self.assertTrue(rh.called)
@@ -196,21 +196,21 @@ class Protected(unittest.TestCase):
     def test_worktree_is_never_refused(self):
         rc, text, _ = self.run_cli('--worktree')
         self.assertEqual(rc, 0, text)
-        self.assertIn('autopilot/demo', text)
+        self.assertIn('nightlane/demo', text)
 
     def test_the_list_comes_from_env_or_config_with_globs(self):
-        with mock.patch.dict(os.environ, AUTOPILOT_PROTECTED_BRANCHES='develop, release/*'):
+        with mock.patch.dict(os.environ, NIGHTLANE_PROTECTED_BRANCHES='develop, release/*'):
             self.assertEqual(run.protected_branches(), ('develop', 'release/*'))
             self.assertEqual(self.run_cli()[0], 0)  # main is no longer on the list
             git(self.repo, 'switch', '-qc', 'release/1.2')
             self.assertIn("'release/1.2'", self.run_cli()[1])
-        with mock.patch.dict(os.environ, AUTOPILOT_PROTECTED_BRANCHES='none'):
+        with mock.patch.dict(os.environ, NIGHTLANE_PROTECTED_BRANCHES='none'):
             self.assertEqual(run.protected_branches(), ())
             self.assertEqual(self.run_cli()[0], 0)
         cfg = os.path.join(self.tmp, 'config.toml')
         with open(cfg, 'w') as f:
             f.write('protected_branches = ["trunk", "release/*"]\n')
-        with mock.patch.dict(os.environ, AUTOPILOT_CONFIG=cfg):
+        with mock.patch.dict(os.environ, NIGHTLANE_CONFIG=cfg):
             self.assertEqual(run.protected_branches(), ('trunk', 'release/*'))
             self.assertEqual(self.run_cli()[0], 2)
         self.assertEqual(run.protected_branches(), ('main', 'master'))
