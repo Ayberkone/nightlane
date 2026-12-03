@@ -1,4 +1,6 @@
 """v3 U24: `nightlane mcp` — an MCP server over stdio, driven over real pipes like a client would."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import datetime as dt, json, os, select, subprocess, sys, tempfile, textwrap, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -182,7 +184,9 @@ class Tools(Base):
         self.assertEqual(set(rows), {'L1', 'L2'})
         self.assertEqual(rows['L1']['status'], 'running')
         self.assertEqual(rows['L2']['finished_reason'], 'model reported DONE')
-        self.assertIn('L1: running 2/25', r['content'][0]['text'])
+        # units first (the goal has 1 open unit, outside git: nothing proven), cycles as a detail
+        self.assertIn('L1: running 0/1 proven · cycle 2/25', r['content'][0]['text'])
+        self.assertEqual((rows['L1']['proven'], rows['L1']['claimed'], rows['L1']['units']), (0, 0, 1))
         one = self.srv.call('status', lane='L1')
         self.assertEqual(one['structuredContent']['state']['cycle'], 2)
         bad = self.srv.call('status', lane='../etc/passwd')
@@ -244,7 +248,7 @@ class Tools(Base):
         with open(os.path.join(repo, 'a.txt'), 'w') as f:
             f.write('a')
         git(repo, 'add', '.')
-        git(repo, 'commit', '-qm', 'U1')
+        git(repo, 'commit', '-qm', 'first change')
         sha = git(repo, 'rev-parse', '--short', 'HEAD')
         with open(goal, 'w') as f:
             f.write(textwrap.dedent(f"""\
@@ -312,7 +316,7 @@ class InProcess(unittest.TestCase):
             self.assertEqual(cli.main(['mcp', 'extra']), 2)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            cli.main(['--help'])
+            cli.main(['help', 'all'])
         self.assertIn('  mcp ', buf.getvalue())
 
     def test_docs(self):

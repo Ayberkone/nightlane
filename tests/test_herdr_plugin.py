@@ -1,5 +1,7 @@
 """v3 U17: the herdr plugin (integrations/herdr) — manifest shape, the launcher's goal picking and argv, and a
 real link + action + pane run against an isolated throwaway herdr server."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -135,7 +137,7 @@ class Launcher(unittest.TestCase):
         self.assertEqual(rc, 0)
         [(cmd, cwd)] = calls
         self.assertEqual(cmd, ['ap', 'run', self.new, '--backend', 'herdr', '--cwd', self.repo,
-                               '--for', '8h', '--permission-mode', 'acceptEdits'])
+                               '--for', '8h', '--permission-mode', 'auto'])
         self.assertEqual(cwd, self.repo)
         self.assertIn('1) .claude/plans/active/NIGHTLANE-new.md', out)
         self.assertIn('2) docs/NIGHTLANE-old.md', out)

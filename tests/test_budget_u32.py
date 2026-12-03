@@ -1,6 +1,8 @@
 """v3 U32: per-lane spend caps (`--max-tokens` / `--max-cost`, `[lane]` config). The headless runner stops a lane
 between cycles once the tokens/cost it already measures reach the cap, with a `budget cap reached: …` reason, a
 notification and no extra summary run. Tab lanes get the same token check through the Stop hook's budget_left."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import argparse, io, json, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 
@@ -132,7 +134,7 @@ class TabLane(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.env = dict(os.environ, NIGHTLANE_STATE_DIR=self.tmp, CMUX_SURFACE_ID='SURF-TEST', NIGHTLANE_DRY_SPAWN='1',
-                        NIGHTLANE_NO_NOTIFY='1', NIGHTLANE_NO_CAFFEINATE='1', NIGHTLANE_CONFIG=os.devnull)
+                        NIGHTLANE_NO_NOTIFY='1', NIGHTLANE_NO_CAFFEINATE='1', NIGHTLANE_SUP_NO_DAEMON='1', NIGHTLANE_CONFIG=os.devnull)
         for k in ('TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV', 'NIGHTLANE_BACKEND', 'NIGHTLANE_LANE_MAX_TOKENS',
                   'NIGHTLANE_LANE_MAX_COST'):
             self.env.pop(k, None)
@@ -203,11 +205,12 @@ class Shown(unittest.TestCase):
         self.assertIn('harcama sınırı doldu', report.render([r], 'tr', 0))
 
     def test_dashboard_card(self):
-        card = dp.lane_card(card_lane(tokens={'main': {'input': 1500000}, 'side': {}}, max_tokens=2000000,
-                                      cost_usd=1.5, max_cost_usd=5.0), NOW)
-        self.assertIn('/ 2', card)
+        m = {'generated_ts': NOW, 'attention': []}
+        card = dp.now_card(m, card_lane(tokens={'main': {'input': 1500000}, 'side': {}}, max_tokens=2000000,
+                                        cost_usd=1.5, max_cost_usd=5.0), NOW)
+        self.assertIn('<b>1.5M</b> / 2M', card)
         self.assertIn('$1.50</b> / $5.00', card)
-        self.assertNotIn('Cost', dp.lane_card(card_lane(), NOW))
+        self.assertNotIn('$', dp.now_card(m, card_lane(), NOW))
 
 
 if __name__ == '__main__':

@@ -1,5 +1,7 @@
 """v3 U14: the Claude Code plugin — manifests, hooks.json == `nightlane init`'s hooks, skills, the hook wrapper,
 `plugin-hook` stepping aside for hooks a settings.json already wires, and doctor seeing an enabled plugin."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock

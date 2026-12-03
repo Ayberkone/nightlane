@@ -23,12 +23,13 @@ class Overrides(unittest.TestCase):
         self.assertEqual(r.stdout.strip(), os.path.join(out, 'index.html'))
         self.assertIn('<html', _r(os.path.join(out, 'index.html')))
 
-    def test_overnight_nudge_names_goal_dir_and_this_script(self):
+    def test_overnight_nudge_names_goal_dir_and_the_start_command(self):
         r = subprocess.run([sys.executable, HOOK, 'hook-prompt'], input=json.dumps({'prompt': 'work overnight please'}),
                            capture_output=True, text=True, env=dict(self.env, NIGHTLANE_GOAL_DIR='plans/x'))
         ctx = json.loads(r.stdout)['hookSpecificOutput']['additionalContext']
         self.assertIn('`plans/x/NIGHTLANE-<slug>.md`', ctx)
-        self.assertIn(os.path.abspath(HOOK), ctx)
+        # the nudge names the installed command, not this script's path (an agent runs `nightlane start`)
+        self.assertIn('`nightlane start <that file>', ctx)
 
 
 if __name__ == '__main__':

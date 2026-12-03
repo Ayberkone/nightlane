@@ -17,7 +17,7 @@ import re
 import subprocess
 import time
 
-from nightlane.backends import Backend
+from nightlane.backends import Backend, down_reason, program_kind
 
 KEYS = {'enter': 'Enter', 'return': 'Enter', 'escape': 'Escape', 'esc': 'Escape', 'tab': 'Tab', 'space': 'Space',
         'backspace': 'BSpace', 'up': 'Up', 'down': 'Down', 'left': 'Left', 'right': 'Right'}
@@ -77,11 +77,21 @@ class TmuxBackend(Backend):
     def run(self, *args, input=None, timeout=None):
         """One tmux call → CompletedProcess; a missing binary / dead server / timeout → returncode 1, never raises."""
         try:
-            return subprocess.run([self.exe(), *self.server_args(), *args], capture_output=True, text=True,
+            r = subprocess.run([self.exe(), *self.server_args(), *args], capture_output=True, text=True,
                                   input=input, timeout=timeout or self.timeout,
                                   stdin=None if input is not None else subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError, ValueError) as e:
+            self.down = down_reason(None, missing=True) if isinstance(e, FileNotFoundError) else None
             return subprocess.CompletedProcess(args, 1, '', str(e))
+        self.down = down_reason(r)  # W25: a dead backend is named, never taken for a draft or a dialog
+        return r
+
+    def ping(self):
+        r = self.run('list-sessions', '-F', '#{session_name}', timeout=5)
+        if r.returncode == 0:
+            return None
+        lines = (r.stderr or r.stdout or '').strip().splitlines()
+        return self.down or (lines[0][:120] if lines else 'no answer')
 
     def ok(self, *args, **kw):
         return self.run(*args, **kw).returncode == 0
@@ -136,8 +146,16 @@ class TmuxBackend(Backend):
             return None
         return target in set(r.stdout.split())
 
+    def agent_state(self, target):
+        """W116: `#{pane_current_command}` → 'agent' / 'shell' / None (something else); a pane tmux cannot find →
+        'gone' when it is not listed."""
+        r = self.run('display-message', '-p', '-t', target, '#{pane_current_command}')
+        if r.returncode:
+            return 'gone' if self.tab_exists(target) is False else None
+        return program_kind(r.stdout.split()[:1])
+
     # ---- tabs
-    def new_tab(self, cwd=None, command=None, name=None):
+    def new_tab(self, cwd=None, command=None, name=None, description=None):
         args = ['new-window', '-d', '-P', '-F', '#{pane_id}']
         if name:
             args += ['-n', name]
@@ -156,11 +174,11 @@ class TmuxBackend(Backend):
         return out if r.returncode == 0 and out.startswith('%') else None
 
     # ---- the pill: a pane option the owner's status line can show
-    def set_status(self, workspace, text, icon=None, color=None, progress=None, label=None):
+    def set_status(self, workspace, text, icon=None, color=None, progress=None, label=None, target=None):
         value = text  # icon/color are cmux SF-symbol names and hex colours: meaningless in a tmux status line
         if progress is not None:
             value += f' {int(round(progress * 100))}%'
         return self.ok('set-option', '-p', '-t', workspace, STATUS_OPT, value)
 
-    def clear_status(self, workspace):
+    def clear_status(self, workspace, target=None):
         return self.ok('set-option', '-p', '-u', '-t', workspace, STATUS_OPT)

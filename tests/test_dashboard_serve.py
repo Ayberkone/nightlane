@@ -1,4 +1,6 @@
 """v3 U25: `nightlane dashboard --serve` — a real local HTTP server, read-only, token off loopback."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import datetime as dt, http.client, json, os, queue, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
@@ -96,11 +98,15 @@ class LoopbackNoToken(Base):
         self.assertGreater(int(h['Content-Length']), 1000)
 
     def test_read_only(self):
+        # fix-inbox U5 (W129): on loopback, POST /answer and /suggest/* exist now — but only with the page's write
+        # token and its own Origin (tests/test_inbox_u5.py); everything else stays 405 and nothing here writes.
         before = sorted(os.listdir(self.state))
         for m in ('POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'):
             st, h, _ = self.req(m, '/status.json')
             self.assertEqual(st, 405, m)
             self.assertEqual(h['Allow'], 'GET, HEAD')
+        for p in ('/answer', '/suggest/approve', '/suggest/skip'):  # no write token, no Origin → refused
+            self.assertEqual(self.req('POST', p)[0], 403, p)
         self.assertEqual(sorted(os.listdir(self.state)), before)
 
     def test_unknown_path_and_traversal(self):
@@ -162,6 +168,8 @@ class WithToken(Base):
 
     def test_token_still_read_only(self):
         self.assertEqual(self.req('POST', f'/?token={self.token}')[0], 405)
+        # U5: the access token alone is not enough to write — the write token + Origin are needed too
+        self.assertEqual(self.req('POST', '/answer', {'Authorization': f'Bearer {self.token}'})[0], 403)
 
 
 class Helpers(unittest.TestCase):
@@ -241,7 +249,7 @@ class Cli(unittest.TestCase):
 
     def test_loopback_cli(self):
         _, lines = self.serve()
-        self.assertIn('serving read-only on 127.0.0.1:', lines[0])
+        self.assertIn('serving answers and approvals from this Mac only on 127.0.0.1:', lines[0])  # U5
         self.assertRegex(lines[1], r'^http://127\.0\.0\.1:\d+/$')
         self.assertEqual(self.get(lines[1])[0], 200)
 

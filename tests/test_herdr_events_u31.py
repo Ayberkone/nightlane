@@ -2,6 +2,8 @@
 supervisor waking early on a kick or a herdr event (`wait_next`, `supervisor kick`), a blocked herdr lane alerted
 at once, and the plugin's `[[events]]` hook. Fake streaming socket servers, plus a real ISOLATED herdr server
 (temp HOME / config / socket under /tmp — never the owner's ~/.config/herdr/herdr.sock)."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import importlib.util, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
@@ -277,8 +279,10 @@ class PluginEvent(unittest.TestCase):
         self.assertEqual(self.run_event('{not json'), [])
         self.assertEqual(self.run_event(None), [])
         calls = []
-        rc = L.event({'HERDR_PLUGIN_EVENT_JSON': json.dumps(ev('w1:p1', 'blocked'))}, None,
-                     runner=lambda c, **k: calls.append(c), which=lambda n: None)
+        from unittest import mock
+        with mock.patch.object(L.os, 'access', return_value=False):  # a pipx install on this machine is not "missing"
+            rc = L.event({'HERDR_PLUGIN_EVENT_JSON': json.dumps(ev('w1:p1', 'blocked'))}, None,
+                         runner=lambda c, **k: calls.append(c), which=lambda n: None)
         self.assertEqual((rc, calls), (0, []))
 
     def test_a_failing_cli_still_exits_zero(self):

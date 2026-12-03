@@ -1,6 +1,6 @@
 """U6: supervisor limits, attention, sleep, readiness (cmux workspace signals), closed-tab detection.
 Same harness as test_nightlane_supervisor.py; the fake cmux also answers `workspace status` and `tree`."""
-import datetime as dt, json, os, stat, sys, time, unittest
+import datetime as dt, json, os, stat, sys, tempfile, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_nightlane_supervisor as base  # noqa: E402
@@ -96,7 +96,9 @@ class SupervisorU6(unittest.TestCase):
         self.assertNotIn('ALERT limit', self.suplog())
 
     def test_global_breaker_holds_every_resume_while_two_lanes_are_limited(self):
-        self.start(); self.start(s='L2'); self.start(s='L3')
+        self.start()
+        for s in ('L2', 'L3'):  # W32: one live lane per goal file and per worktree
+            self.start(self.mkgoal(f'NIGHTLANE-{s}.md', '- [ ] a\n'), s=s, cwd=tempfile.mkdtemp())
         self.screen('L2', base.IDLE); self.screen('L3', base.IDLE)
         self.patch(limit={'until': iso(600), 'kind': 'session'})
         self.patch(s='L2', limit={'until': iso(3600), 'kind': 'session'})
@@ -110,8 +112,8 @@ class SupervisorU6(unittest.TestCase):
         self.assertIn('BREAKER off', self.suplog())
         self.assertEqual((self.resumes('L3'), self.resumes(), self.resumes('L2')), (1, 1, 1))
 
-    def start(self, goal=None, *extra, s='LANE'):
-        r = self.ap('start', goal or self.goal, *extra, s=s); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    def start(self, goal=None, *extra, s='LANE', cwd=None):
+        r = self.ap('start', goal or self.goal, *extra, s=s, cwd=cwd); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     # ---- attention
     def test_a_lane_waiting_for_the_owner_is_never_typed_into(self):

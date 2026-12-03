@@ -4,6 +4,8 @@ Everything here is a draft for the owner. Nothing in this folder has been posted
 
 | File | What it is |
 |---|---|
+| [`facts.md`](facts.md) | Today's numbers and features, dated, with how each was made. Every number in a post must be here (`tests/test_launch_copy_u1.py`) |
+| [`demo-story.md`](demo-story.md) | The script `nightlane demo` and the GIF follow: one night, three lanes, one morning |
 | [`demo.tape`](demo.tape) | [VHS](https://github.com/charmbracelet/vhs) tape that records `docs/assets/demo.gif` (the README GIF) |
 | [`show-hn.md`](show-hn.md) | Show HN title + post |
 | [`reddit-claudeai.md`](reddit-claudeai.md) | r/ClaudeAI post |
@@ -18,7 +20,9 @@ Everything here is a draft for the owner. Nothing in this folder has been posted
 From the repo root, with `vhs` (`brew install vhs`) and Google Chrome installed:
 
 ```sh
-vhs docs/launch/demo.tape        # ~2 min: installs this checkout into /tmp/ap-vhs, runs the demo + verify, writes docs/assets/demo.gif
+vhs docs/launch/demo.tape        # ~2 min: installs this checkout into /tmp/ap-vhs, runs the three-lane night, then the morning (report, status), writes docs/assets/demo.gif
+# then shrink it under 5 MB (12 fps, 64 colours; ffmpeg comes with vhs):
+ffmpeg -y -i docs/assets/demo.gif -filter_complex "[0:v]fps=12,split[a][b];[a]palettegen=max_colors=64:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" /tmp/demo-small.gif && mv /tmp/demo-small.gif docs/assets/demo.gif
 # dashboard screenshot from the same demo run (no private paths: the demo uses its own temp state)
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
   --window-size=1280,900 --virtual-time-budget=8000 \

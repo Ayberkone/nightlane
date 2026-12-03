@@ -1,5 +1,7 @@
 """v3 U19b: `nightlane run --worktree` — the lane works in its own git worktree on branch nightlane/<goal>; the
 state, report, `verify` and `doctor` name the branch; the owner's checkout is never touched."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
@@ -142,7 +144,7 @@ class Ensure(Base):
 class Run(Base):
     def test_dry_run_plans_without_creating(self):
         rc, out = self.run_cli(self.goal, '--worktree', '--backend', 'headless', '--permission-mode', 'acceptEdits',
-                               '--cwd', self.repo, '--dry-run')
+                               '--cwd', self.repo, '--dry-run', '--verbose')
         self.assertEqual(rc, 0, out)
         self.assertIn(f'worktree: {self.wt} on branch nightlane/demo (would be creating)', out)
         self.assertIn(f'--cwd {self.wt}', out)
@@ -151,15 +153,15 @@ class Run(Base):
 
     def test_tab_command_cds_into_the_worktree(self):
         rc, out = self.run_cli(self.goal, '--worktree', '--backend', 'tmux', '--permission-mode', 'acceptEdits',
-                               '--cwd', self.repo, '--dry-run')
+                               '--cwd', self.repo, '--dry-run', '--verbose')
         self.assertEqual(rc, 0, out)
         self.assertIn(f'cd {self.wt} &&', out)
 
     def test_flags_need_worktree_and_errors_exit_2(self):
-        self.assertEqual(self.run_cli(self.goal, '--branch', 'x', '--dry-run')[0], 2)
-        self.assertEqual(self.run_cli(self.goal, '--worktree-dir', 'x', '--dry-run')[0], 2)
+        self.assertEqual(self.run_cli(self.goal, '--branch', 'x', '--dry-run', '--verbose')[0], 2)
+        self.assertEqual(self.run_cli(self.goal, '--worktree-dir', 'x', '--dry-run', '--verbose')[0], 2)
         plain = os.path.join(self.tmp, 'plain'); os.makedirs(plain)
-        rc, out = self.run_cli(self.goal, '--worktree', '--cwd', plain, '--backend', 'headless', '--dry-run')
+        rc, out = self.run_cli(self.goal, '--worktree', '--cwd', plain, '--backend', 'headless', '--dry-run', '--verbose')
         self.assertEqual(rc, 2)
         self.assertIn('needs a git repo', out)
 

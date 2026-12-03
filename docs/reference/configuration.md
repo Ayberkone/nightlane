@@ -18,7 +18,16 @@ Every setting is an environment variable. The same settings can live in `~/.nigh
 | `NIGHTLANE_AGENT_CMD` | `claude` | Headless: the agent command (shell words) run once per cycle |
 | `NIGHTLANE_CODEX_CMD` | `codex` | Headless with `--agent codex`: the Codex command (shell words) |
 | `NIGHTLANE_LANE_MAX_TOKENS` / `_MAX_COST` | unset | Default spend caps for every lane (`[lane] max_tokens`, `max_cost`); `--max-tokens` / `--max-cost` win. See [Safety → Spend caps](safety.md#spend-caps) |
+| `NIGHTLANE_LANE_MAX_WEEKLY` | unset (off) | Stop a lane before a cycle once the 7-day usage window is at this percentage (`[lane] max_weekly`); `--max-weekly` wins. Needs the statusline tee. See [Safety → Weekly quota cap](safety.md#weekly-quota-cap) |
 | `NIGHTLANE_PROTECTED_BRANCHES` | `main master` | Branches (fnmatch globs, space/comma-separated; `none` = off) where `run` refuses a lane without `--worktree` unless `--allow-protected` (`protected_branches = ["main", "release/*"]`). See [Sandbox](sandbox.md#protected-branches) |
+| `NIGHTLANE_BASELINE` | on | When a lane starts (not when it continues), run the goal's `Verify-all:` once in the background on the starting commit, to learn which tests already fail and how long the run takes. `baseline = "off"` (or `--no-baseline` on `run`, `start`, `headless`) skips it |
+| `NIGHTLANE_BASELINE_TIMEOUT` | `20` | Minutes (or a duration like `45m`, `1h`) that start-of-lane test run may take before it is stopped |
+| `NIGHTLANE_LANE_CHECKS` | `picked` | Between cycles the rules gate runs only the test modules the cycle's change touches (changed tests, tests that import a changed module, tests that read a changed docs file); anything it cannot be sure of (a test helper, runner config, another non-Python file, a Verify-all that is not one plain `unittest discover` / `pytest` command) runs the whole Verify-all. The whole Verify-all also runs when no unit is left open and before a headless lane finishes DONE (when its last full run is older than its last commit). `[lane] checks = "full"` runs the whole Verify-all every time. See [CLI → the rules gate](cli.md#picked-tests) |
+| `NIGHTLANE_LANE_FULL_CHECKS_EVERY` | `5` | Every Nth gate check runs the whole Verify-all even when picking (`[lane] full_checks_every = 3`; `1` = always) |
+| `NIGHTLANE_LANE_REVIEW` | on | When every unit is ticked, one review in a fresh context reads the whole diff before the lane is done; must-fix findings become `R<n>` units, at most 2 rounds. `[lane] review = "off"` (or `--no-review` on `run`, `start`, `headless`) skips it |
+| `NIGHTLANE_LANE_REVIEW_AGENT` / `_REVIEW_MODEL` | the lane's | Who reviews (`[lane] review_agent = "codex"`, `review_model`); `--review-agent` (headless only) / `--review-model` win |
+| `NIGHTLANE_LAND_UNION` | `CHANGELOG.md` | Files (paths from the repo root, space/comma-separated) where `nightlane land` resolves a conflict in which both sides only added lines by keeping both, the base's lines first (`land_union = ["CHANGELOG.md", "NOTES.md"]`). See [CLI → Land a finished lane](cli.md#land-a-finished-lane) |
+| `NIGHTLANE_LAND_ARCHIVE` | `<state dir>/landed/<repo name>/` | Folder where `nightlane land` copies a landed lane's goal and progress files, which it leaves out of the base (`land_archive = "docs/private/lanes"`; relative to the repo root, or absolute). See [CLI → Land a finished lane](cli.md#land-a-finished-lane) |
 | `NIGHTLANE_HEADLESS_TIMEOUT` | `7200` | Headless: the longest one cycle's agent process may run, in seconds |
 | `NIGHTLANE_HEADLESS_RETRY_WAIT` | `60` | Headless: seconds between retries of a failed agent run (multiplied by the attempt) |
 | `NIGHTLANE_TMUX_SOCKET` / `NIGHTLANE_TMUX_SERVER` | tmux's default | The tmux server to talk to (`-S` path / `-L` name) when the lane didn't record one |
@@ -26,6 +35,10 @@ Every setting is an environment variable. The same settings can live in `~/.nigh
 | `NIGHTLANE_TELEGRAM_ENV` | `~/.claude/secrets/telegram.env` | File with `TG_BOT_TOKEN` and `TG_CHAT_ID` (Telegram is on when it exists). See [Notifications](#notifications) |
 | `NIGHTLANE_NO_NOTIFY` | unset | `1`: send nothing on any channel (tests) |
 | `NIGHTLANE_CMUX_SIDEBAR` | on | `0`: no sidebar status pill, progress bar or log lines |
+| `NIGHTLANE_CMUX_LAYOUT` | `tile` | Since W94 the default is `tile`: every lane of a project opens as its own pane in that project's manager workspace, tiled as a grid; `stack` (the old `split`): a lane opens beside the tab it was started from, then new tabs in that pane. `workspace`: every lane gets its own sidebar item. See [Your tabs in cmux](../guides/tabs.md) |
+| `NIGHTLANE_CMUX_MAX_PANES` | `6` | `tile`: lane panes per manager workspace; past it a new lane opens as a tab in the lane pane with the fewest tabs (`cmux_max_panes = 8`) |
+| `NIGHTLANE_CMUX_HOME` | `auto` | `off`: the supervisor leaves the manager's workspace alone (no `<project> ★ talk here` name, live description, group order or pin) |
+| `NIGHTLANE_CMUX_GROUP` | `auto` | `auto`: a lane with its own cmux workspace joins its project's workspace group. `off`: loose tabs, no group calls |
 | `NIGHTLANE_NO_CAFFEINATE` | unset | `1`: don't keep the machine awake for a live lane (`caffeinate` on macOS, `systemd-inhibit` on Linux) |
 | `NIGHTLANE_DRY_SPAWN` | unset | `1`: don't type into tabs or spawn processes (tests) |
 | `NIGHTLANE_SUP_NO_DAEMON` | unset | `1`: `ensure` never starts the daemon (tests) |
@@ -33,15 +46,18 @@ Every setting is an environment variable. The same settings can live in `~/.nigh
 | `NIGHTLANE_LAUNCHD_DIR` | `~/Library/LaunchAgents` | Target folder for `install-launchd` |
 | `NIGHTLANE_SYSTEMD_DIR` | `$XDG_CONFIG_HOME/systemd/user` | Target folder for `install-systemd` |
 | `NIGHTLANE_SUP_WATCHDOG` | `1` | `0`: the supervisor does not restart a live headless lane whose runner died |
+| `NIGHTLANE_SUP_FALLBACK_AFTER` | `15` | Minutes a tab lane's terminal program (cmux, tmux, herdr) may stay unreachable before the supervisor moves the running lane to headless; `off` (or `0`) never moves it. In the config file: `[sup] fallback_after` |
 | `NIGHTLANE_SUP_WATCHDOG_GRACE` | `120` | Seconds a dead runner's lane must be quiet before the watchdog restarts it; a live pid whose beat is older than 2 × this counts as dead when it isn't an nightlane runner (pid reuse) |
 | `NIGHTLANE_SUP_KICK_GAP` | `5` | Seconds after a tick before an early one (a `supervisor kick`, or a herdr lane pane turning blocked/idle/done) may run |
 | `NIGHTLANE_SUP_INTERVAL` | `60` | Tick seconds. A health check is `ok` within 3× this, `stale` within 10×, otherwise `down` |
 | `NIGHTLANE_SUP_SILENT` / `_STALL_GRACE` | `3000` / `120` | A running lane silent this long gets its tab inspected; grace before resuming a stall |
+| `NIGHTLANE_LONG_TURN_MIN` / `NIGHTLANE_LONG_TURN_REPEAT` | `30` / `7200` | Minutes a tab lane may stay inside one reply (the working footer, or Claude Code's `Waiting for background work`) before the supervisor marks it `stuck in one reply` (`long_turn_min = 45`): it is never typed into or given up on, you get one alert saying so (again at most every REPEAT seconds), and `nightlane status`, the dashboard and the morning report show it. The mark clears when the reply ends |
 | `NIGHTLANE_SUP_BACKOFF` / `_BACKOFF_CAP` | `180` / `3600` | Exponential full-jitter backoff between resumes |
 | `NIGHTLANE_SUP_QUAR_WINDOW` / `_QUAR_MAX` | `7200` / `4` | More than MAX resumes or restarts in the window puts the lane in `quarantined` |
 | `NIGHTLANE_SUP_JITTER_LO` / `_HI` | `60` / `180` | Extra wait after a usage-limit reset |
 | `NIGHTLANE_SUP_SETTLE` / `_RECENT` | `240` / `21600` | Wait after a finish before acting on it; window for "recent" finishes (report) |
 | `NIGHTLANE_SUP_START_WAIT`, `_SNAP_WAIT`, `_CLEAR_WAIT`, `_MGR_IDLE` | `300`, `8`, `6`, `900` | Waits when typing into tabs; manager-tab idle clear |
+| `NIGHTLANE_CLOSE_FINISHED_TABS` | on | The supervisor closes a finished lane's tab by itself: only a tab `nightlane run` opened, once its hand-off is written, no question is open (structured, BLOCKED(owner), or an **Ask:** in the last progress block), nobody typed in it, and its "Safe to /clear" summary sat unchanged at an idle prompt for `NIGHTLANE_SUP_CLOSE_GRACE` (`600`) seconds. The last screen is kept in `<lane>.screen.txt` beside the lane state. `close_finished_tabs = false` keeps every finished tab open |
 
 ## Notifications
 
@@ -56,11 +72,13 @@ ntfy = "a-long-random-topic"        # NIGHTLANE_NOTIFY_NTFY: a topic on ntfy.sh,
 # desktop = true                    # NIGHTLANE_NOTIFY_DESKTOP: osascript on macOS, notify-send on Linux
 # telegram_env = "~/.secrets/tg.env"   # NIGHTLANE_NOTIFY_TELEGRAM_ENV (NIGHTLANE_TELEGRAM_ENV still works)
 # timeout = 10                      # NIGHTLANE_NOTIFY_TIMEOUT: seconds per HTTP call
+# cmux = "auto"                    # NIGHTLANE_NOTIFY_CMUX: auto (a lane in a cmux tab also gets its messages on that tab) | off
 ```
 
 - **ntfy** posts the text to the topic URL with a `Title: nightlane` header ([ntfy publish docs](https://docs.ntfy.sh/publish/)). On the public server anyone who knows the topic can read it, so pick a long random one.
 - **webhook** posts JSON. `{"text": …}` is what Slack incoming webhooks (and Mattermost, Google Chat, and most generic receivers) take; Discord webhooks take `{"content": …}` (max 2000 chars).
 - **desktop** passes the text as an argument (never spliced into a script), clipped to 240 chars.
 - **Telegram** keeps its env file with `TG_BOT_TOKEN` and `TG_CHAT_ID`.
+- **cmux tab** (on by default, `cmux = "off"` turns it off): when a lane runs in a cmux tab and asks you a question, finishes, or stalls and gives up, the message is also posted on **that tab**: title `nightlane · <project folder>`, subtitle the lane name (`NIGHTLANE-checkout.md` → `checkout`), the message and every open question in full. cmux shows the banner, a badge in the sidebar and a ring around the pane; clicking the banner opens the tab. The desktop banner is then skipped, so you never get two. The same message is posted once. When cmux can't be reached (for example the supervisor was started outside cmux), the desktop banner is used as before. Telegram, ntfy and webhooks get every message either way.
 
 Everything is stdlib (`urllib`) and failure-tolerant: a channel that is down costs one failed delivery, never a hook. HTTP deliveries run in a detached child process, so a slow server can't hold up a cycle. `nightlane notify [TEXT]` sends a test message now and prints how each channel went (exit 1 if none is configured or one fails). `nightlane doctor` lists the configured channels without their tokens, topics or webhook paths. `nightlane report --notify` (alias `--telegram`) sends the report to all of them.

@@ -1,5 +1,7 @@
 """v3 U8: the headless backend — one `claude -p --output-format json` process per cycle, driven by a fake agent in a
 temp git repo (real commits, ticks and progress entries), with the same verified-git accounting as a tab lane."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
@@ -24,13 +26,18 @@ with open(os.environ["FAKE_LOG"], "a") as f:
                         "headless": os.environ.get("NIGHTLANE_HEADLESS"), "cwd": os.getcwd(),
                         "surface": os.environ.get("CMUX_SURFACE_ID")}) + "\n")
 goal = os.environ["FAKE_GOAL"]
+uid = ""
 if step.get("tick"):
-    t = open(goal).read().replace("- [ ]", "- [x]", 1)
+    t = open(goal).read()
+    i = t.find("- [ ]")
+    if i >= 0:
+        uid = t[i + 6:].split()[0] + " "  # W52: a unit's commit subject starts with its id, as nightlane checks
+    t = t.replace("- [ ]", "- [x]", 1)
     open(goal, "w").write(t)
 if step.get("commit"):
     open("work.txt", "a").write(f"step {n}\n")
     subprocess.run(["git", "add", "-A"], check=True)
-    subprocess.run(["git", "commit", "-qm", f"step {n}"], check=True)
+    subprocess.run(["git", "commit", "-qm", f"{uid}step {n}"], check=True)
 if "next" in step:
     open(goal[:-3] + "-PROGRESS.md", "a").write(f"### step {n}\nResult: x\n**Next:** {step['next']}\n")
 if step.get("raw") is not None:
@@ -305,7 +312,7 @@ class Integration(Base):
 
     def test_cli_help_lists_headless(self):
         with mock.patch('sys.stdout', io.StringIO()) as out:
-            apcli.main(['--help'])
+            apcli.main(['help', 'all'])
         self.assertIn('headless <goal.md>', out.getvalue())
         with mock.patch('sys.stdout', io.StringIO()) as out, self.assertRaises(SystemExit):
             apcli.main(['headless', '--help'])

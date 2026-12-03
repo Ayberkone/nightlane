@@ -8,11 +8,13 @@ are its body. Conventions, all optional (an old-style `- [ ] text` goal keeps pa
       - BLOCKED(owner): which API key? — since 2026-11-27     owner question; the unit is not actionable
       - BLOCKED(dep:U2)                       waits on another unit
     - [x] U1 Title. done: a43ee02             a tick with its commit sha
+      - REJECTED(nightlane): tests: … — 2026-11-30   W52 U3: nightlane's own tick checks unticked it (not a question)
+      - BLOCKED(nightlane): rejected twice, see above  not retried by the lane; a morning item, not an owner question
     - [ ] U4 Hard refactor model:opus          `model:` on the unit line = the model for that unit's cycle (v3 U33)
 
 Cheat check: when the goal uses ids, a `[x]` unit without `done: <sha>` is flagged `unverified`.
 
-PROGRESS file: blocks headed `### <date> cycle N — U<n>` with `Result:`, `Evidence:`, `Learned:`, `**Next:**` and
+PROGRESS file: blocks headed `### <date> cycle N — U<n>` (or `## …`, see entry_heads) with `Result:`, `Evidence:`, `Learned:`, `**Next:**` and
 `**Ask:**` (an owner question). The open asks are the ones in the LAST block.
 
 Python 3 stdlib only; every reader returns None for an unreadable file and never raises.
@@ -22,26 +24,77 @@ import re
 CHECK_RE = re.compile(r'^(\s*)[-*]\s*\[([ xX])\]\s?(.*)$')
 HEAD_RE = re.compile(r'^#{1,6}\s')
 ID_RE = re.compile(r'^\s*(?:\*\*)?U(\d+[a-z]?)\b')  # U3, or a split unit U5a / U7h
+R_ID_RE = re.compile(r'^\s*(?:\*\*)?R(\d+)\b')  # W53: R1, a unit the fresh review added (review.py)
 AFTER_RE = re.compile(r'\bafter:\s*(U\d+[a-z]?(?:\s*,\s*U\d+[a-z]?)*)', re.I)
 PAR_RE = re.compile(r'\[P\]')
-VERIFY_RE = re.compile(r'\bverify:\s*`?([^`\n]+?)`?\s*$', re.I | re.M)
+# `verify:` written in backticks (prose that names the convention) is not a command
+VERIFY_RE = re.compile(r'(?<!`)\bverify:(?!`)\s*`?([^`\n]+?)`?\s*$', re.I | re.M)
+VERIFY_ALL_RE = re.compile(r'^Verify-all:\s*`([^`\n]+)`', re.I | re.M)
+# W33: `Base: <branch>` (one line, like Verify-all) = the branch this lane's work lands on; other sessions commit there
+BASE_RE = re.compile(r'^Base:[ \t]*`?([^\s`]+)`?', re.I | re.M)
+# `verify: run Verify-all` (the goal template's wording) means the goal's own Verify-all command
+RUN_VERIFY_ALL_RE = re.compile(r'^(?:run\s+)?(?:the\s+)?Verify-all\.?$', re.I)
 DONE_RE = re.compile(r'\bdone:\s*`?([0-9a-f]{7,40})\b', re.I)
+# W75: `already done: <sha>`: the unit's work was on the base before the lane started (another lane or a person did
+# it). The tick names that older commit instead of redoing the work; rules/verify accept it when the commit is in the
+# lane's history.
+ALREADY_RE = re.compile(r'\balready\s+done:\s*`?([0-9a-f]{7,40})\b', re.I)
 # BLOCKED only counts at the start of a body line (after its bullet) and outside `code` — prose that merely
-# describes the convention (as this repo's own goal file does) must not block the unit.
-BLOCK_OWNER_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(owner\)\**\s*:?\s*(.*)', re.I | re.M)
+# describes the convention (as this repo's own goal file does) must not block the unit. W47: the colon is required
+# (a wrapped description line that starts "BLOCKED(owner) on the unit…" is prose) and `answered` closes it.
+BLOCK_OWNER_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(owner\)\**\s*:\**\s*(?!\s|answered\b)(.*)', re.I)
+BULLET_RE = re.compile(r'^[-*]\s')
 BLOCK_DEP_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(dep:\s*(U\d+[a-z]?)\s*\)', re.I | re.M)
 CODE_RE = re.compile(r'`[^`\n]*`')
+# W52 U3: nightlane's own tick checks write these under a unit (rules.apply); same "start of a body line" rule
+NL_REJECTED_RE = re.compile(r'^(?:[-*]\s+)?\**REJECTED\(nightlane\)\**\s*:\**\s*(\S.*)', re.I)
+BLOCK_NL_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(nightlane\)\**\s*:\**\s*(\S.*)', re.I)
+
+
+def _mask_code(text):
+    """`code` spans blanked to the same length: match on this, then read the words from the original text, so a
+    marker inside `code` never counts but the `code` inside a real question is kept (W19)."""
+    return CODE_RE.sub(lambda m: '\0' * len(m.group(0)), text)
+
+
 # v3 U33: `model:<name>` on the unit line (outside `code`) picks the headless agent's model for that unit's cycle
 MODEL_RE = re.compile(r'(?<![\w`])model:\s*([A-Za-z0-9][\w.:/\[\]-]*)', re.I)
+REJECTED_RE = re.compile(r'^[-*]\s+rejected \d{4}-\d{2}-\d{2}\b', re.I | re.M)  # settle.reject's note
 SINCE_RE = re.compile(r'\s*[—–-]+\s*since\s+(\S+)\s*$', re.I)
 
 ENTRY_RE = re.compile(r'^###\s+(.*)$', re.M)
+ENTRY2_RE = re.compile(r'^##\s+(.*)$', re.M)
 CYCLE_RE = re.compile(r'\bcycle\s+(\d+)', re.I)
+
+
+def entry_heads(text):
+    """The progress blocks' heading matches. Blocks are `###` headings, or `##` ones when the file heads its cycles
+    with `##` (`## Cycle 3 — …`, `## Run 2 cycle 1 — …`): then every `##` heading (manager notes too) starts a block
+    and a `###` inside one is part of it. Before this, a `##` file was one block from its last `###` on, so an
+    **Ask:** the owner had answered stayed open (and was re-sent) for the rest of the run."""
+    two = list(ENTRY2_RE.finditer(text or ''))
+    if any(CYCLE_RE.search(h.group(1)) for h in two):
+        return two
+    return list(ENTRY_RE.finditer(text or ''))
 UNIT_IN_HEAD_RE = re.compile(r'\bU(\d+[a-z]?)\b')
-NEXT_RE = re.compile(r'\*\*Next:\*\*\s*(.*)')
+# W77/W80: a field that wraps onto following lines (indented or not) is one text. A continuation line is not blank,
+# not a bullet, not a heading, not `**…`, and does not start a new `Word:` field (Evidence:, Decided:, Learned: …).
+WRAPPED = r'(?:\n(?![ \t]*(?:[-*+] |\d+[.)] |\*\*|#|[A-Z][\w-]*(?:\([\w ]*\))?:(?:[ \t]|$)))[ \t]*\S.*)*'
+NEXT_RE = re.compile(r'\*\*Next:\*\*[ \t]*(.*' + WRAPPED + ')')
+
+
+def joined(raw):
+    """W80: a wrapped field's text on one line."""
+    return ' '.join(str(raw).split())
+
+
+def _next_text(raw):
+    return ' '.join(raw.split())[:300]
 # like BLOCKED: an ask only counts at the start of a line (after its bullet), never inside `code` prose
 ASK_RE = re.compile(r'^\s*(?:[-*]\s+)?\*\*Ask:\*\*\s*(.*)', re.M)
-RESULT_RE = re.compile(r'^Result:\s*(.*)$', re.M)
+RESULT_RE = re.compile(r'^Result:[ \t]*(.*' + WRAPPED + ')', re.M)  # W80: wrapped lines too
+# W44 U3: a question for the manager (another lane's files or work), never sent to the owner
+MANAGER_ASK_RE = re.compile(r'^\s*(?:[-*]\s+)?\*\*Ask\(manager\):\*\*\s*(.*)', re.M | re.I)
 
 
 def read_text(path):
@@ -52,8 +105,23 @@ def read_text(path):
         return None
 
 
+def goal_base(path):
+    """W33: the goal file's `Base:` branch, or None (no line, unreadable file)."""
+    m = BASE_RE.search(read_text(path) or '')
+    return m.group(1) if m else None
+
+
 def _ids(s):
     return [f'U{n}' for n in re.findall(r'U(\d+[a-z]?)', s)]
+
+
+def unit_id(title):
+    """`U3` / `U5a`, or `R2` for a unit the review added (W53); None when the title has no id."""
+    m = ID_RE.match(title)
+    if m:
+        return f'U{m.group(1)}'
+    m = R_ID_RE.match(title)
+    return f'R{m.group(1)}' if m else None
 
 
 def parse_goal_text(text):
@@ -62,17 +130,19 @@ def parse_goal_text(text):
         m = CHECK_RE.match(line)
         if m:
             title = m.group(3).strip()
-            idm = ID_RE.match(title)
-            cur = {'id': f'U{idm.group(1)}' if idm else None, 'title': title, 'done': m.group(2) in 'xX',
+            cur = {'id': unit_id(title), 'title': title, 'done': m.group(2) in 'xX',
                    'body': []}
             units.append(cur)
         elif HEAD_RE.match(line):
             cur = None
         elif cur is not None and line.strip():
             cur['body'].append(line.strip())
+    va = VERIFY_ALL_RE.search(text)
     for u in units:
         _annotate(u)
-    return _summarise(units)
+        if va and u['verify'] and RUN_VERIFY_ALL_RE.match(u['verify']):
+            u['verify'] = va.group(1).strip()
+    return _route_blocked(_summarise(units), text)
 
 
 def _annotate(u):
@@ -85,18 +155,26 @@ def _annotate(u):
     u['verify'] = v.group(1).strip() if v else None
     d = DONE_RE.search(whole)
     u['sha'] = d.group(1) if d else None
+    u['already'] = bool(u['done'] and ALREADY_RE.search(whole))
     mo = MODEL_RE.search(CODE_RE.sub('', u['title']))
     u['model'] = mo.group(1).rstrip('.:') or None if mo else None  # 'model:x.' ends a sentence
     u['blocked'] = None
-    body = CODE_RE.sub('', '\n'.join(u['body_lines']))
+    raw = '\n'.join(u['body_lines'])
+    body = _mask_code(raw)
+    u['rejected'] = not u['done'] and bool(REJECTED_RE.search(body))  # open again after `nightlane reject`
     dep = BLOCK_DEP_RE.search(body)
-    own = BLOCK_OWNER_RE.search(body)
-    if own:
-        q = own.group(1).strip()
+    u['rules_rejected'] = [line[m.start(1):].strip() for line in u['body_lines']
+                           for m in [NL_REJECTED_RE.match(_mask_code(line))] if m]
+    nl = next((line[m.start(1):].strip() for line in u['body_lines']
+               for m in [BLOCK_NL_RE.match(_mask_code(line))] if m), None)
+    q = _owner_question(u['body_lines'])
+    if q is not None:
         since = SINCE_RE.search(q)
         if since:
             q = q[:since.start()].strip()
         u['blocked'] = {'kind': 'owner', 'question': q, 'since': since.group(1) if since else None}
+    elif nl is not None:
+        u['blocked'] = {'kind': 'nightlane', 'reason': nl}
     elif dep:
         on = dep.group(1)
         u['blocked'] = {'kind': 'dep', 'on': 'U' + on[1:]}
@@ -105,6 +183,38 @@ def _annotate(u):
     del u['body_lines']
     if u['done']:
         u['blocked'] = None  # a ticked unit is closed, whatever note is left under it
+
+
+def _owner_question(lines):
+    """W47: the unit's own `BLOCKED(owner): <q>` marker line, whole: unbulleted lines right under it are the rest of
+    a wrapped question. None when there is no real marker (quoted in `code`, no colon, or `answered`)."""
+    for i, line in enumerate(lines):
+        m = BLOCK_OWNER_RE.match(_mask_code(line))
+        if not m:
+            continue
+        parts = [line[m.start(1):].strip()]
+        for more in lines[i + 1:]:
+            if BULLET_RE.match(more) or HEAD_RE.match(more):
+                break
+            parts.append(more.strip())
+        return ' '.join(p for p in parts if p)
+    return None
+
+
+def _ask_lines(body, rx=None):
+    """`**Ask:**` lines outside `code`, whole line each (a line under an Ask is prose, not more of the question).
+    `rx=MANAGER_ASK_RE` → the `**Ask(manager):**` lines, the same way (W44)."""
+    out = []
+    for line in body.splitlines():
+        m = (rx or ASK_RE).match(_mask_code(line))
+        q = line[m.start(1):].strip() if m else ''
+        if q and not NO_ASK_RE.match(q):
+            out.append(q)
+    return out
+
+
+# `**Ask:** none.` (a block saying it has no question) is not a question
+NO_ASK_RE = re.compile(r'^[*_(]*\s*(?:none|nothing|n/?a|-+|—)(?!\w)[^?]*$', re.I)
 
 
 def _summarise(units):
@@ -123,7 +233,7 @@ def _summarise(units):
             return stuck_memo[key]
         if u['done']:
             res = False
-        elif u['blocked'] and u['blocked']['kind'] == 'owner':
+        elif u['blocked'] and u['blocked']['kind'] in ('owner', 'nightlane'):
             res = True
         else:
             res = False
@@ -156,6 +266,9 @@ def _summarise(units):
         'unverified': [u['id'] for u in units if u['unverified']],
         'owner_questions': [{'id': u['id'], 'question': u['blocked']['question'], 'since': u['blocked']['since']}
                             for u in open_ if u['blocked'] and u['blocked']['kind'] == 'owner'],
+        # W52 U3: units nightlane's checks rejected twice — a morning item, never an owner question
+        'rules_blocked': [{'id': u['id'], 'reason': u['blocked']['reason'], 'rejections': u['rules_rejected']}
+                          for u in open_ if u['blocked'] and u['blocked']['kind'] == 'nightlane'],
     }
 
 
@@ -170,7 +283,7 @@ def parse_goal(path):
 
 
 def parse_progress_text(text):
-    heads = list(ENTRY_RE.finditer(text))
+    heads = entry_heads(text)
     entries = []
     for i, h in enumerate(heads):
         body = text[h.end():heads[i + 1].start() if i + 1 < len(heads) else len(text)]
@@ -180,20 +293,169 @@ def parse_progress_text(text):
         r = RESULT_RE.search(body)
         nx = NEXT_RE.findall(body)
         entries.append({'head': head, 'cycle': int(c.group(1)) if c else None, 'unit': f'U{u.group(1)}' if u else None,
-                        'result': r.group(1).strip()[:300] if r else '', 'next': nx[-1].strip()[:300] if nx else '',
-                        'asks': [a.strip() for a in ASK_RE.findall(CODE_RE.sub('', body)) if a.strip()]})
+                        'result': joined(r.group(1))[:300] if r else '', 'next': _next_text(nx[-1]) if nx else '',
+                        'asks': _ask_lines(body), 'manager_asks': _ask_lines(body, MANAGER_ASK_RE)})
     nexts = NEXT_RE.findall(text)
-    nxt = nexts[-1].strip()[:300] if nexts else ''
+    nxt = _next_text(nexts[-1]) if nexts else ''
     repeats = 0
     for e in reversed(entries):
         if e['next'] and e['next'] == (entries[-1]['next'] if entries else None):
             repeats += 1
         else:
             break
-    return {'entries': entries, 'next': nxt, 'asks': entries[-1]['asks'] if entries else [],
-            'next_repeats': repeats}
+    out = {'entries': entries, 'next': nxt, 'asks': entries[-1]['asks'] if entries else [],
+           'manager_asks': entries[-1]['manager_asks'] if entries else [], 'next_repeats': repeats}
+    out['asks'], out['ask_info'] = ask_history(entries)  # W44 U4: one entry per question, with how often it was asked
+    return out
 
 
 def parse_progress(path):
     text = read_text(path)
     return None if text is None else parse_progress_text(text)
+
+
+# ---------------------------------------------------------------- W44 U3: questions for the manager
+# A goal's HARD RULES name the files and lanes this lane must leave alone ("Lanes run in parallel: `wave6-x`
+# (supervisor.py, …)"). A question about them, or about another lane's work, is for the manager, not the owner.
+RULES_HEAD_RE = re.compile(r'^#{1,3}\s*HARD RULES\b.*$', re.I | re.M)
+TOP_HEAD_RE = re.compile(r'^#{1,3}\s', re.M)
+FILE_NAME_RE = re.compile(r'(?<![\w.~-])((?:[\w-]+/)*[\w-]+\.(?:py|md|json|jsx?|tsx?|toml|ya?ml|cfg|ini|txt|sh|html|css|go|rs|rb))'
+                          r'(?![\w])')
+LANE_NAME_RE = re.compile(r'`([A-Za-z][\w]*-[\w-]+)`')
+SENTENCE_RE = re.compile(r'(?<=[.;])\s+(?=[A-Z])')
+# a sentence that hands files to someone else: other lanes, owners, or a plain "do not touch"
+OTHERS_RE = re.compile(r"\blanes?\b|\bowns?\b|\banother\b|\bother\b|off[- ]limits|"
+                       r"\b(?:not|never|don'?t)\s+(?:touch|edit|change|modify)\b", re.I)
+MINE_RE = re.compile(r'^\W*(?:your|my|this lane\'?s)\s+files\b', re.I)
+OTHER_LANE_RE = re.compile(r"\b(?:another|other|the\s+[\w-]+)\s+lanes?(?:'s)?\b", re.I)
+
+
+def _base(name):
+    return name.rsplit('/', 1)[-1].lower()
+
+
+def off_limits(goal_text):
+    """{'files': basenames, 'lanes': lane names} the goal's HARD RULES give to others (empty sets without them)."""
+    files, lanes, mine = set(), set(), set()
+    m = RULES_HEAD_RE.search(goal_text or '')
+    if m:
+        nxt = TOP_HEAD_RE.search(goal_text, m.end())
+        section = goal_text[m.end():nxt.start() if nxt else len(goal_text)]
+        items = re.split(r'^\s*[-*]\s+', section, flags=re.M)
+        for item in items:
+            for sent in SENTENCE_RE.split(' '.join(item.split())):
+                names = {_base(f) for f in FILE_NAME_RE.findall(sent)}
+                if MINE_RE.match(sent):
+                    mine |= names
+                elif OTHERS_RE.search(sent):
+                    files |= names
+                    lanes |= set(LANE_NAME_RE.findall(sent))
+    return {'files': files - mine, 'lanes': lanes}
+
+
+def for_manager(question, limits):
+    """True when `question` is about another lane's files or work (see off_limits), so the manager answers it."""
+    q = question or ''
+    if OTHER_LANE_RE.search(q):
+        return True
+    if limits['files'] & {_base(f) for f in FILE_NAME_RE.findall(q)}:
+        return True
+    return any(re.search(rf'(?<![\w-]){re.escape(n)}(?![\w-])', q) for n in limits['lanes'])
+
+
+def _route_blocked(g, text):
+    """BLOCKED(owner) questions about another lane's files or work move to g['manager_questions']."""
+    lim = off_limits(text)
+    qs = g['owner_questions']
+    g['owner_questions'] = [q for q in qs if not for_manager(q['question'], lim)]
+    g['manager_questions'] = [q for q in qs if for_manager(q['question'], lim)]
+    return g
+
+
+def split_for_manager(questions, g, p, goal_path):
+    """(owner questions, manager questions) for a lane's report: the open `**Ask(manager):**` lines, the goal's
+    manager BLOCKED questions and every owner Ask that is about another lane go to the manager."""
+    lim = off_limits(read_text(goal_path) or '')
+    owner = [q for q in questions if not for_manager(q, lim)]
+    manager = ([f"{q['id'] or '?'}: {q['question']}" for q in g.get('manager_questions') or []]
+               + list(p.get('manager_asks') or []) + [q for q in questions if for_manager(q, lim)])
+    return owner, manager
+
+
+# ---------------------------------------------------------------- W44 U4: an open question is asked once
+# Lanes copy an open **Ask:** into every later block, often reworded ("(still open from cycle 1) …"). The same question
+# = the same text once normalised, the same first 60 characters, or mostly the same words.
+STILL_OPEN_RE = re.compile(r'^\s*\((?:still\s+open|open|again|repeat(?:ed)?|unchanged)\b[^)]*\)\s*:?\s*', re.I)
+WORD_RE = re.compile(r"[\w.:/'-]+")
+
+
+def norm_ask(q):
+    """A question's text for comparing: no "(still open …)" prefix, no backticks, lower case, single spaces."""
+    q = STILL_OPEN_RE.sub('', str(q or '')).replace('`', '')
+    return ' '.join(q.lower().split()).rstrip(' .?!')
+
+
+def _words(n):
+    return {w.strip(".:/'-") for w in WORD_RE.findall(n)} - {''}
+
+
+def same_ask(a, b):
+    na, nb = norm_ask(a), norm_ask(b)
+    if not na or not nb:
+        return False
+    if na == nb or (min(len(na), len(nb)) >= 60 and na[:60] == nb[:60]):
+        return True
+    wa, wb = _words(na), _words(nb)
+    return min(len(wa), len(wb)) >= 6 and len(wa & wb) / len(wa | wb) >= 0.6
+
+
+def ask_history(entries):
+    """(open asks, info): the last block's asks, each question once, and per question {'question', 'times' (blocks
+    that asked it), 'first_cycle' (the earliest cycle that asked it, or None)}."""
+    if not entries:
+        return [], []
+    asks, info = [], []
+    for q in entries[-1]['asks']:
+        if any(same_ask(q, a) for a in asks):
+            continue
+        hits = [e for e in entries if any(same_ask(q, a) for a in e['asks'])]
+        cycles = [e['cycle'] for e in hits if e['cycle'] is not None]
+        asks.append(q)
+        info.append({'question': q, 'times': len(hits), 'first_cycle': min(cycles) if cycles else None})
+    return asks, info
+
+
+def ask_times(p, q):
+    """How many progress blocks asked `q` (1 when unknown)."""
+    for i in (p or {}).get('ask_info') or []:
+        if same_ask(i['question'], q):
+            return i['times']
+    return 1
+
+
+ASKED_EN_RE = re.compile(r' \(asked (\d+) times\)$')
+
+
+def relabel(q, lang):
+    """An English "… (asked 4 times)" label in `lang` (the report labels in English, then renders in any language)."""
+    m = ASKED_EN_RE.search(q or '')
+    if not m or lang in (None, 'en'):
+        return q
+    try:
+        from nightlane.i18n import t
+        return f"{q[:m.start()]} {t('ask.times', lang, n=int(m.group(1)))}"
+    except Exception:  # pragma: no cover
+        return q
+
+
+def ask_label(p, q, lang=None):
+    """`q`, plus " (asked N times)" when the lane asked it in more than one cycle."""
+    n = ask_times(p, q)
+    if n < 2:
+        return q
+    q = STILL_OPEN_RE.sub('', q) or q
+    try:
+        from nightlane.i18n import t
+        return f"{q} {t('ask.times', lang, n=n)}"
+    except Exception:  # pragma: no cover
+        return f'{q} (asked {n} times)'

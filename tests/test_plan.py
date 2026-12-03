@@ -1,4 +1,6 @@
 """v3 U23: `nightlane plan` — idea/issue → goal file, the deterministic template, --agent with validation."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, shlex, stat, subprocess, sys, tempfile, textwrap, unittest
 from unittest import mock
 
@@ -38,10 +40,10 @@ class Template(unittest.TestCase):
         text = plan.render('add a --json flag to export', 'make test', branch='main', repo_name='`r`')
         self.assertEqual(plan.validate(text), [])
         g = goalfile.parse_goal_text(text)
-        self.assertEqual([u['id'] for u in g['units']], ['U1', 'U2', 'U3', 'U4', 'U5'])
+        self.assertEqual([u['id'] for u in g['units']], ['U1', 'U2', 'U3', 'U4'])
         self.assertEqual(g['ready'], ['U1'])
-        self.assertEqual(g['units'][4]['after'], ['U3', 'U4'])
-        self.assertTrue(g['units'][2]['parallel'] and g['units'][3]['parallel'])
+        self.assertEqual(g['units'][3]['after'], ['U2', 'U3'])
+        self.assertTrue(g['units'][1]['parallel'] and g['units'][2]['parallel'])
         self.assertTrue(all(u['verify'] == 'make test' for u in g['units']))
         self.assertIn('on branch `main`', text)
         self.assertIn('Verify-all: `make test`', text)
@@ -57,9 +59,14 @@ class Template(unittest.TestCase):
         g = goalfile.parse_goal_text(text)
         titles = [u['title'] for u in g['units']]
         self.assertEqual(len(titles), 3)  # 2 open tasks + final check; the ticked task and the quoted body are not units
-        self.assertTrue(titles[0].startswith('U1 add the flag'))
-        self.assertEqual(g['units'][1]['after'], ['U1'])
+        self.assertIn('add the flag', titles[0])
+        # W20: unrelated task-list items are not chained; both may run in parallel, the final check waits for both
+        self.assertEqual(g['units'][1]['after'], [])
+        self.assertIn('- [ ] U1 [P] add the flag', text)
         self.assertEqual(g['units'][2]['after'], ['U1', 'U2'])
+        ordered = dict(issue, body='- [ ] add the flag\n- [ ] then document it\n')
+        g2 = goalfile.parse_goal_text(plan.render('Export as JSON', 'npm test', issue=ordered))
+        self.assertEqual(g2['units'][1]['after'], ['U1'])  # "then …" orders it
         self.assertIn('issue #42, https://example.invalid/i/42', text)
         self.assertIn('> We need JSON.', text)
         self.assertNotIn('\n# heading', text)
@@ -182,10 +189,10 @@ class Cli(unittest.TestCase):
         self.assertEqual(rc, 0)
         goal = os.path.join(self.repo, '.claude/plans/active/NIGHTLANE-json-flag-export.md')
         self.assertEqual(plan.validate(read(goal)), [])
-        self.assertIn('on branch `main`', read(goal))
+        self.assertIn('on branch `nightlane/json-flag-export`', read(goal))  # fix-first-run U1: main is protected
         self.assertIn('python3 -m unittest discover -s tests', read(goal))
         self.assertTrue(os.path.exists(goal[:-3] + '-PROGRESS.md'))
-        self.assertIn('5 units, template; ready now: U1', out)
+        self.assertIn('4 units, template; ready now: U1', out)
         self.assertIn('nightlane run ', out)
         rc, _, err = self.run_cli('Add a --json flag to export!')
         self.assertEqual(rc, 1)
@@ -275,7 +282,7 @@ class Cli(unittest.TestCase):
         m.assert_called_once_with(['x'])
         buf = io.StringIO()
         with mock.patch.object(sys, 'stdout', buf):
-            cli.main(['--help'])
+            cli.main(['help', 'all'])
         self.assertIn('plan "<idea>"', buf.getvalue())
 
 

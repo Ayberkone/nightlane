@@ -1,5 +1,7 @@
 """v3 U22: the GitHub Action for `nightlane verify` — Markdown renderer, the gha wrapper (inputs, outputs,
 job summary, annotations, exit codes), shallow-clone detection, and the action.yml / CI dogfood shape."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, re, shutil, subprocess, sys, tempfile, unittest
 import unittest.mock
 from contextlib import redirect_stdout
@@ -59,7 +61,7 @@ class Markdown(Repo):
         self.set_goal(f'- [x] U1 a. done: {a[:7]}\n  - verify: `false`\n')
         md = verify.render_markdown(self.audit(run_verify_cmds=True))
         self.assertIn('verify failed (exit 1)', md)
-        self.assertIn('1 `verify:` command(s) run', md)
+        self.assertIn('1 `verify:` command run', md)
 
     def test_cli_markdown_flag(self):
         a = self.commit('U1 work', {'a.py': 'x\n'})

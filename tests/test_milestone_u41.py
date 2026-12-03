@@ -1,5 +1,7 @@
 """v3 U41: `nightlane plan --from-milestone N|TITLE` — one unit per open issue of a GitHub milestone, read with a
 fake `gh` (the real API is never called)."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, subprocess, sys, tempfile, textwrap, unittest
 from unittest import mock
 
@@ -196,7 +198,7 @@ class Cli(FakeGh):
     def test_help_and_docs(self):
         buf = io.StringIO()
         with mock.patch.object(sys, 'stdout', buf):
-            cli.main(['--help'])
+            cli.main(['help', 'all'])
         self.assertIn('--from-milestone', buf.getvalue())
         for doc in ('docs/reference/cli.md', 'CHANGELOG.md'):
             self.assertIn('--from-milestone', read(os.path.join(ROOT, doc)), doc)

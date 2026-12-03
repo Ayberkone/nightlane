@@ -1,37 +1,35 @@
 # LinkedIn draft (English + Turkish)
 
-Draft for the owner, nothing posted. Numbers are from [`blog-nights.md`](blog-nights.md); re-run `night_stats.py` and update them if you have newer data.
+<!-- facts: docs/launch/facts.md -->
+Draft for the owner, nothing posted. Every number is from [`facts.md`](facts.md) (dated there); re-run `night_stats.py` and update facts.md first if you have newer data. The opening story is the toy run in facts.md: anyone can rebuild it in a minute, and the post says it was a test repo.
 
-**How to post:** attach `docs/assets/demo.gif` (or `docs/assets/dashboard.png`) to the post. Put the repo link in the **first comment**, not in the post body (LinkedIn shows posts with outside links to fewer people). Post on a weekday morning and stay around for an hour to answer comments.
+**How to post:** attach `docs/assets/demo.gif` to the post (or `docs/assets/dashboard.png` if the gif is too big for the upload). Put the repo link in the **first comment**, not in the post body (LinkedIn shows posts with outside links to fewer people). Post on a weekday morning and stay around for an hour to answer comments.
 
 **First comment (both languages):**
 
 > GitHub: https://github.com/Ayberkone/nightlane
-> Try it in 30 seconds, no API key needed: `pipx install nightlane && nightlane demo`
+> Try it without an API key (the demo takes about 10 s): `pipx install nightlane && nightlane demo`
 
 ---
 
 ## English
 
-AI coding agents are great at saying "done." Less great at actually committing.
+The agent ticked 2 of 2 tasks and said "done".
+Git could prove 1, and that 1 was an empty commit.
 
-I've been leaving Claude Code running overnight on real work. The model's coding wasn't the problem. The problems were:
-→ a task ticked ✅ with no commit behind it
-→ the run dying at 2 am: a usage limit, a stuck terminal tab, the laptop going to sleep, or a loop on the same task
+That was a small test repo, but it is the problem in one line. So I built nightlane, an open-source tool that checks what any agent did.
 
-So I built nightlane, an open-source tool that runs coding agents unattended and only counts progress git can prove.
+• `nightlane verify` reads the task list and git: each ticked task is VERIFIED (a real commit) or only CLAIMED. Empty commits and a commit reused for two tasks get flagged.
+• The GitHub Action runs the same check on every PR, with no install step.
+• `nightlane demo` plays a whole night on a toy repo in about 10 s. No agent, no account.
 
-How it works:
-• You write a goal file with small, numbered units
-• The agent does one unit per cycle, with a fresh context each time
-• A unit counts only if its commit really exists in git
-• In the morning you get a report: VERIFIED (git proves it) vs CLAIMED (the agent only says so)
+It can also run Claude Code for you overnight, one small task per cycle. A tick whose tests fail is rejected and goes back to the agent. Usage limits, a stuck terminal tab or a sleeping laptop don't end the night.
 
-In 3 nights it ran 25 lanes, 237 cycles and about 47 hours of unattended work. Most of what broke wasn't the AI: 6 times the resume prompt never reached the terminal, and all 6 recovered on their own.
+My own use so far: 80 lanes, 458 cycles, 105.9 hours unattended. Most of what broke wasn't the AI: 38 times the resume prompt never reached the terminal (23 recovered on their own), and the laptop slept 26 times.
 
-What I learned: with autonomous agents, the hard part isn't intelligence. It's accountability.
+With autonomous agents, the hard part isn't intelligence. It's accountability.
 
-Python 3.9+, no dependencies, MIT licensed. Works with Claude Code, Codex CLI and Gemini CLI. Link in the first comment 👇
+Python 3.9+, no dependencies, MIT licensed. Link in the first comment.
 
 #AI #ClaudeCode #DeveloperTools #OpenSource #AIAgents
 
@@ -39,24 +37,21 @@ Python 3.9+, no dependencies, MIT licensed. Works with Claude Code, Codex CLI an
 
 ## Türkçe
 
-Yapay zeka kodlama ajanları "bitti" demekte çok başarılı. Gerçekten commit atmakta o kadar değil.
+Ajan 2 görevin 2'sini de işaretledi ve "bitti" dedi.
+Git 1'ini kanıtlayabildi, o 1 de boş bir commit'ti.
 
-Bir süredir Claude Code'u geceleri gerçek işler üzerinde tek başına çalıştırıyorum. Sorun modelin kod yazması değildi. Sorunlar şunlardı:
-→ ✅ işaretlenmiş ama arkasında commit olmayan görevler
-→ gece 2'de ölen çalışmalar: kullanım limiti, takılan terminal sekmesi, uykuya geçen laptop ya da aynı görevde dönen bir döngü
+Bu küçük bir test reposuydu ama sorunu tek satırda anlatıyor. Ben de nightlane'i yazdım: herhangi bir ajanın ne yaptığını kontrol eden açık kaynak bir araç.
 
-Ben de nightlane'i yazdım: kodlama ajanlarını gözetimsiz çalıştıran ve yalnızca git'in kanıtlayabildiği ilerlemeyi sayan açık kaynak bir araç.
+• `nightlane verify` görev listesini ve git'i okuyor: işaretlenen her görev ya VERIFIED (gerçek bir commit) ya da sadece CLAIMED. Boş commit'ler ve iki göreve verilen aynı commit işaretleniyor.
+• GitHub Action aynı kontrolü her PR'da yapıyor, kurulum adımı yok.
+• `nightlane demo` bir oyuncak repoda koca bir geceyi yaklaşık 10 s'de oynatıyor. Ajan yok, hesap yok.
 
-Nasıl çalışıyor:
-• Küçük, numaralı adımlardan oluşan bir hedef dosyası yazıyorsunuz
-• Ajan her döngüde tek bir adım yapıyor, her seferinde temiz bir context ile
-• Bir adım ancak commit'i git'te gerçekten varsa sayılıyor
-• Sabah bir rapor geliyor: VERIFIED (git kanıtlıyor) ve CLAIMED (sadece ajan öyle diyor)
+Claude Code'u gece sizin yerinize de çalıştırabiliyor, her döngüde tek küçük görev. Testi geçmeyen bir işaret reddediliyor ve ajana geri gidiyor. Ne kullanım limiti, ne takılan bir terminal sekmesi ne de uyuyan laptop geceyi bitiriyor.
 
-3 gecede 25 hat, 237 döngü ve yaklaşık 47 saatlik gözetimsiz çalışma oldu. Bozulanların çoğu yapay zeka değildi: 6 kez devam komutu terminale hiç ulaşmadı ve 6'sı da kendi kendine toparlandı.
+Şimdiye kadarki kendi kullanımım: 80 hat, 458 döngü, 105.9 saat gözetimsiz çalışma. Bozulanların çoğu yapay zeka değildi: 38 kez devam komutu terminale hiç ulaşmadı (23'ü kendi kendine toparlandı), laptop 26 kez uykuya geçti.
 
-Öğrendiğim şey: otonom ajanlarda zor olan zeka değil, hesap verebilirlik.
+Otonom ajanlarda zor olan zeka değil, hesap verebilirlik.
 
-Python 3.9+, bağımlılık yok, MIT lisanslı. Claude Code, Codex CLI ve Gemini CLI ile çalışıyor. Link ilk yorumda 👇
+Python 3.9+, bağımlılık yok, MIT lisanslı. Link ilk yorumda.
 
 #YapayZeka #ClaudeCode #YazılımGeliştirme #AçıkKaynak #AIAgents

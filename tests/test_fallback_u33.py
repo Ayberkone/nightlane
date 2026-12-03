@@ -2,6 +2,8 @@
 the next ones run on the fallback adapter with the same goal + PROGRESS contract, then the lane switches back at the
 reset. Every cycle records its agent; the report shows them. A `model:` tag on the next unit overrides --model.
 Fake CLIs only (the fake claude of test_headless plus a fake `codex exec --json` below), no real API calls."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, sys, time, unittest
 from unittest import mock
 

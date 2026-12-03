@@ -17,7 +17,7 @@ Thanks for helping. nightlane is small on purpose, so a few rules keep it that w
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-The suite must pass on macOS and Linux, Python 3.9 to 3.13 (see `.github/workflows/ci.yml`). A test that fails only when run alone, or only in a different order, is a bug. Check with:
+The suite must pass on macOS and Linux, Python 3.9 to 3.13 (see `.github/workflows/ci.yml`). A test that fails only when run alone, or only in a different order, is a bug. The suite clears every `NIGHTLANE_*` variable (except `NIGHTLANE_TEST_*`) when it starts (`tests/_fsutil.py`), so it passes the same inside a lane's shell. A test that needs one sets it itself. Check with:
 
 ```sh
 python3 -m unittest tests/test_<module>.py

@@ -1,6 +1,8 @@
 """v3 U10: `nightlane demo` — the fake agent runs a real 3-unit headless lane in a temp repo with no API key: two
 verified commits, a usage limit that is waited out, one claimed-but-unproven tick, the morning report and the
 dashboard. Also the limit-jitter knob the demo relies on, and the report's verdict for unproven ticks."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
@@ -36,15 +38,20 @@ class DemoRun(unittest.TestCase):
         log = subprocess.run(['git', '-C', self.repo, 'log', '--format=%s'], capture_output=True, text=True).stdout
         self.assertEqual(log.split('\n')[:3], ['test: U2 test for greet()', 'feat: U1 greet()', 'demo: initial commit'])
 
-    def test_goal_ticks_real_sha_for_u1_u2_and_a_fake_one_for_u3(self):
+    def test_goal_ticks_real_sha_for_u1_u2_and_rejects_the_fake_one_for_u3(self):
         with open(os.path.join(self.repo, 'NIGHTLANE-demo.md')) as f:
             goal = f.read()
         ticks = dict(re.findall(r'^- \[x\] (U\d)\b.*done: ([0-9a-f]+)$', goal, re.M))
-        self.assertEqual(sorted(ticks), ['U1', 'U2', 'U3'])
+        self.assertEqual(sorted(ticks), ['U1', 'U2'])
         shas = subprocess.run(['git', '-C', self.repo, 'log', '--format=%H'], capture_output=True, text=True).stdout
         self.assertIn(ticks['U1'], shas)
         self.assertIn(ticks['U2'], shas)
-        self.assertNotIn(ticks['U3'], shas)
+        # W52 U3: the fake tick is unticked twice, then blocked for the owner
+        self.assertRegex(goal, r'(?m)^- \[ \] U3 ')
+        self.assertEqual(len(re.findall(r'REJECTED\(nightlane\): commit: U3 is ticked with done deadbee', goal)), 2)
+        self.assertIn('- BLOCKED(nightlane): rejected twice, see above', goal)
+        self.assertIn('U3 rejected by nightlane — commit:', self.out)
+        self.assertIn('U3 blocked by nightlane — commit:', self.out)
 
     def test_limit_was_hit_and_waited_out(self):
         self.assertRegex(self.out, r'usage limit — waiting until .*re-running cycle 2')  # U12: not "legacy"
@@ -53,15 +60,31 @@ class DemoRun(unittest.TestCase):
         self.assertTrue(mem['limited'])
 
     def test_report_separates_verified_from_claimed(self):
-        self.assertIn('units proven by sha: U1, U2', self.out)
-        self.assertIn('unproven: U3', self.out)
-        self.assertIn('all units ticked, but 1 not proven by git', self.out)
+        self.assertIn('units proven by git: U1, U2', self.out)
+        self.assertNotIn('unproven: U3', self.out)  # W52 U3: the fake tick never stays ticked
         self.assertNotIn('✅', self.out)
 
     def test_dashboard_written_inside_the_demo_dir(self):
         page = os.path.join(self.root, 'dashboard', 'index.html')
         self.assertTrue(os.path.isfile(page))
-        self.assertIn(page, self.out)
+        # wave6 U3: short path in the step line, the full path once at the end
+        self.assertIn(os.path.join(os.path.basename(self.root), 'dashboard', 'index.html'), self.out)
+        body, _, tail = self.out.partition('\nDone in ')
+        # the run itself shows short paths only, except copy-pastable commands (W81)
+        noisy = [ln for ln in body.splitlines() if self.root in ln and not demo.COMMAND_LINE.match(ln)]  # U7: + nightlane <cmd> /…
+        self.assertEqual(noisy, [], body)
+        self.assertIn(f'cd {self.root}/repo', body)
+        self.assertIn(f'Files are in: {self.root}', tail)
+
+    def test_closing_lines_are_copy_pastable_and_point_at_the_one_command_start(self):
+        # W78: the report's `cd nightlane-demo-…/repo` is short (relative to nowhere the user is), so the closing
+        # block gives the full commands, and the next step is the one-command start, not init + run <goal.md>
+        tail = self.out.partition('\nDone in ')[2]
+        page = os.path.join(self.root, 'dashboard', 'index.html')
+        self.assertIn(f'cd {self.root}/repo && python3 -m unittest discover', tail)
+        self.assertIn(f'file://{page}', tail)
+        self.assertIn('nightlane "<a small task>"', tail)
+        self.assertNotIn('nightlane run <goal.md>', tail)
 
     def test_lane_state_inside_the_demo_dir_only(self):
         lanes = [f for f in os.listdir(os.path.join(self.root, 'state')) if f.endswith('.json')]
@@ -85,8 +108,16 @@ class DemoCli(unittest.TestCase):
     def test_listed_in_help(self):
         out = io.StringIO()
         with mock.patch('sys.stdout', out):
-            apcli.main(['--help'])
+            apcli.main(['help', 'all'])
         self.assertIn('demo [--fast]', out.getvalue())
+
+    def test_help_points_at_docs_a_pipx_user_can_open(self):
+        # W78: a pipx install has no README.md on disk
+        out = io.StringIO()
+        with mock.patch('sys.stdout', out):
+            apcli.main(['help', 'all'])
+        self.assertIn('Docs: https://github.com/Ayberkone/nightlane#readme', out.getvalue())
+        self.assertNotIn('Docs: README.md', out.getvalue())
 
     def test_demo_env_isolates_config_and_notifier(self):
         with mock.patch.dict(os.environ, NIGHTLANE_CONFIG='/x/config.toml', TMUX='/tmp/t,1,0', NIGHTLANE_LANE='l'):

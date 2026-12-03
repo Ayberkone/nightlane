@@ -48,7 +48,8 @@ INSTRUCTIONS = (
 _LANE = {'type': 'string', 'description': 'lane id from the status tool; may be omitted when exactly one lane is live'}
 TOOLS = [
     {'name': 'status', 'title': 'Lane status',
-     'description': 'List every nightlane lane (id, status, cycle, goal, deadline, why it finished), '
+     'description': 'List every nightlane lane (id, status, units proven by git / claimed / total, cycle, goal, '
+                    'deadline, why it finished), '
                     'or the full state of one lane.',
      'inputSchema': {'type': 'object', 'properties': {'lane': {'type': 'string', 'description': 'one lane id'}},
                      'additionalProperties': False},
@@ -134,7 +135,13 @@ def _summary(lane, st):
         idle = int(time.time() - os.path.getmtime(path))
     except OSError:
         idle = None
-    return {'lane': lane, 'status': st.get('status'), 'cycle': st.get('cycle'), 'max_cycles': st.get('max_cycles'),
+    try:
+        proof = core.units_proof(st.get('goal'), st)
+    except Exception:
+        proof = None
+    proven, claimed, units = proof if proof else (None, None, None)
+    return {'lane': lane, 'status': st.get('status'), 'proven': proven, 'claimed': claimed, 'units': units,
+            'cycle': st.get('cycle'), 'max_cycles': st.get('max_cycles'),
             'goal': st.get('goal'), 'progress': st.get('progress'), 'deadline': st.get('deadline'),
             'backend': st.get('backend') or 'cmux', 'repo': st.get('repo'),
             'finished_reason': st.get('finished_reason'),
@@ -199,10 +206,17 @@ def tool_status(args):
     rows = [_summary(k, st) for k, st in _lane_files()]
     if not rows:
         return 'no nightlane lanes yet', {'lanes': []}
-    lines = [f"{r['lane']}: {r['status']} {r['cycle']}/{r['max_cycles']} {os.path.basename(str(r['goal']))}"
+    lines = [f"{r['lane']}: {r['status']} {_units(r)} · cycle {r['cycle']}/{r['max_cycles']} "
+             f"{os.path.basename(str(r['goal']))}"
              + (f" until {str(r['deadline'])[11:16]}" if r['deadline'] else '')
              + (f" — {r['finished_reason']}" if r['finished_reason'] else '') for r in rows]
     return '\n'.join(lines), {'lanes': rows}
+
+
+def _units(r):
+    if r['units'] is None:
+        return 'units ?'
+    return f"{r['proven']}/{r['units']} proven" + (f" · {r['claimed']} claimed" if r['claimed'] else '')
 
 
 def tool_report(args):

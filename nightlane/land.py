@@ -1,0 +1,705 @@
+"""`nightlane land <lane> [--into <base>] [--dry-run]` (W42): take a finished lane into its base branch in one command.
+
+1. Find the lane: `<lane>` is a goal file, a lane id (its state file name) or a branch (`nightlane/x` or `x`).
+2. Find the base: `--into`, else the goal's `Base:` line, else the branch the lane's branch was made from (its
+   reflog says "Created from <branch>"), else stop and say how to pass `--into`.
+3. Refuse a lane that is still live (running, stalled, paused, blocked, quarantined) and say how to stop it.
+4. Merge the lane branch into the base in a temporary worktree on a temporary branch (`git merge --no-ff`), run the
+   goal's `Verify-all:` there, and only when it passes move the base: `git merge --ff-only` in the checkout that has
+   the base checked out (W141: uncommitted changes there are fine unless the merge changes those files), or
+   `git update-ref` guarded by the old value when no checkout has it. Red tests: nothing moves, the failing lines
+   and the kept temp worktree are printed.
+5. The lane's goal and progress files are left out of the merge result (they stay in the lane branch's history) and
+   copied to the archive folder (config `land_archive`), unless the base already tracks them.
+6. Then the lane's worktree is removed and its branch deleted (`git branch -d`), only when the worktree holds nothing
+   but those archived files; otherwise both are kept and what is there is listed. `--keep` skips this. The lane's
+   state record gets "landed into <base> at <sha>" (`status --all`, the report).
+
+Your working tree is never touched except by a fast-forward, which keeps your uncommitted changes. Nothing is
+pushed or force-updated.
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+
+from nightlane import config, core, goalfile, worktree
+
+TEMP_PREFIX = 'nightlane-land/'
+UNIT_SUBJECT_RE = re.compile(r'^\w+(?:\([^)]*\))?!?:\s*(U\d+[a-z]?\b.*)$')
+FAIL_LINE_RE = re.compile(r'\b(FAIL|FAILED|ERROR|Error|Traceback|failed|AssertionError)\b')
+MSG_MAX = 200
+UNION_DEFAULT = 'CHANGELOG.md'
+
+
+def _git(repo, *args, timeout=120):
+    """(ok, stdout or stderr), never raises."""
+    try:
+        r = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)
+    return r.returncode == 0, (r.stdout if r.returncode == 0 else (r.stderr or r.stdout)).strip()
+
+
+def _ref_ok(repo, branch):
+    return _git(repo, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')[0]
+
+
+def _sha(repo, ref):
+    ok, out = _git(repo, 'rev-parse', '--verify', '-q', ref + '^{commit}')
+    return out if ok and out else None
+
+
+def _states():
+    """[(lane id, state dict)] from the state dir, unreadable files skipped."""
+    rows = []
+    for f in sorted(glob.glob(os.path.join(core.STATE_DIR, '*.json'))):
+        try:
+            with open(f) as fh:
+                st = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(st, dict) and st.get('goal'):
+            rows.append((os.path.basename(f)[:-5], st))
+    return rows
+
+
+def _real(p):
+    return os.path.realpath(str(p)) if p else None
+
+
+def _goal_in(root, branch):
+    """A goal file named for `branch` (NIGHTLANE-<slug>.md or <slug>.md, not -PROGRESS) in worktree `root`, or None."""
+    want = branch[len(worktree.PREFIX):] if branch.startswith(worktree.PREFIX) else branch
+    ok, out = _git(root, 'ls-files', '-co', '--exclude-standard')
+    for rel in (out.splitlines() if ok else []):
+        if rel.endswith('.md') and not rel.endswith('-PROGRESS.md') and worktree.slug(rel) == want:
+            return os.path.join(root, rel)
+    return None
+
+
+def resolve(arg, repo):
+    """{'branch', 'goal', 'worktree', 'lane'} for the lane the user named, or {'error'}."""
+    states = _states()
+    hit = None
+    if os.path.isfile(arg):
+        goal = _real(arg)
+        for sid, st in states:
+            if _real(st['goal']) == goal:
+                hit = (sid, st)
+        branch = (hit[1].get('branch') if hit else None) or worktree.branch_for(goal)
+        if not _ref_ok(repo, branch):
+            return {'error': f'{arg} is a goal file, but its lane branch {branch} does not exist in {repo}'}
+        lane = {'branch': branch, 'goal': goal, 'lane': hit[0] if hit else None}
+    else:
+        for sid, st in states:
+            if sid == arg:
+                hit = (sid, st)
+        if hit and hit[1].get('branch'):
+            branch = hit[1]['branch']
+        elif _ref_ok(repo, arg):
+            branch = arg
+        elif _ref_ok(repo, worktree.PREFIX + arg):
+            branch = worktree.PREFIX + arg
+        else:
+            return {'error': f'no lane, goal file or branch called {arg!r} in {repo} '
+                             f'(try the branch name: git branch --list "nightlane/*")'}
+        if not hit:
+            for sid, st in states:
+                if st.get('branch') == branch:
+                    hit = (sid, st)
+        goal = _real(hit[1]['goal']) if hit and os.path.isfile(str(hit[1]['goal'])) else None
+        lane = {'branch': branch, 'goal': goal, 'lane': hit[0] if hit else None}
+    wts = [w for w in worktree.worktrees(repo) if w.get('branch') == lane['branch']]
+    lane['worktree'] = wts[0]['path'] if wts else None
+    if not lane['goal'] and lane['worktree']:
+        lane['goal'] = _goal_in(lane['worktree'], lane['branch'])
+    return lane
+
+
+def live_lane(lane):
+    """(id, state) of a live lane on this branch, goal file or worktree, else None."""
+    wt = _real(lane.get('worktree'))
+    for sid, st in _states():
+        if st.get('status') not in core.LIVE + core.HELD:
+            continue
+        if (st.get('branch') == lane['branch'] or (lane.get('goal') and _real(st['goal']) == lane['goal'])
+                or (wt and _real(st.get('repo')) == wt) or (lane.get('lane') and sid == lane['lane'])):
+            return sid, st
+    return None
+
+
+def created_from(repo, branch):
+    """The branch `branch` was made from, from its reflog ("branch: Created from wave6"); None for HEAD or unknown."""
+    ok, out = _git(repo, 'reflog', 'show', '--format=%gs', f'refs/heads/{branch}')
+    lines = [x for x in out.splitlines() if x.strip()] if ok else []
+    m = re.match(r'^branch: Created from (.+)$', lines[-1]) if lines else None
+    src = m.group(1).strip() if m else None
+    if src and src.startswith('refs/heads/'):
+        src = src[len('refs/heads/'):]
+    if not src or src == 'HEAD' or src.startswith(('origin/', 'refs/')) or not _ref_ok(repo, src):
+        return None
+    return src
+
+
+def pick_base(lane, repo, into=None):
+    """(base, where it came from) or (None, why)."""
+    if into:
+        return into, '--into'
+    b = goalfile.goal_base(lane['goal']) if lane.get('goal') else None
+    if b:
+        return b, 'the goal\'s Base: line'
+    b = created_from(repo, lane['branch'])
+    if b:
+        return b, f"the branch {lane['branch']} was made from"
+    return None, None
+
+
+def merge_message(repo, base, branch):
+    """"Merge <branch>: U1 x, U2 y" from the lane's unit commit subjects (oldest first), cut short."""
+    ok, out = _git(repo, 'log', '--reverse', '--format=%s', f'{base}..{branch}')
+    units = []
+    for s in (out.splitlines() if ok else []):
+        m = UNIT_SUBJECT_RE.match(s.strip())
+        if m:
+            units.append(m.group(1).strip())
+    msg = f'Merge {branch}'
+    if units:
+        tail = ', '.join(units)
+        if len(tail) > MSG_MAX:
+            tail = tail[:MSG_MAX].rsplit(' ', 1)[0].rstrip(',') + ' …'
+        msg += ': ' + tail
+    return msg
+
+
+SUBJECT_MAX = 72
+W_LABEL_RE = re.compile(r'^W\d+[a-z]?\b:?\s*')
+
+
+def clean_subject(s):
+    """'feat: U2 W69b: precisedelta handles inf' -> 'Precisedelta handles inf'; None for a non-unit commit."""
+    m = UNIT_SUBJECT_RE.match(s.strip())
+    if not m:
+        return None
+    t = W_LABEL_RE.sub('', re.sub(r'^U\d+[a-z]?\b:?\s*', '', m.group(1))).strip()
+    return (t[:1].upper() + t[1:]) if t else None
+
+
+def squash_message(subjects, title=None):
+    """W88: (subject, body lines) for one squashed commit of a lane, from its commit subjects (oldest first) and
+    the goal title. Unit labels and bookkeeping commits (progress, goal) are left out. One change: its line is the
+    subject. More: the goal title (without a cut-off "(…" tail) is the subject, the changes are the body."""
+    changes = [c for c in (clean_subject(s) for s in subjects) if c]
+    t = re.sub(r'\s*[(\[][^)\]]*…?$', '', (title or '').strip()).rstrip(' ….:')
+    if len(changes) == 1 or (changes and not t):
+        head, body = changes[0], changes[1:]
+    else:
+        head, body = t, changes
+    if len(head) > SUBJECT_MAX:
+        head = head[:SUBJECT_MAX - 1].rsplit(' ', 1)[0].rstrip(' ,;:') + '…'
+    return head, body
+
+
+def verify_all(goal):
+    text = goalfile.read_text(goal) if goal else None
+    m = goalfile.VERIFY_ALL_RE.search(text or '')
+    return m.group(1).strip() if m else None
+
+
+def checkout_of(repo, base):
+    for w in worktree.worktrees(repo):
+        if w.get('branch') == base:
+            return w['path']
+    return None
+
+
+def failing_lines(output, n=20):
+    lines = output.rstrip().splitlines()
+    bad = [x for x in lines if FAIL_LINE_RE.search(x)]
+    return (bad or lines)[-n:]
+
+
+def changed_paths(wt):
+    """Paths with uncommitted changes (staged or not) in checkout `wt`, untracked files left out; None when git
+    status fails."""
+    try:  # not _git: its strip() would eat the leading space of ' M file'
+        r = subprocess.run(['git', '-C', wt, 'status', '--porcelain', '-z', '--untracked-files=no'],
+                           capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    rows, paths, i = r.stdout.split('\0'), set(), 0
+    while i < len(rows):
+        row = rows[i]
+        i += 1
+        if len(row) < 4:
+            continue
+        paths.add(row[3:])
+        if row[0] in 'RC' and i < len(rows):
+            paths.add(rows[i])  # the rename's old path
+            i += 1
+    return paths
+
+
+def overlap(home, old, new):
+    """W141: uncommitted changes in the base checkout `home` that the fast-forward old → new would touch (sorted).
+    Changes to other files (e.g. the manager's plan file getting a hand-off mid-land) do not block a land: the
+    fast-forward leaves them in the working tree. ['(git status failed)'] when git cannot say."""
+    dirty = changed_paths(home)
+    if dirty is None:
+        return ['(git status failed)']
+    if not dirty:
+        return []
+    ok, out = _git(home, 'diff', '--name-only', '--no-renames', old, new)
+    if not ok:
+        return sorted(dirty)
+    return sorted(dirty & set(out.splitlines()))
+
+
+def _remove_temp(repo, wt, tmp_branch, tmp_dir):
+    _git(repo, 'worktree', 'remove', '--force', wt)
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    _git(repo, 'worktree', 'prune')
+    sha = _sha(repo, f'refs/heads/{tmp_branch}')
+    if sha:
+        _git(repo, 'update-ref', '-d', f'refs/heads/{tmp_branch}', sha)
+
+
+def union_files():
+    """Files whose "both sides added lines" conflicts land keeps both sides of: config `land_union`."""
+    return (config.get('NIGHTLANE_LAND_UNION') or UNION_DEFAULT).replace(',', ' ').split()
+
+
+def union_both_added(text):
+    """`text` with diff3 conflict markers → both sides kept (ours first) when every conflict only adds lines on
+    both sides (its base part is empty); None when a conflict changes or removes a line."""
+    out, part, ours, theirs = [], None, [], []
+    for line in text.splitlines(True):
+        if part is None and re.match(r'^<{7}(?: |$)', line):
+            part, ours, theirs = 'ours', [], []
+        elif part == 'ours' and re.match(r'^\|{7}(?: |$)', line):
+            part = 'base'
+        elif part == 'base' and re.match(r'^={7}$', line.rstrip('\r\n')):
+            part = 'theirs'
+        elif part == 'ours' and re.match(r'^={7}$', line.rstrip('\r\n')):
+            return None  # no base section: not a diff3 conflict, can't tell what it did
+        elif part == 'theirs' and re.match(r'^>{7}(?: |$)', line):
+            out += ours + theirs
+            part = None
+        elif part == 'ours':
+            ours.append(line)
+        elif part == 'theirs':
+            theirs.append(line)
+        elif part == 'base':
+            return None  # the common ancestor had lines here: one side changed or removed them
+        else:
+            out.append(line)
+    if part is not None:
+        return None  # a conflict that never closed
+    return ''.join(out)
+
+
+def resolve_union(wt, files):
+    """Resolve the conflicts in `files` that are "both sides added lines" in a union file. Returns the files it
+    could not resolve (empty list: all done and staged)."""
+    allowed = set(union_files())
+    left = []
+    for f in files:
+        ok, stages = _git(wt, 'ls-files', '-u', '--', f)
+        kinds = {row.split()[2] for row in stages.splitlines() if len(row.split()) >= 4} if ok else set()
+        text = None
+        if f in allowed and kinds == {'1', '2', '3'} and _git(wt, 'checkout', '--conflict=diff3', '--', f)[0]:
+            try:
+                with open(os.path.join(wt, f), encoding='utf-8', newline='') as fh:
+                    text = union_both_added(fh.read())
+            except (OSError, UnicodeDecodeError):
+                text = None
+        if text is None:
+            left.append(f)
+            continue
+        with open(os.path.join(wt, f), 'w', encoding='utf-8', newline='') as fh:
+            fh.write(text)
+        _git(wt, 'add', '--', f)
+    return left
+
+
+def archive_dir(repo):
+    """Where land copies a lane's goal and progress files: config `land_archive` (relative to the repo root, or
+    absolute), default `<state dir>/landed/<repo name>/`."""
+    d = config.get('NIGHTLANE_LAND_ARCHIVE')
+    if d:
+        d = os.path.expanduser(d)
+        return d if os.path.isabs(d) else os.path.join(repo, d)
+    return os.path.join(core.STATE_DIR, 'landed', os.path.basename(os.path.normpath(repo)))
+
+
+def lane_files(lane, repo, old):
+    """The lane's goal and progress files the base does not track: [(path from the repo root, file in the lane
+    worktree or None, committed on the lane branch?)]. Files the base already tracks are left out (left alone)."""
+    goal, wt, branch = lane.get('goal'), lane.get('worktree'), lane['branch']
+    if goal:
+        names = {os.path.basename(goal), os.path.basename(worktree.progress_of(goal))}
+    else:
+        s = worktree.slug(branch[len(worktree.PREFIX):] if branch.startswith(worktree.PREFIX) else branch)
+        names = {f'NIGHTLANE-{s}.md', f'NIGHTLANE-{s}-PROGRESS.md'}
+    ok, tree = _git(repo, 'ls-tree', '-r', '--name-only', branch)
+    committed = {r for r in (tree.splitlines() if ok else []) if os.path.basename(r) in names}
+    rels = set(committed)
+    if goal and wt and _real(goal).startswith(_real(wt) + os.sep):
+        for f in (goal, worktree.progress_of(goal)):
+            if os.path.isfile(f):
+                rels.add(os.path.relpath(_real(f), _real(wt)))
+    rows = []
+    for rel in sorted(rels):
+        if _git(repo, 'cat-file', '-e', f'{old}:{rel}')[0]:
+            continue  # the base keeps it in git: leave it as it is
+        src = os.path.join(wt, rel) if wt and os.path.isfile(os.path.join(wt, rel)) else None
+        rows.append((rel, src, rel in committed))
+    return rows
+
+
+def archive(repo, branch, files):
+    """Copy the lane's goal/progress files to the archive folder (the lane worktree's copy, else the branch's).
+    Returns (folder, [names copied])."""
+    dest = archive_dir(repo)
+    done = []
+    for rel, src, committed in files:
+        target = os.path.join(dest, os.path.basename(rel))
+        try:
+            os.makedirs(dest, exist_ok=True)
+            if src:
+                shutil.copyfile(src, target)
+            else:
+                r = subprocess.run(['git', '-C', repo, 'show', f'{branch}:{rel}'], capture_output=True,
+                                   stdin=subprocess.DEVNULL, timeout=60)
+                if r.returncode != 0:
+                    continue
+                with open(target, 'wb') as fh:
+                    fh.write(r.stdout)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        done.append(rel)
+    return dest, done
+
+
+def _dirty(wt, safe):
+    """What in worktree `wt` would be lost by removing it: ['untracked x', 'changed y'], files in `safe` skipped."""
+    try:  # not _git: its strip() would eat the leading space of ' M file'
+        r = subprocess.run(['git', '-C', wt, 'status', '--porcelain', '-z', '--untracked-files=all'],
+                           capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        ok, out = r.returncode == 0, r.stdout if r.returncode == 0 else (r.stderr or '?').strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        ok, out = False, str(e)
+    if not ok:
+        return [f'git status failed ({out.splitlines()[-1] if out else "?"})']
+    rows, left = out.split('\0'), []
+    i = 0
+    while i < len(rows):
+        row = rows[i]
+        i += 1
+        if len(row) < 4:
+            continue
+        code, path = row[:2], row[3:]
+        if code[0] in 'RC':
+            i += 1  # the rename's old path follows
+        if path in safe:
+            continue
+        left.append(('untracked ' if code == '??' else 'changed ') + path)
+    return left
+
+
+def delete_branch(repo, branch, base, where):
+    """`git branch -d` (run where `base` is checked out, so git sees it merged); when git still refuses only because
+    HEAD is another branch, delete it with a guarded update-ref, but only if `base` has every commit of it."""
+    ok, err = _git(where, 'branch', '-d', branch)
+    if ok:
+        return True, ''
+    sha = _sha(repo, f'refs/heads/{branch}')
+    if sha and _git(repo, 'merge-base', '--is-ancestor', sha, f'refs/heads/{base}')[0]:
+        ok, err2 = _git(repo, 'update-ref', '-m', f'nightlane land: {branch} landed into {base}', '-d',
+                        f'refs/heads/{branch}', sha)
+        if ok:
+            return True, ''
+        err = err2
+    return False, (err.splitlines()[-1] if err else 'git refused')
+
+
+def cleanup(repo, lane, base, home, archived):
+    """Remove the landed lane's worktree and branch when nothing but the archived files would be lost. Returns
+    (worktree removed?, lines to print)."""
+    branch, wt = lane['branch'], lane.get('worktree')
+    wts = worktree.worktrees(repo)
+    if wt and wts and _real(wt) == _real(wts[0]['path']):
+        return False, [f'kept {branch}: it is checked out in your main checkout {wt}']
+    if wt:
+        left = _dirty(wt, set(archived))
+        if left:
+            more = f' (+{len(left) - 8} more)' if len(left) > 8 else ''
+            return False, [f'kept {wt}: ' + ', '.join(left[:8]) + more,
+                           f'  the branch {branch} stays too; when you are done with them: '
+                           f'git worktree remove {wt} && git branch -d {branch}']
+        ok, err = _git(repo, 'worktree', 'remove', '--force', wt)
+        if not ok:
+            return False, [f'kept {wt}: git could not remove it ({err.splitlines()[-1] if err else "?"})']
+    ok, err = delete_branch(repo, branch, base, home or repo)
+    if not ok:
+        return bool(wt), [(f'removed the worktree {wt}; ' if wt else '') + f'kept the branch {branch}: {err}']
+    return bool(wt), [f'removed the worktree {wt} and the branch {branch}' if wt else f'deleted the branch {branch}']
+
+
+def proof_at_landing(lane):
+    """W145: the ticks (`id or title[:40]`) `nightlane verify` proves right now, before the worktree and branch are
+    removed, as {lane id: [ticks]}: one list per state record of this lane, each asked for its own goal (a branch
+    can have run more than one goal; one record's list never stands in for another's). A record that cannot be
+    asked is left out; None when none could. Kept as `landed.proven`, so no screen later calls a landed lane's
+    tick CLAIMED only because git can no longer show its commit."""
+    out = {}
+    for sid, st in _states():
+        if st.get('branch') != lane['branch'] and sid != lane.get('lane'):
+            continue
+        try:
+            from nightlane import verify
+            goal = st.get('goal')
+            root = core.lane_repo(st, goal) if goal and os.path.isfile(str(goal)) else None
+            rows = verify.audit(goal, root, st=st).get('units') if root else None
+        except Exception:
+            rows = None
+        if rows is not None:
+            out[sid] = [r['id'] or r['title'][:40] for r in rows if r['status'] == 'VERIFIED']
+    return out or None
+
+
+def record_landed(lane, base, sha, dest, archived, repo=None, proven=None):
+    """Mark the lane's state record(s) "landed into <base> at <sha>"; point a goal/progress path that is gone at
+    its archived copy so the report can still read it. W133: `landed.repo` keeps the repo it landed into, so the
+    proof is still checked there after the worktree is gone, from any folder. W145: `landed.proven` keeps the
+    ticks proven at landing; `proven` is proof_at_landing's {lane id: [ticks]} and each record gets only its own
+    list (a record not in it gets none: verify.landed_proven then reads it as an older record)."""
+    copies = {os.path.basename(r): os.path.join(dest, os.path.basename(r)) for r in archived}
+    for sid, st in _states():
+        if st.get('branch') != lane['branch'] and sid != lane.get('lane'):
+            continue
+        st['landed'] = {'into': base, 'sha': sha, 'at': core.now().isoformat(timespec='seconds')}
+        if repo:
+            st['landed']['repo'] = os.path.abspath(repo)
+        if isinstance(proven, dict) and proven.get(sid) is not None:
+            st['landed']['proven'] = list(proven[sid])
+        for k in ('goal', 'progress'):
+            p = st.get(k)
+            if p and not os.path.isfile(str(p)) and os.path.isfile(copies.get(os.path.basename(str(p)), '')):
+                st[k] = copies[os.path.basename(str(p))]
+        try:
+            core.save(st, sid)
+        except OSError:
+            pass
+
+
+def landed_text(st):
+    """'landed into <base> at <sha7>' for a lane state record, '' when it has not landed."""
+    ld = st.get('landed') if isinstance(st, dict) else None
+    if not isinstance(ld, dict) or not ld.get('into'):
+        return ''
+    return f"landed into {ld['into']} at {str(ld.get('sha') or '?')[:7]}"
+
+
+def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
+    """Land one lane. Returns the exit code: 0 landed (or nothing to land / dry run), 1 failed, 2 refused."""
+    out = out or sys.stdout
+
+    def say(line=''):
+        print(line, file=out)
+
+    lane = resolve(arg, repo)
+    if 'error' in lane:
+        say(f'✗ {lane["error"]}')
+        return 2
+    branch = lane['branch']
+    live = live_lane(lane)
+    if live:
+        sid, st = live
+        say(f"✗ not landing {branch}: lane {sid} is still {st.get('status')} (cycle {st.get('cycle', '?')}). "
+            f"Stop it first: NIGHTLANE_LANE={sid} nightlane stop")
+        return 2
+    base, why = pick_base(lane, repo, into)
+    if not base:
+        say(f'✗ not landing {branch}: no base branch known (no --into, no Base: line in the goal file, and git does '
+            f'not say which branch it was made from). Name it: nightlane land {arg} --into <branch>')
+        return 2
+    if base == branch:
+        say(f'✗ {branch} is its own base; pass --into <branch>')
+        return 2
+    old = _sha(repo, f'refs/heads/{base}')
+    if not old:
+        say(f'✗ the base branch {base} ({why}) does not exist in {repo}; pass --into <branch>')
+        return 2
+    ok, n = _git(repo, 'rev-list', '--count', f'{base}..{branch}')
+    if ok and n.strip() == '0':
+        say(f'✓ nothing to land: {base} already has every commit of {branch}')
+        return 0
+    cmd = verify_all(lane.get('goal'))
+    msg = merge_message(repo, base, branch)
+    home = checkout_of(repo, base)
+    extra = lane_files(lane, repo, old)
+    drop = [rel for rel, _, committed in extra if committed]
+    if dry_run:
+        say(f'dry run: would land {branch} into {base} (base from {why})')
+        say(f'  {n.strip()} commit{"s" if n.strip() != "1" else ""}, merge message: {msg}')
+        say(f'  check: {cmd}' if cmd else '  check: none (the goal has no Verify-all: line), only merge')
+        say(f'  then: git merge --ff-only in {home}' if home else
+            f'  then: move {base} with git update-ref (no checkout has it)')
+        if extra:
+            say(f'  goal and progress files: ' + (f'left out of {base} ({", ".join(drop)}), ' if drop else '')
+                + f'copied to {archive_dir(repo)}')
+        if keep:
+            say('  then: keep the lane branch and worktree (--keep)')
+        elif lane.get('worktree'):
+            say(f"  then: remove the worktree {lane['worktree']} and the branch {branch}, if nothing else is in it")
+        else:
+            say(f'  then: delete the branch {branch} (git branch -d)')
+        return 0
+
+    tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix='nightlane-land-'))
+    wt = os.path.join(tmp_dir, worktree.slug(branch))
+    tmp_branch = TEMP_PREFIX + worktree.slug(branch) + '-' + uuid.uuid4().hex[:6]
+    ok, err = _git(repo, 'worktree', 'add', '-q', '-b', tmp_branch, wt, old)
+    if not ok:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        say(f'✗ could not make a temporary worktree: {err}')
+        return 1
+    ok, err = _git(wt, 'merge', '--no-ff', '-m', msg, branch)
+    if not ok:
+        _, files = _git(wt, 'diff', '--name-only', '--diff-filter=U')
+        files = files.splitlines()
+        left = resolve_union(wt, files) if files else ['(see git)']
+        if not left:
+            ok, err = _git(wt, 'commit', '--no-edit', '-q', '-m', msg)
+            if not ok:
+                left = files
+        if left:
+            _git(wt, 'merge', '--abort')
+            _remove_temp(repo, wt, tmp_branch, tmp_dir)
+            say(f'✗ {branch} does not merge cleanly into {base}; nothing moved. Conflicts in: {", ".join(left)}')
+            say(f'  merge it by hand: git merge {branch}')
+            return 1
+        say(f'kept both sides in {", ".join(files)} (both added lines; {base} first)')
+    if drop:
+        ok, err = _git(wt, 'rm', '-q', '--ignore-unmatch', '--', *drop)
+        if ok:
+            ok, err = _git(wt, 'commit', '--amend', '--no-edit', '-q')
+        if not ok:
+            say(f'✗ could not leave the goal and progress files out of the merge: {err}')
+            say(f'  the merge is kept in {wt} (branch {tmp_branch})')
+            return 1
+    new = _sha(wt, 'HEAD')
+    if cmd:
+        say(f'checking the merge: {cmd}')
+        try:
+            r = subprocess.run(cmd, shell=True, cwd=wt, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, stdin=subprocess.DEVNULL)
+            rc, output = r.returncode, r.stdout or ''
+        except OSError as e:
+            rc, output = 1, str(e)
+        if rc != 0:
+            say(f'✗ the check failed (exit {rc}); {base} did not move. Failing lines:')
+            for line in failing_lines(output):
+                say('  ' + line)
+            say(f'  the merge is kept to look at: {wt} (branch {tmp_branch})')
+            return 1
+    else:
+        say(f'no Verify-all: line in the goal file, so nothing was checked; only merged')
+
+    if home:
+        moved = _sha(repo, f'refs/heads/{base}')
+        if moved != old:
+            say(f'✗ {base} moved during the check ({old[:7]} → {(moved or "?")[:7]}); {base} did not move to the '
+                f'merge. Run the land again: nightlane land {arg}')
+            say(f'  the merge is kept in {wt} (branch {tmp_branch})')
+            return 1
+        clash = overlap(home, old, new)
+        if clash:
+            say(f'✗ {base} is checked out in {home} and has uncommitted changes in files this merge changes '
+                f'({", ".join(clash[:8])}{" …" if len(clash) > 8 else ""}); {base} did not move.')
+            say(f'  the merge is ready as {new[:7]} in {wt}; commit or stash those changes, then: '
+                f'git -C {home} merge --ff-only {new[:12]}')
+            return 1
+        ok, err = _git(home, 'merge', '--ff-only', '-q', new)  # W141: other uncommitted changes stay as they are
+    else:
+        ok, err = _git(repo, 'update-ref', '-m', f'nightlane land {branch}', f'refs/heads/{base}', new, old)
+    if not ok:
+        say(f'✗ could not move {base} to {new[:7]}: {err.splitlines()[-1] if err else "git failed"}')
+        say(f'  the merge is kept in {wt} (branch {tmp_branch})')
+        return 1
+    _remove_temp(repo, wt, tmp_branch, tmp_dir)
+    say(f'✓ landed {branch} into {base} at {new[:7]}' + (' (check passed)' if cmd else ''))
+    from nightlane import lessons  # W107: Learned: lines → the repo's .nightlane/LESSONS.md (before cleanup)
+    lp, nl = lessons.promote(worktree.progress_of(lane['goal']) if lane.get('goal') else None, repo)
+    if nl:
+        say(f'  {nl} lesson{"s" if nl != 1 else ""} from the progress file merged into {lp}')
+    proven = proof_at_landing(lane)  # W145: before the worktree and the branch go
+    dest, copied = archive(repo, branch, extra) if extra else (archive_dir(repo), [])
+    if copied:
+        names = ', '.join(os.path.basename(c) for c in copied)
+        say(f'  goal and progress files ({names}) are not in {base}; copied to {dest}')
+    if not keep:
+        _, lines = cleanup(repo, lane, base, home, copied)
+        for line in lines:
+            say('  ' + line)
+    record_landed(lane, base, new, dest, copied, repo, proven)
+    return 0
+
+
+def cli(argv, out=None):
+    p = core.Parser(prog='nightlane land',
+                                description='Merge a finished lane into its base branch, check it, then move the base.')
+    p.add_argument('lane', nargs='+', help='a goal file, a lane id, or a branch (nightlane/x or x); several land '
+                                           'in the given order, stopping at the first that fails')
+    p.add_argument('--into', help="the base branch (default: the goal's Base: line, else the branch the lane was made from)")
+    p.add_argument('--dry-run', action='store_true', help='say what would happen, change nothing')
+    p.add_argument('--keep', action='store_true', help="keep the lane's branch and worktree after it lands")
+    p.add_argument('--repo', default='.', help='the repo (default: the current directory)')
+    a = p.parse_args(argv)
+    ok, top = _git(a.repo, 'rev-parse', '--show-toplevel')
+    if not ok:
+        print(f'✗ {os.path.abspath(a.repo)} is not a git repo', file=out or sys.stdout)
+        return 2
+    wts = worktree.worktrees(top)
+    repo = wts[0]['path'] if wts else top
+    if len(a.lane) == 1:
+        return land(a.lane[0], repo, into=a.into, dry_run=a.dry_run, out=out, keep=a.keep)
+    return land_many(a.lane, repo, into=a.into, dry_run=a.dry_run, out=out, keep=a.keep)
+
+
+def land_many(lanes, repo, into=None, dry_run=False, out=None, keep=False):
+    """Land `lanes` in order; stop at the first that fails and say which landed, which failed, which were not tried."""
+    out = out or sys.stdout
+    done = []
+    for i, arg in enumerate(lanes):
+        if i:
+            print(file=out)
+        name = _name(arg, repo)  # before landing: a cleaned-up lane can no longer be resolved
+        rc = land(arg, repo, into=into, dry_run=dry_run, out=out, keep=keep)
+        if rc != 0:
+            print(file=out)
+            print(f'landed: {", ".join(done) or "none"}', file=out)
+            print(f'not landed: {name}', file=out)
+            rest = [_name(x, repo) for x in lanes[i + 1:]]
+            if rest:
+                print(f'not tried: {", ".join(rest)}', file=out)
+            return rc
+        done.append(name)
+    print(file=out)
+    print(f'{"would land" if dry_run else "landed"}: {", ".join(done)}', file=out)
+    return 0
+
+
+def _name(arg, repo):
+    lane = resolve(arg, repo)
+    return lane.get('branch') or arg

@@ -1,5 +1,7 @@
 """v3 U28: `nightlane run --worktree --worktree-copy GLOB…` brings untracked build inputs into the lane worktree:
 files are copied, directories (node_modules) symlinked, existing paths kept; off by default."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import os, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -107,7 +109,7 @@ class RunFlag(CopyBase):
 
     def test_dry_run_reports_without_creating(self):
         rc, out = self.run_cli(self.goal, '--worktree', '--worktree-copy', '.env', 'node_modules', '--backend',
-                               'headless', '--permission-mode', 'acceptEdits', '--cwd', self.repo, '--dry-run')
+                               'headless', '--permission-mode', 'acceptEdits', '--cwd', self.repo, '--dry-run', '--verbose')
         self.assertEqual(rc, 0, out)
         self.assertIn('worktree-copy (dry run, would be): copied .env; symlinked node_modules', out)
         self.assertFalse(os.path.exists(self.wt))

@@ -1,11 +1,18 @@
 # nightlane docs
 
-Run coding agents overnight and keep only the progress git can prove. Start with the [README](../README.md) for the pitch, the install and the 30-second demo.
+nightlane checks what any agent did: a ticked unit counts only when its commit is in git and nightlane has run that unit's tests itself, so a tick whose test fails is rejected. It can run the agent overnight too, and the morning report separates what git can prove from what the agent only claims. `nightlane verify` checks any branch, also in CI with the [GitHub Action](reference/github-action.md). Start with the [README](../README.md) for the pitch, the install and the demo (about 10 s).
 
 ## Start here
 
 - [README](../README.md): install, `nightlane demo`, a real lane in 5 minutes
-- [How it works](how-it-works.md): lanes and cycles, the supervisor, VERIFIED vs CLAIMED, what breaks overnight
+- [Your first night](guides/first-night.md): a worked first night on a toy repo, from the start to the morning report to `land`; the words: `nightlane help words`
+- [How it works](how-it-works.md): lanes and cycles, the supervisor, VERIFIED vs CLAIMED, what breaks overnight, landing a finished lane
+
+## Guides
+
+- [Your tabs in cmux](guides/tabs.md): one screen per project (the manager left, lanes tiled), `nightlane go`, `nightlane tabs tile`, what nightlane will and won't touch
+- [The inbox page](guides/inbox.md): one page for every open question and suggestion, answered without opening a terminal tab — `nightlane inbox`
+- [When cmux or the Mac crashes](guides/recovery.md): what survives, what nightlane brings back by itself, `nightlane recover`, `recover --chats`, `nightlane remind`
 
 ## Reference
 

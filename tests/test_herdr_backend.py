@@ -1,6 +1,8 @@
 """v3 U7h: the herdr backend — requests per method against a fake herdr socket server, readiness from herdr's own
 agent state, draft/blocked refusal, selection, the lane's recorded socket, and a real smoke test against an
 ISOLATED throwaway herdr server (temp HOME / config / socket — never the owner's ~/.config/herdr/herdr.sock)."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 

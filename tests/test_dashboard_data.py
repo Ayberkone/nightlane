@@ -1,5 +1,7 @@
 """v2 U10: nightlane/dashboard_data.py — the dashboard model, built from fixture state dirs.
 Run: python3 -m unittest tests/test_dashboard_data.py"""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import importlib.util
 import json
 import os
@@ -164,8 +166,9 @@ class Attention(Fixture):
         items = self.build()['attention']
         kinds = [i['kind'] for i in items]
         # severity first; inside severity 1 oldest first: owner question (since 27 Nov) → quarantined (70 s) → ask (now)
+        # W1: an unproven tick needs the owner (severity 2), ahead of a limit that waits by itself
         self.assertEqual(kinds, ['needs_input', 'blocked', 'owner_question', 'quarantined', 'owner_question',
-                                 'stalled', 'limit', 'unverified'])
+                                 'unverified', 'stalled', 'limit'])
         self.assertEqual([i['severity'] for i in items], sorted(i['severity'] for i in items))
         p = items[0]
         self.assertEqual((p['lane'], p['goal'], p['age']), ('P', 'P', 100))
@@ -173,11 +176,13 @@ class Attention(Fixture):
         for i in items:
             self.assertTrue(i['command'], i)
             self.assertIn(i['lane'], i['key'])
-        self.assertIn('CMUX_SURFACE_ID=S ', next(i for i in items if i['kind'] == 'stalled')['command'])
-        self.assertIn('core.py resume', next(i for i in items if i['kind'] == 'blocked')['command'])
+        self.assertIn('NIGHTLANE_LANE=S nightlane resume', next(i for i in items if i['kind'] == 'stalled')['command'])
+        self.assertIn('NIGHTLANE_LANE=B nightlane resume', next(i for i in items if i['kind'] == 'blocked')['command'])
         msgs = [i['message'] for i in items if i['kind'] == 'owner_question']
         self.assertTrue(any('which key?' in m for m in msgs) and any('prod or staging?' in m for m in msgs))
-        self.assertIn('U2', items[-1]['message'])
+        unv = next(i for i in items if i['kind'] == 'unverified')
+        self.assertIn('U2', unv['message']); self.assertIn('nightlane verify ', unv['command'])
+        self.assertIn('nightlane reject ', unv['then']); self.assertTrue(unv['then'].endswith(' U2'))  # W11
         self.assertEqual(len({i['key'] for i in items}), len(items))  # stable unique keys for DOM patching
 
     def test_oldest_first_within_a_severity(self):

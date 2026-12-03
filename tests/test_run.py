@@ -1,5 +1,7 @@
 """v3 U9b: `nightlane run <goal.md>` — backend choice, the tab command and its first prompt, the queue record the
 supervisor reads, the hooks warning, a detached headless runner, and a real tab in a throwaway tmux server."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, shlex, shutil, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
@@ -27,8 +29,10 @@ class Base(unittest.TestCase):
         envp = mock.patch.dict(os.environ, HOME=self.home, NIGHTLANE_STATE_DIR=self.state, NIGHTLANE_NO_NOTIFY='1', NIGHTLANE_PROTECTED_BRANCHES='none',
                                NIGHTLANE_DRY_SPAWN='1', NIGHTLANE_SUP_NO_DAEMON='1', NIGHTLANE_CONFIG=os.devnull)
         envp.start(); self.addCleanup(envp.stop)
-        for k in TERM_VARS:
+        for k in TERM_VARS + ('CLAUDE_CONFIG_DIR',):
             os.environ.pop(k, None)
+        with open(os.path.join(self.home, '.claude.json'), 'w') as f:  # W15: Claude Code trusts the test repo
+            json.dump({'projects': {self.repo: {'hasTrustDialogAccepted': True}}}, f)
         sup = os.path.join(self.state, 'supervisor')
         for p in (mock.patch.object(core, 'STATE_DIR', self.state), mock.patch.object(supervisor, 'SUP_DIR', sup),
                   mock.patch.object(supervisor, 'QUEUE', os.path.join(sup, 'queue.json'))):
@@ -73,7 +77,7 @@ class Pick(Base):
 class TabCommand(Base):
     def test_dry_run_prints_a_shell_line_that_starts_the_lane(self):
         rc, out = self.run_cli(self.goal, '--backend', 'tmux', '--for', '6h', '--max-cycles', '9', '--model', 'opus',
-                               '--permission-mode', 'acceptEdits', '--cwd', self.repo, '--dry-run')
+                               '--permission-mode', 'acceptEdits', '--cwd', self.repo, '--dry-run', '--verbose')
         self.assertEqual(rc, 0, out)
         cmd = out.split('command: ', 1)[1].strip()
         words = shlex.split(cmd)
@@ -84,27 +88,27 @@ class TabCommand(Base):
         self.assertEqual(words[i + 1:i + 6], ['claude', '--model', 'opus', '--permission-mode', 'acceptEdits'])
         prompt = words[i + 6]
         self.assertEqual(len(words), i + 7, 'the first prompt is one argument')
-        self.assertIn(f'start {self.goal} --for 6h --max-cycles 9 --max-agents 3 --backend tmux .', prompt)
+        self.assertIn(f'start {self.goal} --for 6h --max-cycles 9 --max-agents 3 --backend tmux`', prompt)
         self.assertIn('NIGHTLANE: CONTINUE or NIGHTLANE: DONE', prompt)
         self.assertEqual(self.queue(), {}, 'a dry run records nothing')
 
     def test_goal_paths_with_spaces_survive_both_quotings(self):
         goal = os.path.join(self.repo, 'my goal.md')
         shutil.copy(self.goal, goal)
-        rc, out = self.run_cli(goal, '--backend', 'cmux', '--dry-run')
+        rc, out = self.run_cli(goal, '--backend', 'cmux', '--dry-run', '--verbose')
         prompt = shlex.split(out.split('command: ', 1)[1])[-1]
-        start = prompt.split('Run: ', 1)[1].split(' . Then', 1)[0]
+        start = prompt.split("`", 2)[1]
         self.assertIn(goal, shlex.split(start))
 
     def test_bad_input(self):
         self.assertEqual(self.run_cli(os.path.join(self.repo, 'nope.md'))[0], 2)
-        self.assertEqual(self.run_cli(self.goal, '--for', 'soon', '--dry-run')[0], 2)
+        self.assertEqual(self.run_cli(self.goal, '--for', 'soon', '--dry-run', '--verbose')[0], 2)
         self.assertEqual(self.run_cli(self.goal, '--backend', 'tmux', '--foreground')[0], 2)
 
     def test_cli_entry(self):
         out = io.StringIO()
         with mock.patch('sys.stdout', out):
-            self.assertEqual(apcli.main(['run', self.goal, '--backend', 'headless', '--dry-run']), 0)
+            self.assertEqual(apcli.main(['run', self.goal, '--backend', 'headless', '--dry-run', '--verbose']), 0)
         self.assertIn('nightlane headless', out.getvalue().replace("'", ''))
         with mock.patch('sys.stdout', io.StringIO()) as o:
             apcli.main(['--help'])
@@ -119,7 +123,9 @@ class OpenTab(Base):
         self.assertEqual(rc, 0, out)
         (_m, cwd, cmd, name), = [c for c in fake.calls if c[0] == 'new_tab']
         self.assertEqual((cwd, name), (self.repo, 'nightlane NIGHTLANE-demo'))
-        self.assertIn('--backend tmux', cmd)
+        self.assertEqual(shlex.split(cmd)[:2], ['exec', 'sh'])  # W63: a short typed line; the launch is a script
+        with open(shlex.split(cmd)[2]) as f:
+            self.assertIn('--backend tmux', f.read())
         self.assertNotIn('warning', out)
         tab = out.split('tab ', 1)[1].split()[0]
         self.assertEqual(self.queue()['tabs'][tab]['backend'], 'tmux')
@@ -216,10 +222,11 @@ class RealTmux(Base):
         server = f'nightlane-test-run-{os.getpid()}'
         os.environ['NIGHTLANE_TMUX_SERVER'] = server
         self.addCleanup(subprocess.run, [TMUX, '-L', server, 'kill-server'], capture_output=True)
-        agent = os.path.join(self.tmp, 'agent.sh')
-        with open(agent, 'w') as f:  # prints what it was started with, then stays like an agent would
-            f.write('#!/bin/sh\necho "BACKEND=$NIGHTLANE_BACKEND CWD=$(pwd)"\nfor a in "$@"; do echo "ARG:$a"; done\n'
-                    'exec cat\n')
+        agent, seen = os.path.join(self.tmp, 'agent.sh'), os.path.join(self.tmp, 'agent.out')
+        with open(agent, 'w') as f:  # writes what it was started with to a file (a screen cuts long lines off the
+            # top when the repo path is long), then stays like an agent would
+            f.write(f'#!/bin/sh\n{{ echo "BACKEND=$NIGHTLANE_BACKEND CWD=$(pwd)"; for a in "$@"; do echo "ARG:$a"; done; }}'
+                    f' > {shlex.quote(seen)}\necho started\nexec cat\n')
         os.chmod(agent, 0o755)
         self.wire_hooks()
         rc, out = self.run_cli(self.goal, '--backend', 'tmux', '--cwd', self.repo, '--agent-cmd', agent,
@@ -229,13 +236,14 @@ class RealTmux(Base):
         tab = out.split('tab ', 1)[1].split()[0]
         self.assertTrue(tab.startswith('%'), tab)
         b = backends.get('tmux')
-        end, screen = time.time() + 10, ''
-        while time.time() < end and 'ARG:Run:' not in screen:
-            screen = b.read_screen(tab) or ''
+        end, got = time.time() + 10, ''
+        while time.time() < end and '--backend tmux' not in got:
+            got = _fsutil._r(seen) if os.path.exists(seen) else ''
             time.sleep(0.1)
-        self.assertIn(f'BACKEND=tmux CWD={self.repo}', screen)
-        self.assertIn('ARG:Run:', screen)
-        self.assertIn('--backend tmux', screen.replace('\n', ''))
+        self.assertIn(f'BACKEND=tmux CWD={self.repo}', got)
+        self.assertIn('ARG:Run this command: `', got)
+        self.assertIn('--backend tmux', got)
+        self.assertIn('started', b.read_screen(tab) or '')
         self.assertEqual(self.queue()['tabs'][tab]['backend'], 'tmux')
         self.assertEqual(supervisor.bk(tab).name, 'tmux')
 

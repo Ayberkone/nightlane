@@ -2,11 +2,27 @@
 
 [Docs home](../index.md) · [CLI](cli.md) · [Backends](backends.md) · [Hooks](hooks.md) · [Configuration](configuration.md) · [Goal file](goal-file.md) · [Dashboard](dashboard.md)
 
-nightlane types into a terminal it doesn't own (cmux, tmux or herdr), or runs with no terminal at all (headless). `nightlane run` picks one for you: `--backend`, then `NIGHTLANE_BACKEND`, then the terminal you are in, else headless. From a plain shell, `--backend tmux` starts a detached tmux session you can attach to.
+nightlane types into a terminal it doesn't own (cmux, tmux or herdr), or runs with no terminal at all (headless, or claude-bg: Claude Code's own background sessions, experimental). `nightlane run` picks one for you: `--backend`, then `NIGHTLANE_BACKEND`, then the terminal you are in, else headless. From a plain shell, `--backend tmux` starts a detached tmux session you can attach to.
 
 ## cmux
 
 The original host. Run `claude` in a cmux tab and start the lane there (auto-detected from `$CMUX_SURFACE_ID`). The lane id is the surface id. The status pill, progress bar and log lines go to the cmux sidebar (`NIGHTLANE_CMUX_SIDEBAR=0` turns them off). Typing is refused while your own draft sits in the prompt or the agent is busy.
+
+**Where lane tabs open (`cmux_layout = "tile"`, the default).** Every lane opens as its own pane in its project's manager workspace (`<project> ★ talk here`), splitting the largest pane right when wide and down when tall; past `cmux_max_panes` (6) it opens as a tab in the lane pane with the fewest tabs. A project with no manager tab gives the lane its own workspace. See [Your tabs in cmux](../guides/tabs.md). The next paragraph is the `stack` layout.
+
+**Where lane tabs open.** Started from a cmux tab, `nightlane run` opens the lane beside it: the first lane splits that tab to the right, later lanes open as new tabs in that right-hand pane ("split, then stack"). The pane is remembered per starting tab in `<state dir>/cmux_split.json`; if you close it, the next lane splits again. These lanes share the starting tab's workspace, so each gets its own sidebar pill (`nightlane:<tab name>`, no progress bar), its busy/idle state is read from its own screen, and closing it closes only its tab.
+
+Started from anywhere else (a plain shell, the supervisor), with `cmux_layout = "workspace"`, or when cmux refuses the split, the lane gets its own workspace in its project's group. The project is the main checkout of the lane's folder (worktrees of one repo count as one project; outside git, the folder itself), named by its folder name. The group is the one the starting tab is in, else the group with the project's name, else a new one (the starting tab becomes its header when it works in the same project) with a colour that stays the same for that project. An older cmux without these commands opens a loose tab, as before; `cmux_group = "off"` turns grouping off.
+
+A cmux lane tab is named after its goal (`NIGHTLANE-wave6-tabs.md` → "wave6-tabs"; the branch is added when two lanes have the same goal name), with "<branch> · <goal file>" as the workspace description. `nightlane tabs` lists the open lane tabs by project and `nightlane tabs tidy` groups the loose ones (see [CLI](cli.md#lane-tabs-in-cmux)).
+### cmux notifications (what cmux does, checked on build 113)
+
+- `cmux notify --surface <tab> --title … --subtitle … --body … --json` posts on that tab (macOS banner, sidebar badge, ring around the pane; clicking the banner opens the tab) and prints `{"id": …, "surface_id": …, "workspace_id": …}`. `--desktop false` skips the macOS banner.
+- `cmux list-notifications --json` prints a list of `{"id", "title", "subtitle", "body", "is_read", "created_at", "surface_id", "workspace_id", "tab_title"}`.
+- A reply typed into a `--reply` banner is **not stored anywhere**: cmux pastes it into that tab and presses Return, then marks the notification read. No command gives the reply back, so nightlane does not use `--reply`.
+- A line break in `--body` cuts the text at the first line, so nightlane joins lines with ` · `. A tab keeps one notification: a new one on the same tab replaces the one before.
+- Only programs started inside a cmux tab can talk to cmux. From anywhere else (launchd, a plain Terminal) every call fails with `Access denied - only processes started inside cmux can connect`, and nightlane uses the usual desktop notification instead.
+- What nightlane posts there, and how to turn it off: [configuration](configuration.md) (`[notify] cmux`).
 
 ## tmux
 
@@ -26,7 +42,24 @@ From inside herdr, the [herdr plugin](herdr-plugin.md) starts the same lane from
 - Prompts go through `agent.prompt`, which pastes with bracketed-paste and Enter as one submission. Typing is refused while your draft sits in the prompt, or while herdr reports `blocked` (an approval dialog is up).
 - The pill is the pane title plus an `nightlane` token, set with `pane.report_metadata`.
 - **The supervisor reacts at once.** Between ticks it keeps one `events.subscribe` connection open for `pane.agent_status_changed` on its live herdr lanes. When a lane pane turns `blocked`, `idle` or `done`, the next tick runs now (no sooner than `NIGHTLANE_SUP_KICK_GAP`, 5 s, after the last one) instead of up to a minute later. A `blocked` herdr lane is reported to you on that tick, without waiting for the quiet timer the other backends need, once per cycle and never typed into. An `idle` or `done` pane only brings the tick forward: the stall and chain rules are unchanged. If the server can't be reached, the supervisor just polls. Only the first herdr server with live lanes is watched; lanes on another one are polled.
+- **A herdr that stops answering is named, like cmux and tmux.** When herdr's socket refuses connections or is gone mid-run, the lane log, `status` and the needs-you list say "herdr is not answering (Connection refused) — the lane waits; restart herdr or move the lane to --backend headless", not "draft or dialog". The lane waits for herdr without using up its stall retries, and goes on once herdr answers again.
 - Note: a herdr pane id changes if you move the pane to another workspace. Keep a running lane's pane where it is.
+
+## claude-bg (experimental)
+
+Each cycle is a Claude Code background session (`claude --bg`, Claude Code 2.1 or newer) instead of a terminal tab. Nothing is ever typed into a terminal: the cycle prompt is an argument, so there is no paste wrapper, line cut or busy-tab refusal to get wrong.
+
+```sh
+nightlane run .claude/plans/active/NIGHTLANE-mygoal.md --backend claude-bg --worktree --for 8h
+```
+
+- **It is a headless lane underneath.** The runner, cycle rules, tick checks, review, deadline, budget, no-progress breaker, usage-limit wait, runner watchdog and morning report are the headless ones; the lane state says `via: claude-bg`. Only how a cycle runs differs.
+- **One fresh session per cycle**, named `nl-<lane>-c<N>`, started with `claude --bg --name … --append-system-prompt <lane rules> --settings <json> -- "<prompt>"`. The settings pass `NIGHTLANE_LANE`, auto permission mode and no extra worktree isolation. A missing progress entry gets one nudge in the same session (`claude --resume <id> --bg`).
+- **State comes from `claude agents --json`** every few seconds: working → wait; done → read the `NIGHTLANE:` line (on a line of its own) from `claude logs <id>`; failed → usage limit? wait for the reset : retry as a fresh session (3 times, then stalled); waiting for input → an alert with `claude attach <id>`, and after `NIGHTLANE_BG_WAIT_GRACE` (600 s) the session is stopped and the cycle retried fresh; stopped or gone → retried fresh.
+- **Watching it:** `nightlane status`, `status --all` and the dashboard show `claude attach <id>` for the current session; Claude Code's agent view lists every cycle.
+- **Stopping it:** `nightlane stop` also runs `claude stop <id>`.
+- **Refused at start** (exit 2, nothing written) when `--agent` is not claude, `claude agents` is missing, or the folder is not trusted in Claude Code (`--worktree` trusts the new checkout for you).
+- `NIGHTLANE_CLAUDE_BIN` points at another `claude` executable (tests and `nightlane demo --backend claude-bg` use a fake one).
 
 ## Headless (no terminal)
 
@@ -45,6 +78,7 @@ The runner stays in the foreground and starts a fresh `claude -p --output-format
 - **Crashes:** after 3 failed agent runs in a row the lane is marked stalled. Running the same command again continues it from where it stopped.
 - **Runner watchdog:** if the runner process dies while the lane is live (a reboot, the OOM killer, a closed SSH session), the supervisor starts `nightlane headless <goal>` again after 2 quiet minutes, and the lane continues at the same cycle and deadline. A ctrl-c is respected: an interrupted lane is never restarted. Restarts count toward quarantine (more than 4 in 2 h), each one is logged as a `restart` event, and `NIGHTLANE_SUP_WATCHDOG=0` turns it off. The runner touches `<state>/<lane>.runner.hb` every few seconds, while an agent runs and also while it waits out a usage limit, sits paused or retries. A live pid therefore only counts with a fresh beat. A beat older than 2 × the grace on a pid that isn't an nightlane runner means the pid was reused after a reboot, so the lane is restarted. If the pid is still an nightlane runner, it is reported as *hung* (in the supervisor log and in `nightlane doctor`) and never restarted, so one lane can't end up with two agents. To have a supervisor after a reboot, install it as a service (below).
 - **Keeping the machine awake:** `caffeinate -i` on macOS, `systemd-inhibit --what=idle:sleep` on Linux when systemd is there, until the lane's deadline.
+- **When a tab's terminal is gone:** if the terminal program of a running tab lane (cmux, tmux or herdr) refuses connections or has no socket for 15 minutes, the supervisor stops that lane the way `nightlane stop` does and starts the same goal headless in the same checkout: it goes on from the same cycle, with the same deadline, cycle and agent limits, token cap and permission mode (and model, when the lane recorded one). You get one message: "cmux stopped answering at HH:MM; <goal> carries on headless (pid N)". It happens once per lane, never for a paused lane, and not when the terminal answers again before the 15 minutes are up. `[sup] fallback_after` (minutes, or `off`) changes the wait. cmux saying "Access denied" is different: cmux only talks to programs started inside one of its tabs, so a supervisor started elsewhere (launchd, a plain shell) cannot reach it. That never moves a lane; `supervisor status` and `doctor` say so and ask you to start the supervisor from a cmux tab.
 - **Control from any shell:** `NIGHTLANE_LANE=<lane> nightlane status|pause|unpause|stop`. The lane id (`headless-<goal>-<hash>`) is printed at start. `stop` also ends the running agent process.
 - **Hooks still apply:** the agent runs with `NIGHTLANE_LANE` set, so hooks wired in the repo still enforce the subagent cap. The Stop hook leaves the lane to the runner.
 - **Permissions:** `claude -p` can't answer permission prompts, so pick a `--permission-mode` you trust for that repo. `bypassPermissions` only belongs in a sandbox.
@@ -62,6 +96,8 @@ nightlane supervisor install-launchd     # macOS: writes ~/Library/LaunchAgents/
 ```
 
 Both only write the file and print the commands; nothing is enabled for you. The unit carries `PATH`, `NIGHTLANE_STATE_DIR` and `NIGHTLANE_CONFIG` from the shell you ran it in, so run it from the environment the lanes use. Sources: `systemd.service(5)`, `systemd.exec(5)` (`StandardOutput=append:`, systemd 240+), `systemd-inhibit(1)`, `loginctl(1)`.
+
+Under cmux, don't use a launchd or systemd supervisor: cmux refuses programs started outside its tabs, so it could not watch or recover tab lanes. Use `nightlane supervisor install-shell` instead: it starts the supervisor from the first cmux tab that opens.
 
 ### Codex CLI (`--agent codex`)
 

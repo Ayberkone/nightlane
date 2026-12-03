@@ -8,6 +8,8 @@
 - English "1 units open" → "1 unit open";
 - the overnight-prompt hint is neutral (no private ops notes, no cmux-only advice);
 - argparse progs say `nightlane report|start`, not `nightlane.py`."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import contextlib, io, os, sys, time, unittest
 from unittest import mock
 

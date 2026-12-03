@@ -1,0 +1,343 @@
+"""W43 U1: a baseline at lane start — what was already broken before the lane changed anything.
+
+When a lane starts (`nightlane start`, `nightlane headless`, and so `nightlane run`; never when it continues), nightlane
+runs the goal's `Verify-all:` command once on the lane's starting commit. It runs in the background, in a temporary
+`git worktree` checked out at that commit, so cycle 1 is not held up and the agent's edits can't leak into it. The
+result lands in `<state>/<lane>.baseline.json` and is copied into the lane state (`st['baseline']`) the first time
+someone reads it (`read`):
+
+    {"status": "done" | "timeout" | "error", "exit": 1, "duration": 312.4, "failed": ["tests.test_a.T.test_x"],
+     "tail": [...last 20 lines, only when no test id could be read...], "sha": "...", "cmd": "..."}
+
+Failing test ids are read from unittest (`FAIL: test_x (mod.Class)` / `ERROR: …`) and pytest (`FAILED path::test`,
+`ERROR path::test`) output. Settings: `baseline = off` (NIGHTLANE_BASELINE) or `--no-baseline` skip it;
+`baseline_timeout` (NIGHTLANE_BASELINE_TIMEOUT: minutes, or a duration like 30m / 1h; default 20 min). A goal with
+no Verify-all line gets nothing.
+"""
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+from nightlane import config, goalfile
+
+TIMEOUT_DEFAULT = 20 * 60
+OFF_WORDS = ('off', '0', 'false', 'no', 'none')
+TAIL_LINES = 20
+GIT_TIMEOUT = 120
+
+# unittest: "FAIL: test_x (tests.test_a.T)" (3.9/3.10) or "FAIL: test_x (tests.test_a.T.test_x)" (3.11+),
+# maybe followed by a subtest's " [label]" / " (key=value)"
+UNITTEST_RE = re.compile(r'^(FAIL|ERROR): (\S+) \(([^)\s]+)\)')
+# pytest's short summary: "FAILED tests/test_a.py::test_x - AssertionError" / "ERROR tests/test_b.py - ImportError"
+PYTEST_RE = re.compile(r'^(FAILED|ERROR) (\S+?)(?: - .*)?$')
+
+
+def parse_failures(output):
+    """The failing test ids in a test run's output, in order, without duplicates ([] when none can be read)."""
+    ids = []
+    for line in (output or '').splitlines():
+        line = line.rstrip()
+        m = UNITTEST_RE.match(line)
+        if m:
+            name, where = m.group(2), m.group(3)
+            tid = where if where.endswith('.' + name) else f'{where}.{name}'
+        else:
+            m = PYTEST_RE.match(line)
+            if not m or ('::' not in m.group(2) and not m.group(2).endswith('.py')):
+                continue
+            tid = m.group(2)
+        if tid not in ids:
+            ids.append(tid)
+    return ids
+
+
+def summarize(output, rc):
+    """{'failed': [...], 'tail': [...]} for one run: the tail only when it failed and no test id could be read."""
+    failed = parse_failures(output) if rc != 0 else []
+    tail = output.rstrip().splitlines()[-TAIL_LINES:] if rc != 0 and not failed else []
+    return {'failed': failed, 'tail': tail}
+
+
+def enabled(no_flag=False):
+    """False when `--no-baseline` was given or config `baseline = off`."""
+    return not no_flag and (config.get('NIGHTLANE_BASELINE') or 'on').strip().lower() not in OFF_WORDS
+
+
+def timeout_secs():
+    """config `baseline_timeout`: a bare number is minutes, else a duration (30m, 1h); default 20 minutes."""
+    v = (config.get('NIGHTLANE_BASELINE_TIMEOUT') or '').strip()
+    if re.fullmatch(r'\d+(\.\d+)?', v):
+        return max(60, int(float(v) * 60))
+    m = re.fullmatch(r'\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*', v, re.I)
+    if v and m and (m.group(1) or m.group(2)):
+        return max(60, int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60)
+    return TIMEOUT_DEFAULT
+
+
+def verify_all(goal):
+    text = goalfile.read_text(goal) if goal else None
+    m = goalfile.VERIFY_ALL_RE.search(text or '')
+    return m.group(1).strip() if m else None
+
+
+def result_path(state_dir, lane):
+    return os.path.join(state_dir, f'{lane}.baseline.json')
+
+
+def _write(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(obj, f, indent=1)
+    os.replace(tmp, path)
+
+
+def _git(repo, *args):
+    try:
+        r = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=GIT_TIMEOUT,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)
+    return r.returncode == 0, (r.stdout if r.returncode == 0 else r.stderr).strip()
+
+
+def _run_cmd(cmd, cwd, timeout):
+    """(exit code or None on timeout, combined output). The command and its children are killed on timeout."""
+    with tempfile.TemporaryFile(mode='w+') as out:
+        from nightlane import worktree
+        p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, env=worktree.dep_env(cwd),
+                             stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            rc = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                p.kill()
+            p.wait()
+            rc = None
+        out.seek(0)
+        return rc, out.read()
+
+
+def run(out_path, cmd, repo, sha, cwd, timeout):
+    """Run `cmd` on commit `sha` of `repo` (a temporary detached worktree; in `cwd` itself when there is no repo)
+    and write the result to `out_path`. Synchronous: the lane calls it in a background process (see `begin`)."""
+    res = {'cmd': cmd, 'sha': sha, 'started': int(time.time())}
+    wt = None
+    where = cwd
+    if repo and sha:
+        wt = tempfile.mkdtemp(prefix='nightlane-baseline-')
+        os.rmdir(wt)  # git worktree add wants to create it
+        ok, why = _git(repo, 'worktree', 'add', '--detach', '-q', wt, sha)
+        if not ok:
+            res.update(status='error', error=f'could not check out the starting commit: {why}')
+            _write(out_path, res)
+            return res
+        from nightlane import worktree
+        deps = worktree.bring_deps(repo, wt)  # W64: the base's tests need the same node_modules / venv as the lane
+        said = worktree.describe_deps(deps)
+        if said:
+            res['deps'] = said
+        rel = os.path.relpath(cwd, repo) if cwd else '.'
+        where = os.path.join(wt, rel) if not rel.startswith('..') else wt
+    t0 = time.monotonic()
+    try:
+        rc, output = _run_cmd(cmd, where, timeout)
+    except OSError as e:
+        rc, output = -1, str(e)
+    res['duration'] = round(time.monotonic() - t0, 1)
+    if rc is None:
+        res.update(status='timeout', exit=None, failed=[], tail=output.rstrip().splitlines()[-TAIL_LINES:])
+    else:
+        res.update(status='done', exit=rc, **summarize(output, rc))
+    res['finished'] = int(time.time())
+    if wt:
+        _git(repo, 'worktree', 'remove', '--force', wt)
+        shutil.rmtree(wt, ignore_errors=True)
+        _git(repo, 'worktree', 'prune')
+    _write(out_path, res)
+    return res
+
+
+def main(argv):
+    """The background process: one JSON argument with run()'s keyword arguments."""
+    kw = json.loads(argv[0])
+    run(**kw)
+    return 0
+
+
+def spawn(job, state_dir, lane):
+    """Start `main(job)` detached (own session, survives the shell); its stray output goes to <lane>.baseline.log.
+    It runs with the state dir as cwd and this nightlane on sys.path, so a temp worktree of the nightlane repo
+    itself can't shadow the package."""
+    os.makedirs(state_dir, exist_ok=True)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ('import sys; sys.path.insert(0, sys.argv[1]); from nightlane import baseline; '
+            'sys.exit(baseline.main(sys.argv[2:]))')
+    with open(os.path.join(state_dir, f'{lane}.baseline.log'), 'a') as log:
+        p = subprocess.Popen([sys.executable, '-c', code, root, json.dumps(job)], cwd=state_dir, stdout=log,
+                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    return p.pid
+
+
+def begin(st, lane, state_dir, no_flag=False, spawner=None):
+    """At a lane's first start: launch the baseline run in the background and note it in `st` (the caller saves).
+    Returns a line to print, or '' when nothing was started (off, no Verify-all, or already known)."""
+    if st.get('baseline') or not enabled(no_flag):
+        return ''
+    cmd = verify_all(st.get('goal'))
+    if not cmd:
+        return ''
+    out = result_path(state_dir, lane)
+    try:
+        os.remove(out)  # a result left from an earlier lane with this id is not this lane's
+    except OSError:
+        pass
+    timeout = timeout_secs()
+    job = {'out_path': out, 'cmd': cmd, 'repo': st.get('repo'), 'sha': st.get('start_sha'),
+           'cwd': st.get('cwd') or os.getcwd(), 'timeout': timeout}
+    try:
+        pid = (spawner or spawn)(job, state_dir, lane)
+    except OSError as e:
+        st['baseline'] = {'status': 'error', 'error': str(e), 'cmd': cmd}
+        return f'note: could not start the baseline test run: {e}'
+    st['baseline'] = {'status': 'running', 'cmd': cmd, 'sha': st.get('start_sha'), 'pid': pid,
+                      'started': int(time.time()), 'timeout': timeout}
+    return (f'baseline: running `{cmd}` once on the starting commit in the background (up to {timeout // 60} min), '
+            f'to learn which tests already fail and how long it takes')
+
+
+def read(st, lane, state_dir):
+    """The baseline for this lane (dict) or None. A finished background run is copied into `st` (the caller saves);
+    returns True as the second value when `st` changed."""
+    b = st.get('baseline')
+    if not isinstance(b, dict):
+        return None, False
+    if b.get('status') != 'running':
+        return b, False
+    try:
+        with open(result_path(state_dir, lane)) as f:
+            res = json.load(f)
+    except (OSError, ValueError):
+        return b, False
+    if not isinstance(res, dict) or res.get('sha') != b.get('sha'):
+        return b, False
+    st['baseline'] = res
+    return res, True
+
+
+# --- W43 U2: what the cycle prompt and the report say about it ---
+
+SHOW_IDS = 10
+TOOL_TIMEOUT_MIN = 10  # Bash's own ceiling is 600000 ms
+RECORD = ('After running Verify-all, write `Verify-all: passed` or `Verify-all: failed <test ids>` in the '
+          'progress Evidence line.')
+
+
+def _ids_text(ids, limit=SHOW_IDS):
+    more = len(ids) - limit
+    return ', '.join(ids[:limit]) + (f' and {more} more' if more > 0 else '')
+
+
+def prompt_text(b):
+    """The cycle prompt's sentences about the baseline `b` ('' when there is none)."""
+    if not isinstance(b, dict):
+        return ''
+    out = []
+    dur = b.get('duration') or 0
+    if b.get('status') == 'done':
+        if dur >= 60:
+            n = max(1, int(round(dur / 60)))
+            if 2 * n <= TOOL_TIMEOUT_MIN:
+                out.append(f'Verify-all takes about {n} min: give it a timeout of at least {2 * n} min '
+                           f'(e.g. Bash timeout 600000).')
+            else:
+                out.append(f'Verify-all takes about {n} min, longer than a {TOOL_TIMEOUT_MIN}-minute tool timeout: '
+                           f'run it in the background and wait for it inside this cycle.')
+        failed = [str(x) for x in b.get('failed') or []]
+        if failed:
+            out.append(f'These tests already failed before this lane started: {_ids_text(failed)}. '
+                       f"Don't fix or ask about them unless a unit says so; your goal is no NEW failures.")
+        elif b.get('exit') not in (0, None):
+            out.append(f"Verify-all already failed before this lane started (exit {b.get('exit')}). "
+                       f"Don't fix or ask about that unless a unit says so; your goal is no NEW failures.")
+    elif b.get('status') == 'timeout':
+        out.append(f'Verify-all did not finish within {max(1, int(round(dur / 60)))} min when this lane started: '
+                   f'run it in the background and wait for it inside this cycle.')
+    out.append(RECORD)
+    return ' '.join(out)
+
+
+# "Verify-all: passed", "Verify-all → Ran 12 tests …, OK", "Verify-all = failed a.b.test_c" (not "run Verify-all")
+RESULT_RE = re.compile(r'Verify-all\s*(?::|→|->|=)\s*', re.I)
+NO_FAIL_RE = re.compile(r'\b(?:0|no) (?:failed|failures?|errors?)\b|\bfailures=0\b|\berrors=0\b', re.I)
+FAIL_RE = re.compile(r'\bfail(?:ed|ures?|s)?\b|\berrors?\b', re.I)
+PASS_RE = re.compile(r'\bOK\b|\bpass(?:ed|es)?\b|\bgreen\b|\bexit 0\b', re.I)
+ID_RE = re.compile(r'[\w./-]+::[\w:\[\].-]+|[\w./-]+\.py\b|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+')
+
+
+def _verdict(rest):
+    """[] passed, [ids] failed ('?' when no id is readable), None when `rest` is not a result."""
+    if not rest or rest.startswith('`'):
+        return None
+    clean = NO_FAIL_RE.sub('', rest)
+    if FAIL_RE.search(clean):
+        ids = []
+        for m in ID_RE.finditer(clean):
+            tid = m.group(0).rstrip('.')
+            if 'test' in tid.lower() and tid not in ids:
+                ids.append(tid)
+        return ids or ['?']
+    if PASS_RE.search(rest):
+        return []
+    return None
+
+
+def last_verify_text(text):
+    """The newest Verify-all result the agent wrote: [] passed, [failing ids] ('?' = ids unknown), None = none."""
+    for line in reversed((text or '').splitlines()):
+        hits = list(RESULT_RE.finditer(line))
+        for m in reversed(hits):
+            nxt = hits[hits.index(m) + 1].start() if m is not hits[-1] else len(line)
+            v = _verdict(line[m.end():nxt].strip())
+            if v is not None:
+                return v
+    return None
+
+
+def last_verify(progress):
+    try:
+        with open(progress, encoding='utf-8', errors='replace') as f:
+            return last_verify_text(f.read())
+    except (OSError, TypeError):
+        return None
+
+
+def _same(a, b):
+    """One test named two ways: `test_a.A.test_x` (discovered from tests/) is `tests.test_a.A.test_x`."""
+    if a == b:
+        return True
+    short, long_ = sorted((a, b), key=len)
+    return any(long_.endswith(sep + short) for sep in ('.', '/'))
+
+
+def tests_status(b, last):
+    """(report word key, args) for a lane with baseline `b` and newest recorded Verify-all `last`; None: no baseline."""
+    if not isinstance(b, dict):
+        return None
+    if last is None:
+        return 'tests_notrun', {}
+    if '?' in last:
+        return 'tests_failed', {}
+    before = [str(x) for x in b.get('failed') or []]
+    new = [x for x in last if not any(_same(x, y) for y in before)]
+    if new:
+        return 'tests_new', {'ids': _ids_text(new)}
+    return ('tests_ok', {'n': len(before)}) if before else ('tests_clean', {})

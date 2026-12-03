@@ -1,5 +1,8 @@
 """U43: docs/launch/night_stats.py reads a temp copy of a state dir and prints aggregate, redacted numbers;
 docs/launch/blog-nights.md is a marked draft built from them."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
+import _names  # noqa: E402
 import datetime as dt
 import json
 import os
@@ -167,7 +170,7 @@ class NightStats(unittest.TestCase):
     def test_script_is_stdlib_and_private(self):
         src = _read(SCRIPT)
         self.assertNotIn('/Users/', src)
-        self.assertNotIn('private-client', src.lower())
+        self.assertNotRegex(src.lower(), _names.PRIVATE_RE)
         self.assertIn('copytree', src)
         self.assertFalse(os.path.exists(os.path.join(ROOT, 'docs', 'launch', '__pycache__')))
 
@@ -181,7 +184,7 @@ class BlogDraft(unittest.TestCase):
         self.assertIn('VERIFIED', text)
         for bad in ('/Users/', '/home/', 'NIGHTLANE-'):
             self.assertNotIn(bad, text)
-        self.assertNotRegex(text.lower(), r'private-client')
+        self.assertNotRegex(text.lower(), _names.PRIVATE_RE)
         self.assertNotRegex(text, r'[0-9A-F]{8}-[0-9A-F]{4}-')   # no lane/session ids
 
     def test_listed_in_the_launch_readme(self):

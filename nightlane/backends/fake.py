@@ -6,12 +6,13 @@ class FakeBackend(Backend):
     name = 'fake'
     snap_wait = 0
 
-    def __init__(self, screens=None, ready=None, tabs=None, refuse=()):
+    def __init__(self, screens=None, ready=None, tabs=None, refuse=(), agents=None):
         self.calls = []
         self.screens = dict(screens or {})  # target → str, or a list consumed one per read
         self.ready = dict(ready or {})      # target → 'idle' | 'busy' | 'input' | None
         self.tabs = tabs                    # None = cannot tell; else a set of live targets
         self.refuse = set(refuse)           # method names that return False (cmux refuses over a draft)
+        self.agents = dict(agents or {})    # target → 'agent' | 'shell' | 'gone' (W116); missing = None
 
     def _rec(self, method, *args):
         self.calls.append((method, *args))
@@ -42,17 +43,23 @@ class FakeBackend(Backend):
     def tab_exists(self, target):
         return None if self.tabs is None else target in self.tabs
 
-    def new_tab(self, cwd=None, command=None, name=None):
+    def agent_state(self, target):
+        return self.agents.get(target)
+
+    def new_tab(self, cwd=None, command=None, name=None, description=None):
         self._rec('new_tab', cwd, command, name)
         return f'fake:{len(self.calls)}'
 
-    def set_status(self, workspace, text, icon=None, color=None, progress=None, label=None):
+    def close_tab(self, target, workspace=None):
+        return self._rec('close_tab', target, workspace)
+
+    def set_status(self, workspace, text, icon=None, color=None, progress=None, label=None, target=None):
         return self._rec('set_status', workspace, text, icon, color, progress, label)
 
-    def clear_status(self, workspace):
+    def clear_status(self, workspace, target=None):
         return self._rec('clear_status', workspace)
 
-    def log_line(self, workspace, text, level='info'):
+    def log_line(self, workspace, text, level='info', target=None):
         return self._rec('log_line', workspace, text, level)
 
     def sent(self):

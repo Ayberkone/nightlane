@@ -1,31 +1,41 @@
 # X / Bluesky thread draft
 
-1/
-Run coding agents overnight. Wake up to commits, not claims.
+<!-- facts: docs/launch/facts.md -->
+Draft for the owner, nothing posted. Every number is from [`facts.md`](facts.md). One post per block below, each under 280 characters (`tests/test_launch_copy_u3.py`). Attach `docs/assets/demo.gif` to the first post. No post numbers: a reply chain reads as a thread on its own.
 
-nightlane drives Claude Code through a goal file while you sleep, and in the morning tells you what git can prove got done, separately from what the agent only claims.
+## Posts
+
+The agent ticked 2 of 2 tasks and said "done".
+
+Git could prove 1, and that 1 was an empty commit.
+
+nightlane checks what any agent did. Small test repo, real output.
 
 [GIF: docs/assets/demo.gif]
 
-2/
-The problem isn't the model's coding. It's that "✅ all done" sometimes has no commit behind it, and that a long run dies at 2 am to a usage limit, a stalled tab or a sleeping laptop.
+---
 
-3/
-So a tick only counts with a `done: <sha>` that git confirms.
-VERIFIED (git) vs CLAIMED (progress file), in the morning report, on the dashboard, and in `nightlane verify` for agents you ran some other way (exit 1 = something is only claimed, so it works in CI).
+`nightlane verify GOAL.md` reads the task list and git. Each ticked task is VERIFIED (a real commit) or only CLAIMED. It flags empty commits, a commit reused for two tasks, and a sha that is not on your branch.
 
-4/
-Overnight it:
-• waits out usage limits (parses the reset time, adds jitter)
-• resumes stalled lanes, quarantines flappers
-• stops no-progress loops
-• handles sleep
-• collects BLOCKED(owner) questions in a needs-you inbox
+---
 
-5/
-Works with herdr, tmux, cmux, or headless (`claude -p` per cycle: Linux, CI, cron). Claude Code plugin included. Python 3.9+ stdlib, no deps, MIT.
+The GitHub Action runs the same check on every PR. No dependencies, no install step, Linux and macOS runners.
 
-30-second demo, no API key:
+Works on agents nightlane didn't run.
+
+---
+
+It can also run Claude Code overnight, one small task per cycle. A tick whose tests fail is rejected and goes back to the agent. Usage limits, a stuck tab or a sleeping laptop don't end the night.
+
+---
+
+My own use so far: 80 lanes, 458 cycles, 105.9 hours unattended. Most of what broke wasn't the model: 38 times the resume prompt never reached the terminal (23 recovered on their own), and the laptop slept 26 times.
+
+---
+
+Try it in about 10 s, no API key: a fake agent runs a night on a toy repo.
+
 pipx install nightlane && nightlane demo
 
+Python 3.9+, MIT, a personal project.
 https://github.com/Ayberkone/nightlane

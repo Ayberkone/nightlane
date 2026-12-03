@@ -1,0 +1,62 @@
+"""The suite must pass inside a running lane too (proof lane Ask, 29 Nov): with NIGHTLANE_LANE or NIGHTLANE_HEADLESS
+set, commands under test acted on the real lane and 142 tests failed. tests/_fsutil clears every NIGHTLANE_* variable
+except NIGHTLANE_TEST_* when imported; this module sorts first, so discovery imports it before any other test module."""
+import os
+import subprocess
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import _fsutil  # noqa: E402,F401
+
+
+class CleanEnv(unittest.TestCase):
+    def test_lane_vars_are_cleared(self):
+        self.assertEqual([k for k in os.environ if k.startswith('NIGHTLANE_') and not k.startswith('NIGHTLANE_TEST_')
+                          and k not in _fsutil.SUITE_VARS], [])
+
+    def test_the_suite_never_touches_the_real_home(self):
+        real = os.path.expanduser('~/.nightlane')
+        for k in _fsutil.SANDBOX_VARS:
+            self.assertTrue(os.environ[k].startswith(_fsutil.SANDBOX), k)
+            self.assertFalse(os.environ[k].startswith(real), k)
+
+    def test_import_clears_all_but_the_suites_own_settings(self):
+        env = dict(os.environ, NIGHTLANE_LANE='L1', NIGHTLANE_HEADLESS='1', NIGHTLANE_STATE_DIR='/nope',
+                   NIGHTLANE_TEST_TIME_LIMIT='90')
+        code = ('import os, sys; sys.path.insert(0, %r); import _fsutil; '
+                'print(sorted(k for k in os.environ if k.startswith("NIGHTLANE_") and k not in _fsutil.SUITE_VARS), '
+                'os.environ["NIGHTLANE_STATE_DIR"].startswith(_fsutil.SANDBOX))' % HERE)
+        out = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.strip(), "['NIGHTLANE_TEST_TIME_LIMIT'] True")
+
+    def test_every_test_module_loads_the_sandbox_before_nightlane(self):
+        """30 Nov: a lane ran `-p 'test_*cmux_notify*.py'` alone; that module never imported _fsutil, so its
+        supervisor.alert() test wrote `ALERT owner:x:1` to the real ~/.nightlane supervisor log 5 times (and the
+        alert path sends Telegram). A lane often runs one module on its own, so each must load the sandbox itself,
+        before anything from nightlane (supervisor.py fixes its paths at import)."""
+        bad = []
+        for name in sorted(os.listdir(HERE)):
+            if not (name.startswith('test_') and name.endswith('.py')):
+                continue
+            with open(os.path.join(HERE, name)) as f:
+                src = f.read()
+            sandbox = src.find('import _fsutil') if 'import _fsutil' in src else src.find('from _fsutil import')
+            first = min([i for i in (src.find('from nightlane'), src.find('import nightlane')) if i >= 0] or [len(src)])
+            if sandbox < 0 or sandbox > first:
+                bad.append(name)
+        self.assertEqual(bad, [], 'import _fsutil before nightlane in these test modules')
+
+    def test_a_module_run_on_its_own_stays_in_the_sandbox(self):
+        real_log = os.path.expanduser('~/.nightlane/state/supervisor/log')
+        before = os.path.getsize(real_log) if os.path.exists(real_log) else None
+        env = {k: v for k, v in os.environ.items() if not k.startswith('NIGHTLANE_')}
+        subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', HERE, '-p', 'test_cmux_notify.py'],
+                       env=env, capture_output=True, text=True, cwd=os.path.dirname(HERE))
+        after = os.path.getsize(real_log) if os.path.exists(real_log) else None
+        self.assertEqual(before, after, 'a single test module wrote to the real supervisor log')
+
+
+if __name__ == '__main__':
+    unittest.main()

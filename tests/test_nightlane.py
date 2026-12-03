@@ -274,7 +274,7 @@ class SpawnScript(unittest.TestCase):
         os.chmod(self.cmux, 0o755)
         self.lands = os.path.join(self.tmp, 'lands')
         self.env = dict(os.environ, NIGHTLANE_STATE_DIR=self.tmp, CMUX_SURFACE_ID='SURF-TEST', NIGHTLANE_NO_NOTIFY='1',
-                        NIGHTLANE_NO_CAFFEINATE='1', CMUX_BUNDLED_CLI_PATH=self.cmux, FAKE_CMUX_LOG=self.cmux_log,
+                        NIGHTLANE_NO_CAFFEINATE='1', NIGHTLANE_SUP_NO_DAEMON='1', CMUX_BUNDLED_CLI_PATH=self.cmux, FAKE_CMUX_LOG=self.cmux_log,
                         FAKE_CMUX_LANDS=self.lands, FAKE_PY=sys.executable, FAKE_HOOK=HOOK,
                         NIGHTLANE_CLEAR_DELAY='0', NIGHTLANE_PASTE_DELAY='0', NIGHTLANE_ACK_WAIT='0.3',
                         NIGHTLANE_STALL_WAIT='0.3', NIGHTLANE_STALL_RETRIES='2')

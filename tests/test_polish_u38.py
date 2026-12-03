@@ -1,5 +1,7 @@
 """v3 U38: plan slugs cut at a word boundary without stop-words, the dashboard/report words folded into
 i18n.STRINGS, and `doctor` warning about a live lane whose goal file git doesn't track."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import os, re, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,10 +41,8 @@ class Folded(unittest.TestCase):
         self.assertIn('verified', report.WORDS['en'])
 
     def test_dashboard_tables_come_from_strings(self):
-        self.assertEqual(dp.STATE['running'], ('bolt', 'Çalışıyor', 'Running', 'run', 'run'))
-        self.assertEqual(dp.KIND['unverified'][1:3], ('Kanıtsız işaret', 'Ticked without proof'))
         self.assertEqual(dp.EVENT['finish'][2], 'finished')
-        for table, pre in ((dp.STATE, 'dash.state.'), (dp.KIND, 'dash.kind.'), (dp.EVENT, 'dash.event.')):
+        for table, pre in ((dp.LIVE_STATE, 'dash.v3.st.'), (dp.EVENT, 'dash.event.')):
             for k in table:
                 self.assertIn(pre + k, i18n.STRINGS['en'])
                 self.assertIn(pre + k, i18n.STRINGS['tr'])

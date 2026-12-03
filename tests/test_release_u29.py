@@ -8,6 +8,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from _fsutil import _r  # noqa: E402
+import _names  # noqa: E402
 from nightlane import __version__  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -48,11 +49,18 @@ class Changelog(unittest.TestCase):
 
     def test_top_section_is_this_version(self):
         base = re.match(r'\d+\.\d+\.\d+', __version__).group(0)
-        first = re.search(r'^## (.+)$', self.text, re.M).group(1)
-        self.assertTrue(first.startswith(f'v{base}'), first)
+        heads = re.findall(r'^## (.+)$', self.text, re.M)
+        if heads[0] == 'Unreleased':
+            # RELEASING.md: between releases the version is the NEXT one with .dev0, newer than the last release
+            self.assertRegex(__version__, r'\.dev\d+$')
+            last = re.match(r'v(\d+)\.(\d+)\.(\d+)', heads[1])
+            self.assertTrue(last, heads[1])
+            self.assertGreater(tuple(int(x) for x in base.split('.')), tuple(int(x) for x in last.groups()))
+        else:  # a release commit: the top section is this version
+            self.assertTrue(heads[0].startswith(f'v{base}'), heads[0])
 
     def test_public_safe(self):
-        self.assertNotRegex(self.text, r'(?i)private-client|/Users/|/home/\w')
+        self.assertNotRegex(self.text, '(?i)' + _names.PRIVATE_RE + r'|/Users/|/home/\w')
 
     def test_no_sha_references(self):
         # done: <sha> ticks point at this branch's history; a squashed public history would orphan them.

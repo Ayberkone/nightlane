@@ -4,11 +4,14 @@ Read-only: it never writes settings, state or the queue, never starts the superv
 Each check is one line, `ok` / `warn` / `fail`, plus a fix hint when it is not ok. Exit code 1 when any check
 fails, so `nightlane doctor && nightlane run …` is a safe one-liner. `--json` prints the same as a list.
 
-Checks: python, git (and whether the project is a repo), the agent CLI (`claude`, or `NIGHTLANE_AGENT_CMD`) and the
-other agent CLIs found, the backend `nightlane run` would pick, the config file, the state dir, the hooks wired in
-Claude Code's settings (reusing `init.wired`) including hook commands whose program is gone, the notifier, the
-supervisor (running, heartbeat age, lanes that need it), headless lanes whose `runner_pid` is dead, and live lanes
-whose goal file git doesn't track (U38).
+Checks: python, the CLI on PATH (W21), git (and whether the project is a repo), the agent CLI (`claude`, or
+`NIGHTLANE_AGENT_CMD`) and the other agent CLIs found, whether claude is logged in (the same check the one-command
+start stops on), the backend `nightlane run` would pick, the config file, the
+state dir, the hooks wired in Claude Code's settings (reusing `init.wired`) including hook commands whose program is
+gone, whether Claude Code trusts the folder (W15), the notifier, the supervisor (running, heartbeat age, lanes that
+need it), a manager tab when lanes are live (W39), queued chains that can never start (W142), headless lanes whose `runner_pid` is dead, live lanes whose goal file git doesn't track (U38), and
+`recovery:` ready or what a crash/reboot recovery would miss (W122). Before any lane
+exists, the lane-only checks (supervisor … worktrees) collapse into one `no lanes yet` line.
 """
 import argparse
 import json
@@ -18,6 +21,8 @@ import shutil
 import subprocess
 import sys
 import time
+
+from nightlane.cli import DOCS_URL
 
 OK, WARN, FAIL = 'ok', 'warn', 'fail'
 MARK = {OK: '✓', WARN: '!', FAIL: '✗'}
@@ -59,6 +64,21 @@ def agent_words():
         return [config.get('NIGHTLANE_AGENT_CMD') or 'claude']
 
 
+def c_cli(which=shutil.which, home=None):
+    """W21: after `pipx install`, `nightlane` isn't found when ~/.local/bin is not on PATH."""
+    exe = which('nightlane')
+    if exe:
+        return check('cli', OK, f'nightlane → {exe}')
+    pipx_bin = os.path.join(home or os.path.expanduser('~'), '.local', 'bin', 'nightlane')
+    if os.path.exists(pipx_bin):
+        return check('cli', WARN, f'nightlane is installed ({pipx_bin}) but that folder is not on PATH',
+                     'run `pipx ensurepath`, then open a new terminal')
+    if 'pipx' in sys.prefix:
+        return check('cli', WARN, 'nightlane is not on PATH', 'run `pipx ensurepath`, then open a new terminal')
+    return check('cli', OK, f'not on PATH; running from {os.path.dirname(os.path.dirname(os.path.abspath(__file__)))}'
+                 ' (hooks call it by its full path)')
+
+
 def c_agent(which=shutil.which):
     words = agent_words()
     exe = words[0]
@@ -75,7 +95,24 @@ def c_agent(which=shutil.which):
     return check('agent', OK, f'{" ".join(words)} → {path}{extra}')
 
 
-def c_backend(env=None, which=shutil.which):
+def c_login(env=None, which=shutil.which):
+    """fix-first-run U2: the same login check the one-command start stops on (`preflight.logged_in`), so doctor never
+    approves a claude that would stop at its login screen. Nothing to say when the agent is not claude or not
+    installed (the agent line already says so)."""
+    from nightlane import preflight
+    exe = agent_words()[0]
+    if os.path.basename(exe) != 'claude' or not (which(exe) or (os.path.isabs(exe) and os.access(exe, os.X_OK))):
+        return []
+    if preflight.logged_in(env):
+        return check('login', OK, 'claude is logged in')
+    return check('login', FAIL, 'claude is installed but not logged in — run: claude',
+                 'type /login in it (or set ANTHROPIC_API_KEY)')
+
+
+LANE_ONLY = ('supervisor', 'manager', 'headless', 'safety', 'goals', 'worktrees', 'recovery', 'queue')
+
+
+def c_backend(env=None, which=shutil.which, ping=None):
     from nightlane import run
     env = os.environ if env is None else env
     try:
@@ -87,6 +124,11 @@ def c_backend(env=None, which=shutil.which):
     if name == 'headless':
         return check('backend', OK, f'headless ({where}): `nightlane run` starts a detached runner '
                                     '(`--backend tmux` opens a tmux session instead)', None)
+    if name == 'claude-bg':
+        if c_claude_bg(which):
+            return check('backend', OK, f'claude-bg ({where}, experimental): each cycle is a `claude --bg` session')
+        return check('backend', FAIL, f'claude-bg selected ({where}) but this Claude Code has no background '
+                                      'sessions', 'update Claude Code, or use --backend headless')
     if not which(name):
         return check('backend', FAIL, f'{name} selected ({where}) but `{name}` is not on PATH',
                      f'install {name}, or set NIGHTLANE_BACKEND / pass `--backend headless`')
@@ -96,7 +138,28 @@ def c_backend(env=None, which=shutil.which):
         if sock and not os.path.exists(sock):
             return check('backend', WARN, f'herdr ({where}) but its socket {sock} does not exist',
                          'start herdr first, or set HERDR_SOCKET_PATH')
+    # U3: the program is there, but does it answer? (a dead cmux was once taken for "a draft or dialog").
+    # tmux outside tmux needs no server yet: `nightlane run --backend tmux` starts one.
+    if name in ('cmux', 'herdr') or here == 'tmux':
+        why = (ping or _ping)(name)
+        if why:
+            return check('backend', FAIL, f'{name} is not answering ({why})',
+                         f'restart {name}, or use --backend headless')
     return check('backend', OK, f'{name} ({where})')
+
+
+def c_claude_bg(which=shutil.which, available=None):
+    """fix-claude-bg U2: shown only when this Claude Code has background sessions (`claude agents` answers)."""
+    from nightlane.backends import claude_bg
+    if not which(claude_bg.exe()) or not (available or claude_bg.available)():
+        return []
+    return check('claude-bg', OK, 'Claude Code background sessions found: `--backend claude-bg` (experimental) runs '
+                                  'each cycle as `claude --bg`; watch one with `claude attach <id>`')
+
+
+def _ping(name):
+    from nightlane import backends
+    return backends.get(name).ping()
 
 
 def c_config():
@@ -109,7 +172,7 @@ def c_config():
             config._loads(f.read())
     except Exception as e:
         return check('config', FAIL, f'{path} does not parse: {e}',
-                     'fix the file (see examples/config.toml); until then it is ignored')
+                     f'fix the file (example: {DOCS_URL}examples/config.toml); until then it is ignored')
     return check('config', OK, path)
 
 
@@ -197,8 +260,10 @@ def c_hooks(cwd, which=shutil.which):
         out.append(check('hooks', status, f'missing: {", ".join(missing)}',
                          f'run `nightlane init {shlex.quote(cwd)}`: it adds only the missing ones'))
     if stale:
-        out.append(check('hooks', FAIL, f'hook program not found: {", ".join(stale)} (moved or uninstalled?)',
-                         'remove the stale nightlane entries from settings.json, then run `nightlane init` again'))
+        fix = ('`nightlane` is not on PATH: run `pipx ensurepath` and open a new terminal, or rerun `nightlane init` '
+               'so the hooks call it by its full path' if stale == ['nightlane'] else
+               'remove the stale nightlane entries from settings.json, then run `nightlane init` again')
+        out.append(check('hooks', FAIL, f'hook program not found: {", ".join(stale)} (moved or uninstalled?)', fix))
     return out
 
 
@@ -265,14 +330,39 @@ def c_supervisor(now=None):
         if needed:
             return check('supervisor', FAIL, 'lanes need watching but no supervisor is running',
                          'run `nightlane supervisor ensure` (the UserPromptSubmit hook normally starts it), or '
-                         '`nightlane supervisor install-launchd` (macOS) / `install-systemd` (Linux) to keep one always running')
+                         + ('`nightlane supervisor install-shell` so every new cmux tab starts one'
+                            if supervisor.under_cmux() else
+                            '`nightlane supervisor install-launchd` (macOS) / `install-systemd` (Linux) to keep one '
+                            'always running'))
         return check('supervisor', OK, 'not running (nothing to watch; the hooks start it when a lane needs it)')
     stale = 3 * supervisor.INTERVAL + 60
     if age is None or age > stale:
         when = 'never' if age is None else f'{int(age // 60)} min ago'
         return check('supervisor', WARN, f'pid {pid} holds the lock but its last heartbeat was {when}',
                      f'look at {supervisor.LOG}; if it is hung: kill {pid} && nightlane supervisor ensure')
+    old = supervisor.old_code()
+    if old:
+        return check('supervisor', WARN, old, 'run `nightlane supervisor ensure` (it stops the old one and starts the new code)')
+    bad = supervisor.failing() + supervisor.reach_lines()
+    if bad:
+        refused = any(isinstance(r, dict) and r.get('state') == 'refused' for r in (hb.get('backends') or {}).values())
+        cause = service_cause() if refused else None  # W126 U2: name what started it outside cmux
+        if cause:
+            return check('supervisor', WARN, '; '.join(bad + [cause[0]]),
+                         f'{cause[1]}; the details are in {supervisor.LOG}')
+        return check('supervisor', WARN, '; '.join(bad), f'the details are in {supervisor.LOG}')
     return check('supervisor', OK, f'running (pid {pid}, heartbeat {int(age)} s ago)')
+
+
+def c_manager():
+    """W39 U3: a live lane with no manager tab reports only to the owner. A warning, never a failure."""
+    from nightlane import supervisor
+    from nightlane.i18n import t
+    if supervisor.manager_missing():
+        return check('manager', WARN, t('sup.no_manager'), t('sup.no_manager_fix'))
+    mgr = supervisor.jload(supervisor.QUEUE, {}).get('manager_surface')
+    return check('manager', OK, f'manager tab {mgr}: finished lanes report there' if mgr
+                 else 'no manager tab (no live lanes need one)')
 
 
 def c_headless():
@@ -299,6 +389,87 @@ def c_headless():
                      f'look at <state>/{hung[0]}.runner.log; if it is stuck: NIGHTLANE_LANE={hung[0]} nightlane stop, '
                      'then rerun the goal')
     return check('headless', OK, f'{n} live headless lane(s), runners alive' if n else 'no live headless lanes')
+
+
+def login_service(platform=None, env=None):
+    """W122: the file that starts the supervisor at login (launchd plist / systemd user unit), or None when this
+    platform has neither. Exists or not is the check; doctor never loads it."""
+    from nightlane import supervisor
+    platform = platform or sys.platform
+    env = os.environ if env is None else env
+    if platform == 'darwin':
+        d = env.get('NIGHTLANE_LAUNCHD_DIR') or os.path.expanduser('~/Library/LaunchAgents')
+        return os.path.join(d, f'{supervisor.LAUNCHD_LABEL}.plist'), 'install-launchd'
+    if platform.startswith('linux'):
+        base = env.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')
+        d = env.get('NIGHTLANE_SYSTEMD_DIR') or os.path.join(base, 'systemd', 'user')
+        return os.path.join(d, supervisor.SYSTEMD_UNIT), 'install-systemd'
+    return None
+
+
+def service_cause(platform=None, env=None):
+    """W126 U2: (detail, fix) naming the launchd job's plist as what starts a supervisor outside cmux (which cmux
+    refuses), with the line that takes it out; None when there is no such plist (or not on macOS)."""
+    from nightlane import supervisor
+    platform = platform or sys.platform
+    svc = login_service(platform, env)
+    if platform != 'darwin' or not svc or not os.path.exists(svc[0]):
+        return None
+    return (f'the launchd job {supervisor.LAUNCHD_LABEL} ({svc[0]}) starts it outside cmux',
+            f'take it out: `{supervisor.launchd_undo(svc[0])}`')
+
+
+def c_recovery(platform=None, env=None, now=None):
+    """W122: can nightlane bring the lanes back by itself after a terminal crash or a reboot? `ready`, or what is
+    missing: a supervisor that starts at login, lanes without a recorded agent session id, auto recovery off."""
+    from nightlane import recover, supervisor
+    miss, fixes = [], []
+    svc = login_service(platform, env)
+    cause = service_cause(platform, env)
+    if supervisor.under_cmux(env):  # W126 U2: cmux refuses a launchd supervisor; a tab's shell starts it instead
+        if not supervisor.shell_installed(env):
+            miss.append('no supervisor starts when a cmux tab opens, so after a reboot nothing recovers until a '
+                        'lane hook runs')
+            fixes.append('`nightlane supervisor install-shell`')
+        if cause:
+            miss.append(cause[0] + ', and cmux refuses it')
+            fixes.append(cause[1])
+            cause = None  # named once
+    elif svc and not os.path.exists(svc[0]):
+        miss.append('no supervisor starts at login, so after a reboot nothing recovers until a lane hook runs')
+        fixes.append(f'`nightlane supervisor {svc[1]}`')
+    bare = [recover.lane_name(st) for _, st in recover.live_lanes(now)
+            if not st.get('agent_session') and ((st.get('launch') or {}).get('agent') or 'claude') == 'claude']
+    if bare:
+        miss.append(f"{len(bare)} live lane(s) without a recorded session id ({', '.join(bare[:5])}): "
+                    'they would come back with `claude --continue`')
+        fixes.append('nothing to do by hand: the id is recorded at their next prompt')
+    hb = supervisor.jload(supervisor.HEARTBEAT, {})
+    refused = [r.get('name') or 'cmux' for r in ((hb or {}).get('backends') or {}).values()
+               if isinstance(r, dict) and r.get('state') == 'refused']
+    if refused:  # a launchd supervisor outside cmux gets "Access denied": it could not type into a lane tab
+        miss.append(f'the running supervisor cannot reach {refused[0]}, so it cannot bring tab lanes back'
+                    + (f': {cause[0]}' if cause else ''))
+        fixes.append((f'{cause[1]}, then ' if cause else '')
+                     + f'start the supervisor from a {refused[0]} tab (`nightlane supervisor ensure`)')
+    if not supervisor.auto_recover_on():
+        miss.append('automatic recovery is off (`[sup] auto_recover`)')
+        fixes.append('turn it on, or run `nightlane recover` yourself after a crash')
+    if not miss:
+        return check('recovery', OK, 'ready (a crash or reboot brings the lanes back by itself)')
+    return check('recovery', WARN, '; '.join(miss), '; '.join(fixes))
+
+
+def c_trust(cwd, env=None):
+    """W15: a tab lane in a folder Claude Code never trusted stops at the trust prompt before cycle 1."""
+    from nightlane import trust
+    if os.path.basename(agent_words()[0]) != 'claude':
+        return check('trust', OK, 'agent is not claude: no folder-trust prompt')
+    if trust.trusted(cwd, env):
+        return check('trust', OK, f'Claude Code trusts {cwd}')
+    return check('trust', WARN, f'Claude Code has no record of trusting {cwd}: a tab lane there stops at '
+                 '"Do you trust the files in this folder?" before cycle 1 (headless lanes are not affected)',
+                 trust.hint(cwd))
 
 
 def c_worktrees(cwd=None):
@@ -349,7 +520,7 @@ def c_safety():
     if no_mode:
         out.append(check('safety', WARN, 'started without --permission-mode: ' + '; '.join(no_mode),
                          'it stops at the first permission prompt: stop it and rerun `nightlane run <goal> '
-                         '--permission-mode acceptEdits` (see docs/reference/safety.md)'))
+                         f'--permission-mode auto` (see {DOCS_URL}docs/reference/safety.md)'))
     if push:
         out.append(check('safety', WARN, 'git push allowed (--allow-push) for: ' + ', '.join(push),
                          'fine if you meant it; otherwise restart the lane without --allow-push'))
@@ -375,14 +546,72 @@ def c_goals():
     return check('goals', OK, 'every live lane\'s goal file is tracked by git (or no live lanes)')
 
 
+def c_queue(exists=None):
+    """W142 U3: a queued chain that can never start (supervisor.dead_chains) is named with the exact drop command.
+    Read-only: the supervisor's tick drops it; doctor only says so. Nothing queued or nothing dead: no line."""
+    from nightlane import supervisor
+    from nightlane.i18n import t
+    dead = supervisor.dead_chains(supervisor.jload(supervisor.QUEUE, {}), supervisor.jload(supervisor.MEM, {}), exists)
+    if not dead:
+        return []
+    return [check('queue', WARN, t('sup.doctor_dead_chain', tab=s, why=why),
+                  t('sup.doctor_dead_chain_fix', cmd=f'nightlane supervisor queue {shlex.quote(s)} --drop'))
+            for s, why in sorted(dead.items())]
+
+
+def _any_lane():
+    from nightlane import supervisor
+    try:
+        return next(iter(supervisor.lanes()), None) is not None
+    except Exception:
+        return True  # can't tell: show every check
+
+
+def c_inbox():
+    """fix-inbox U6: where `nightlane inbox` serves the page; nothing when it does not run."""
+    from nightlane import dashboard_serve
+    from nightlane.i18n import t
+    info = dashboard_serve.running()
+    return [check('inbox', OK, t('inbox.doctor', url=info['url'], pid=info['pid']))] if info else []
+
+
+def c_inbox_servers(procs=None):
+    """fix-inbox-server U4 (W138): more than one inbox server for this state dir is a leak; say how many and which
+    to stop. None or one: nothing (c_inbox already gives the link)."""
+    from nightlane import dashboard_serve
+    from nightlane.i18n import t
+    pids = sorted(dashboard_serve.servers(procs))
+    if len(pids) < 2:
+        return []
+    try:  # the recorded server is the one to keep (when it is one of them)
+        with open(dashboard_serve.server_file()) as f:
+            keep = json.load(f).get('pid')
+    except (OSError, ValueError, AttributeError):
+        keep = None
+    keep = keep if keep in pids else pids[0]  # no live record among them: keep one, the lowest pid
+    stop = [p for p in pids if p != keep]
+    return [check('inbox', WARN, t('inbox.doctor_many', n=len(pids), state=dashboard_serve._core_state_dir()),
+                  t('inbox.doctor_many_fix', pids=' '.join(map(str, stop)), keep=keep))]
+
+
 def diagnose(cwd=None, env=None, which=None, now=None):
     which = which or shutil.which
     cwd = os.path.abspath(cwd or os.getcwd())
-    steps = [('python', c_python), ('git', lambda: c_git(cwd, which)), ('agent', lambda: c_agent(which)),
-             ('backend', lambda: c_backend(env, which)), ('config', c_config), ('state', c_state),
-             ('hooks', lambda: c_hooks(cwd, which)), ('notifier', c_notifier),
-             ('supervisor', lambda: c_supervisor(now)), ('headless', c_headless), ('safety', c_safety), ('goals', c_goals),
+    steps = [('python', c_python), ('cli', lambda: c_cli(which)), ('git', lambda: c_git(cwd, which)),
+             ('agent', lambda: c_agent(which)), ('login', lambda: c_login(env, which)),
+             ('backend', lambda: c_backend(env, which)), ('claude-bg', lambda: c_claude_bg(which)),
+             ('config', c_config), ('state', c_state),
+             ('hooks', lambda: c_hooks(cwd, which)), ('trust', lambda: c_trust(cwd, env)), ('notifier', c_notifier),
+             ('supervisor', lambda: c_supervisor(now)), ('manager', c_manager), ('headless', c_headless), ('safety', c_safety), ('goals', c_goals),
+             ('recovery', lambda: c_recovery(now=now)),
              ('worktrees', lambda: c_worktrees(cwd))]
+    steps.append(('queue', c_queue))  # W142 U3: a dead queued chain, with the drop command
+    steps.append(('inbox', c_inbox))  # fix-inbox U6: the page's link, only while it runs
+    steps.append(('inbox-servers', c_inbox_servers))  # fix-inbox-server U4: warn when > 1 server per state dir
+    if not _any_lane():  # U2: before the first lane, the lane-only lines are noise; one line instead
+        steps = [s for s in steps if s[0] not in LANE_ONLY]
+        steps.append(('lanes', lambda: check('lanes', OK, 'no lanes yet (supervisor, manager and worktree checks '
+                                                          'start after the first `nightlane run`)')))
     out = []
     for name, step in steps:
         try:
@@ -394,22 +623,26 @@ def diagnose(cwd=None, env=None, which=None, now=None):
 
 
 def render(results):
-    lines = []
+    fails = sum(r['status'] == FAIL for r in results)
+    warns = sum(r['status'] == WARN for r in results)
+    if not fails and not warns:  # W9: the verdict is the first line, the checks follow
+        head = 'all good: ready for an unattended lane — next: nightlane "<task>"'
+    elif fails:
+        head = f'{fails} problem(s), {warns} warning(s): fix the ✗ lines below, then run nightlane doctor again'
+    else:
+        head = f'{warns} warning(s): a lane can run; the ! lines below say what to improve'
+    lines = [head, '']
     for r in results:
         lines.append(f"{MARK[r['status']]} {r['name']:<11}{r['detail']}")
         if r['fix'] and r['status'] != OK:
             lines.append(f"  {'':<11}fix: {r['fix']}")
-    fails = sum(r['status'] == FAIL for r in results)
-    warns = sum(r['status'] == WARN for r in results)
-    lines.append('')
-    lines.append('all good: ready for an unattended lane' if not fails and not warns else
-                 f'{fails} problem(s), {warns} warning(s)' + ('' if fails else ': a lane can run'))
     return '\n'.join(lines)
 
 
 def cli(argv, out=None):
     out = out or sys.stdout
-    p = argparse.ArgumentParser(prog='nightlane doctor', description=(
+    from nightlane import core
+    p = core.Parser(prog='nightlane doctor', description=(
         'Check python, git, the agent CLI, the terminal backend, the hooks, the notifier, the supervisor and the '
         'headless runners; print a fix for each problem. Read-only. Exit 1 when something is broken.'))
     p.add_argument('dir', nargs='?', default='.', help='the project to check (default: .)')

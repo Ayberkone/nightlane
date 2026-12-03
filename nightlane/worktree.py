@@ -28,10 +28,10 @@ TIMEOUT = 30
 SETTINGS = ('settings.json', 'settings.local.json')
 
 
-def _git(repo, *args):
+def _git(repo, *args, timeout=TIMEOUT):
     """(ok, stdout or stderr)."""
     try:
-        r = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=TIMEOUT,
+        r = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=timeout,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as e:
         return False, str(e)
@@ -95,6 +95,57 @@ def info(repo):
     return {'branch': branch, 'worktree': linked}
 
 
+START_REF = 'refs/nightlane/start/'  # W87: + branch; the lane's base commit on a repo that doesn't get its goal file
+
+
+def own_repo(repo):
+    """W87: True for nightlane's own source repo (its lanes commit their goal + progress files, as before)."""
+    try:
+        with open(os.path.join(repo, 'pyproject.toml'), encoding='utf-8') as f:
+            named = re.search(r'(?m)^name\s*=\s*["\']nightlane["\']', f.read())
+    except OSError:
+        return False
+    return bool(named) and os.path.isfile(os.path.join(repo, 'nightlane', '__init__.py'))
+
+
+def lane_start(repo, branch):
+    """W87: the full sha `refs/nightlane/start/<branch>` points at, or None."""
+    if not branch:
+        return None
+    ok, sha = _git(repo, 'rev-parse', '--verify', '-q', f'{START_REF}{branch}^{{commit}}')
+    return sha if ok and sha else None
+
+
+def keep_plans_out(wt, goal):
+    """W87: on another repo the lane's goal + progress files stay out of git: a `/<goal dir>/NIGHTLANE-*.md` line in
+    the repo's `info/exclude` (shared by its worktrees, never committed), and `refs/nightlane/start/<branch>` at the
+    lane's first commit, so `verify` can date ticks without a `goal:` commit. Returns an error string or None."""
+    ok, path = _git(wt, 'rev-parse', '--git-path', 'info/exclude')
+    if not ok:
+        return path or 'git rev-parse failed'
+    path = path if os.path.isabs(path) else os.path.join(wt, path)
+    rel = os.path.relpath(os.path.dirname(os.path.realpath(goal)), os.path.realpath(wt))
+    line = '/' + ('' if rel == os.curdir else rel.replace(os.sep, '/') + '/') + 'NIGHTLANE-*.md'
+    try:
+        text = ''
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+        if line not in text.splitlines():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(('' if not text or text.endswith('\n') else '\n')
+                        + '# nightlane: lane goal + progress files, never committed\n' + line + '\n')
+    except OSError as e:
+        return str(e)
+    ok, branch = _git(wt, 'rev-parse', '--abbrev-ref', 'HEAD')
+    if ok and branch and branch != 'HEAD' and not lane_start(wt, branch):
+        ok, err = _git(wt, 'update-ref', f'{START_REF}{branch}', 'HEAD')
+        if not ok:
+            return err or 'git update-ref failed'
+    return None
+
+
 def map_goal(goal, repo, wt):
     """The goal's path inside the worktree (None: the goal is outside the repo, use it as is)."""
     rel = os.path.relpath(os.path.realpath(goal), os.path.realpath(repo))
@@ -142,8 +193,11 @@ def ensure(goal, cwd, branch=None, path=None):
         return pl
     if pl['action'] != 'reuse':
         os.makedirs(os.path.dirname(pl['path']), exist_ok=True)
+        # W42: start from the branch name, not HEAD, so the branch's reflog says "Created from <branch>" and
+        # `nightlane land` knows the base to land it into
+        start = info(pl['repo'])['branch'] or 'HEAD'
         args = ['worktree', 'add', pl['path'], pl['branch']] if pl['action'] == 'checkout' else \
-            ['worktree', 'add', '-b', pl['branch'], pl['path'], 'HEAD']
+            ['worktree', 'add', '-b', pl['branch'], pl['path'], start]
         ok, err = _git(pl['repo'], *args)
         if not ok:
             return {'error': f'git worktree add failed: {err}'}
@@ -238,3 +292,237 @@ def describe_copy(res, dry=False):
         lines.append('warning: git does not ignore ' + ', '.join(res['unignored']) + ' in the worktree, so the agent '
                      'could commit it (a `dir/` pattern does not match a symlink; use `dir` in .gitignore)')
     return lines
+
+
+# W64 (realrepo U2): the user's git-ignored dependency dirs come along into every checkout nightlane makes (the lane
+# worktree, the W43 baseline's temp worktree, rules.Checkout, the plan check), by copy-on-write clone where the disk
+# can (cp -c on APFS, cp --reflink=auto on Linux), else a plain copy. Never a symlink: the agent may `npm i` in it.
+DEP_DIRS = ('node_modules', '.venv', 'venv', 'vendor/bundle')
+VENVS = ('.venv', 'venv')
+# (lockfile, the install command the lane runs when the checkout has no dependency dir)
+LOCKS = (('package-lock.json', 'npm ci'), ('npm-shrinkwrap.json', 'npm ci'),
+         ('pnpm-lock.yaml', 'pnpm install --frozen-lockfile'), ('yarn.lock', 'yarn install --frozen-lockfile'),
+         ('bun.lockb', 'bun install --frozen-lockfile'), ('Gemfile.lock', 'bundle install'))
+LOCK_DIR = {'package-lock.json': 'node_modules', 'npm-shrinkwrap.json': 'node_modules', 'pnpm-lock.yaml': 'node_modules',
+            'yarn.lock': 'node_modules', 'bun.lockb': 'node_modules', 'Gemfile.lock': 'vendor/bundle'}
+DEP_TIMEOUT = 600
+
+
+def find_deps(repo):
+    """The dependency dirs (relative, '/'-separated) at the top of `repo` that git ignores.
+    W83: asked as `dir/` — a venv from Python 3.13+ ignores itself (`.venv/.gitignore` = `*`), which git only
+    reports for the path with its trailing slash."""
+    have = [d for d in DEP_DIRS if os.path.isdir(os.path.join(repo, d))]
+    if not have:
+        return []
+    try:
+        r = subprocess.run(['git', '-C', repo, 'check-ignore', '--stdin'], input=''.join(d + '/\n' for d in have),
+                           capture_output=True, text=True, timeout=TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    ignored = {x.rstrip('/') for x in r.stdout.splitlines()} if r.returncode in (0, 1) else set()
+    return [d for d in have if d in ignored]
+
+
+def install_hint(repo):
+    """The install command for a checkout with a lockfile but no dependency dir, or None."""
+    for lock, cmd in LOCKS:
+        if os.path.isfile(os.path.join(repo, lock)) and not os.path.isdir(os.path.join(repo, LOCK_DIR[lock])):
+            return cmd
+    return None
+
+
+def clone_tree(src, dst, platform=None, runner=subprocess.run):
+    """Copy dir `src` to `dst` (absent), copy-on-write when the disk can. → 'cloned' or 'copied'."""
+    import sys
+    platform = platform or sys.platform
+    cmd = ['cp', '-c', '-R', '-p', src, dst] if platform == 'darwin' else \
+        ['cp', '-R', '-p', '--reflink=auto', src, dst] if platform.startswith('linux') else None
+    if cmd:
+        try:
+            r = runner(cmd, capture_output=True, text=True, timeout=DEP_TIMEOUT, stdin=subprocess.DEVNULL)
+            if r.returncode == 0:
+                return 'cloned'
+        except (OSError, subprocess.SubprocessError):
+            pass
+        shutil.rmtree(dst, ignore_errors=True)  # half a clone (another disk, no clonefile): copy instead
+    shutil.copytree(src, dst, symlinks=True)
+    return 'copied'
+
+
+def count_packages(path, rel):
+    """npm packages at the top of node_modules (a @scope counts its members), installed dists in a venv, else None."""
+    try:
+        if rel == 'node_modules':
+            n = 0
+            for e in os.listdir(path):
+                if e.startswith('.') or not os.path.isdir(os.path.join(path, e)):
+                    continue
+                n += len([s for s in os.listdir(os.path.join(path, e)) if not s.startswith('.')]) \
+                    if e.startswith('@') else 1
+            return n
+        if rel in VENVS:
+            return sum(len([x for x in os.listdir(sp) if x.endswith('.dist-info')]) for sp in _site_packages(path))
+    except OSError:
+        return None
+    return None
+
+
+def _site_packages(venv):
+    return sorted(glob.glob(os.path.join(glob.escape(venv), 'lib', 'python*', 'site-packages')))
+
+
+def _swap(text, olds, new):
+    for old in olds:
+        text = re.sub(re.escape(old) + r'(?=[/\\\'"\s]|$)', lambda m: new, text, flags=re.M)
+    return text
+
+
+def fix_venv(venv, old_root, new_root):
+    """A venv cloned from checkout `old_root` into `new_root`: its editable installs (*.pth, __editable__*.py,
+    direct_url.json) and bin/ scripts still name the old checkout, so the lane would import and test the user's
+    unchanged code. Rewrite old → new in those files. → how many files changed."""
+    olds = sorted({old_root.rstrip(os.sep), os.path.realpath(old_root)}, key=len, reverse=True)
+    new = new_root.rstrip(os.sep)
+    files = []
+    for sp in _site_packages(venv):
+        files += glob.glob(os.path.join(glob.escape(sp), '*.pth'))
+        files += glob.glob(os.path.join(glob.escape(sp), '__editable__*.py'))
+        files += glob.glob(os.path.join(glob.escape(sp), '*.dist-info', 'direct_url.json'))
+    bindir = os.path.join(venv, 'bin')
+    if os.path.isdir(bindir):
+        files += [os.path.join(bindir, f) for f in os.listdir(bindir)]
+    n = 0
+    for f in files:
+        if os.path.islink(f) or not os.path.isfile(f) or os.path.getsize(f) > 1 << 20:
+            continue
+        try:
+            with open(f, encoding='utf-8') as fh:
+                text = fh.read()
+        except (OSError, UnicodeDecodeError):
+            continue  # a binary launcher: leave it
+        got = _swap(text, olds, new)
+        if got != text:
+            mode = os.stat(f).st_mode
+            tmp = f + '.nightlane-tmp'
+            with open(tmp, 'w', encoding='utf-8') as fh:
+                fh.write(got)
+            os.chmod(tmp, mode)
+            os.replace(tmp, f)  # a new file: the clone's shared blocks stay the user's
+            n += 1
+    return n
+
+
+def bring_deps(repo, dst, platform=None, runner=subprocess.run):
+    """Clone `repo`'s git-ignored dependency dirs into checkout `dst` (a dir `dst` already has is kept).
+    → {'deps': [{'dir', 'how', 'packages', 'fixed'}], 'kept': [dir], 'install': cmd | None, 'error': str | None}"""
+    res = {'deps': [], 'kept': [], 'install': None, 'error': None}
+    if os.path.realpath(repo) == os.path.realpath(dst):
+        return res
+    for rel in find_deps(repo):
+        src, to = os.path.join(repo, rel), os.path.join(dst, rel)
+        if os.path.lexists(to):
+            res['kept'].append(rel)
+            continue
+        try:
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            how = clone_tree(src, to, platform, runner)
+            fixed = fix_venv(to, repo, dst) if rel in VENVS else 0
+        except (OSError, shutil.Error) as e:
+            res['error'] = f'could not bring {rel} into {dst}: {str(e).splitlines()[0][:200]}'
+            continue
+        res['deps'].append({'dir': rel, 'how': how, 'packages': count_packages(to, rel), 'fixed': fixed})
+    if not res['deps'] and not res['kept']:
+        res['install'] = install_hint(repo)
+    return res
+
+
+def describe_deps(res):
+    """'node_modules cloned (638 packages)', 'not installed; the lane will run `npm ci`', or None (nothing to say)."""
+    bits = []
+    for d in res.get('deps') or []:
+        n = d.get('packages')
+        bits.append(f"{d['dir']} {d['how']}" + (f' ({n} package{"" if n == 1 else "s"})' if n is not None else ''))
+    bits += [f'{k} already there' for k in res.get('kept') or []]
+    if res.get('error'):
+        bits.append(res['error'])
+    if bits:
+        return '; '.join(bits)
+    if res.get('install'):
+        return f"not installed; the lane will run `{res['install']}`"
+    return None
+
+
+def install_rule(cmd):
+    """The goal-file line that tells the agent to install the dependencies first."""
+    return (f'- Dependencies are not installed in this worktree: run `{cmd}` once before the first build or test '
+            f'(it only writes git-ignored files).')
+
+
+def venv_of(where):
+    """The venv (.venv / venv with bin/python) of the checkout `where` is in, looking up to its root; or None."""
+    d = os.path.abspath(where)
+    for _ in range(12):
+        for v in VENVS:
+            p = os.path.join(d, v)
+            if os.path.isfile(os.path.join(p, 'pyvenv.cfg')) and os.path.exists(os.path.join(p, 'bin', 'python')):
+                return p
+        if os.path.exists(os.path.join(d, '.git')):
+            return None
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+    return None
+
+
+def dep_env(where, env=None):
+    """`env` (default os.environ) with the checkout's venv bin/ first on PATH and VIRTUAL_ENV set, so a command run
+    there finds that venv's python and pytest without an activated shell. Unchanged when there is no venv."""
+    env = dict(os.environ if env is None else env)
+    v = venv_of(where)
+    if v:
+        b = os.path.join(v, 'bin')
+        env['PATH'] = b + os.pathsep + env['PATH'] if env.get('PATH') else b
+        env['VIRTUAL_ENV'] = v
+        env.pop('PYTHONHOME', None)
+    return env
+
+
+def dep_export(where):
+    """The same as dep_env, as words for a shell `export` (empty when there is no venv)."""
+    import shlex
+    v = venv_of(where)
+    if not v:
+        return ''
+    return f" PATH={shlex.quote(os.path.join(v, 'bin'))}:\"$PATH\" VIRTUAL_ENV={shlex.quote(v)}"
+
+
+class Checkout:
+    """A temporary detached `git worktree` of `repo` at `sha` with `repo`'s dependency dirs brought in (W64);
+    removed on exit (also after an error). `.path` (None on error, then `.error`), `.deps` (bring_deps' result)."""
+
+    def __init__(self, repo, sha, prefix='nightlane-co-', sub=None):
+        self.repo, self.sha, self.prefix, self.sub = repo, sha, prefix, sub
+        self.tmp = self.path = self.error = self.deps = None
+
+    def __enter__(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp(prefix=self.prefix)
+        # a nested repo's commit is checked out at <tmp>/root/<sub>: the root's place, as the goal's commands see it
+        wt = os.path.join(self.tmp, 'root', self.sub) if self.sub else os.path.join(self.tmp, 'wt')
+        os.makedirs(os.path.dirname(wt), exist_ok=True)
+        ok, why = _git(self.repo, 'worktree', 'add', '--detach', '-q', wt, self.sha, timeout=120)
+        if ok:
+            self.path = wt
+            self.deps = bring_deps(self.repo, wt)
+        else:
+            self.error = (why.splitlines() or ['git worktree add failed'])[-1]
+        return self
+
+    def __exit__(self, *exc):
+        if self.path:
+            _git(self.repo, 'worktree', 'remove', '--force', self.path, timeout=120)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        _git(self.repo, 'worktree', 'prune')
+        return False

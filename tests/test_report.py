@@ -1,4 +1,6 @@
 """U12: morning report — `nightlane.py report`, nightlane/report.py, and the supervisor's one-shot Telegram send."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import datetime as dt, json, os, subprocess, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,9 +46,9 @@ class ReportModel(unittest.TestCase):
         git(repo, 'init', '-q'); git(repo, 'config', 'user.email', 't@t'); git(repo, 'config', 'user.name', 't')
         _w(os.path.join(repo, 'a'), 'a\n'); git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'base')
         start = git(repo, 'rev-parse', 'HEAD')
-        _w(os.path.join(repo, 'b'), 'b\nb\n'); git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'U1')
+        _w(os.path.join(repo, 'b'), 'b\nb\n'); git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'first change')
         sha1 = git(repo, 'rev-parse', 'HEAD')
-        _w(os.path.join(repo, 'c'), 'c\n'); git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'U2')
+        _w(os.path.join(repo, 'c'), 'c\n'); git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'second change')
         return repo, start, sha1
 
     # ---- verdicts
@@ -72,7 +74,7 @@ class ReportModel(unittest.TestCase):
         self.assertEqual(r['OWNER']['questions'], ['U2: which db?'])
         text = report.render(report.build(self.state, at=self.now), 'en', self.now)
         self.assertIn('billing_error', text)
-        self.assertIn('waiting on the owner (1 questions)', text)
+        self.assertIn('waiting on the owner (1 question)', text)
 
     # ---- verified vs claimed
     def test_git_verified_units_vs_claimed_ticks(self):
@@ -92,13 +94,19 @@ class ReportModel(unittest.TestCase):
         self.assertEqual(c['result'], 'U3 done.')
         self.assertEqual(r['next_text'], 'U4 — the last bit')
         en = report.render([r], 'en', self.now)
-        self.assertIn('VERIFIED (git): 2 commits · 2 files +3/-0 · units proven by sha: U1 · 2k tokens', en)
+        self.assertIn('VERIFIED (git): 2 commits · 2 files +3/-0 · units proven by git: U1 · 2k tokens', en)
+        self.assertNotIn('by sha', en)
         self.assertIn('CLAIMED (progress file): 3 units ticked this run (3/4) · unproven: U2, U3', en)
         self.assertIn('→ Next: U4 — the last bit', en)
         tr = report.render([r], 'tr', self.now)
         self.assertIn('DOĞRULANMIŞ (git): 2 commit', tr)
+        self.assertIn('git ile kanıtlı iş: U1', tr)
+        self.assertNotIn('sha ile', tr)
         self.assertIn('İDDİA (ilerleme dosyası)', tr)
         self.assertIn('⌛ G.md — bütçe bitti (deadline reached), 1 iş açık', tr)
+        r['verified']['units'] = []
+        self.assertIn('no unit proven by git', report.render([r], 'en', self.now))
+        self.assertIn('git ile kanıtlı iş yok', report.render([r], 'tr', self.now))
 
     def test_no_git_is_said_plainly_and_v1_state_loads(self):
         self.lane('V1', '- [x] a\n- [ ] b\n', finished_reason='deadline reached')
@@ -120,7 +128,7 @@ class ReportModel(unittest.TestCase):
         _w(os.path.join(self.state, 'junk.json'), '{nope')
         _wj(os.path.join(self.state, 'list.json'), [1, 2])
         self.assertEqual(report.build(self.state, at=self.now), [])
-        self.assertIn('Bu aralıkta çalışan hat yok.', report.render([], 'tr', self.now))
+        self.assertIn('bu aralıkta çalışan hat yok', report.render([], 'tr', self.now))  # W9: in the header
         self.lane('OK', '- [x] U1 a\n', goal='/nonexistent/goal.md')
         self.assertEqual(list(self.build()), ['OK'])
 
@@ -130,6 +138,15 @@ class ReportModel(unittest.TestCase):
         r = self.build()['ASK']
         self.assertEqual(r['questions'], ['keep the old API?'])
         self.assertIn('   - keep the old API?', report.render([r], 'tr', self.now))
+
+    def test_inline_code_in_an_ask_survives(self):
+        # W19: "plain `status` changed" printed as "plain  changed"; an Ask inside `code` prose still never counts
+        self.lane('CODE', '- [ ] U1 a\n  - BLOCKED(owner): keep `nightlane status` as is? — since 2026-11-30\n',
+                  '### x cycle 1 — U1\nResult: r\n**Ask:** plain `status` changed — keep it?\n'
+                  'prose naming `**Ask:** not one` here\n')
+        r = self.build()['CODE']
+        self.assertEqual(r['questions'], ['U1: keep `nightlane status` as is?', 'plain `status` changed — keep it?'])
+        self.assertIn('   - plain `status` changed — keep it?', report.render([r], 'en', self.now, width=100))  # not the terminal's width
 
     def test_clip_keeps_under_the_telegram_cap(self):
         text = '\n'.join(f'line {i} ' + 'x' * 80 for i in range(200))
@@ -149,7 +166,7 @@ class ReportModel(unittest.TestCase):
         r = self.cli('--lang', 'en')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('nightlane morning report', r.stdout)
-        self.assertIn('✅ C.md — done, all 1 units closed', r.stdout)
+        self.assertIn('✅ C.md — done, all 1 unit closed', r.stdout)
         r = self.cli('--json', '--since', '90m')
         self.assertEqual(json.loads(r.stdout)[0]['surface'], 'C')
         r = self.cli('--telegram')   # NIGHTLANE_NO_NOTIFY → no network, still exit 0
@@ -197,11 +214,13 @@ class SupervisorReport(unittest.TestCase):
         self.start()
         self.sup('queue', 'LANE', nxt)
         self.finish()
-        _w(os.path.join(self.state, 'supervisor', 'queue.json'), json.dumps({'chains': {'LANE': [{'goal': nxt, 'hours': 1, 'max_cycles': 3}]}}))
+        # W142 U3: a handled finished lane's chain is dead and no longer blocks; a chain waiting on a tab whose lane
+        # has not finished (here: no lane yet) still does
+        _w(os.path.join(self.state, 'supervisor', 'queue.json'), json.dumps({'chains': {'WAITS': [{'goal': nxt, 'hours': 1, 'max_cycles': 3}]}}))
         mem = os.path.join(self.state, 'supervisor', 'mem.json')
         if os.path.exists(mem):
             os.remove(mem)
-        # make the supervisor think it already concluded this lane, so it does not pop the chain
+        # make the supervisor think it already concluded this lane
         _wj(mem, {'LANE': {'handled': self.st()['finished_at']}})
         self.sup('tick')
         self.assertNotIn('REPORT sent', self.suplog())

@@ -1,5 +1,7 @@
 """v3 U16: agent adapters. Claude Code stays the default (its argv is unchanged); Codex CLI runs a headless lane via
 `codex exec --json`, driven here by a fake `codex` that speaks the documented JSONL events in a temp git repo."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import datetime as dt
 import io, json, os, sys, unittest
 from unittest import mock
@@ -23,13 +25,18 @@ step = plan[min(n, len(plan) - 1)]
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "lane": os.environ.get("NIGHTLANE_LANE"), "cwd": os.getcwd()}) + "\n")
 goal = os.environ["FAKE_GOAL"]
+uid = ""
 if step.get("tick"):
-    t = open(goal).read().replace("- [ ]", "- [x]", 1)
+    t = open(goal).read()
+    i = t.find("- [ ]")
+    if i >= 0:
+        uid = t[i + 6:].split()[0] + " "  # W52: a unit's commit subject starts with its id, as nightlane checks
+    t = t.replace("- [ ]", "- [x]", 1)
     open(goal, "w").write(t)
 if step.get("commit"):
     open("work.txt", "a").write(f"step {n}\n")
     subprocess.run(["git", "add", "-A"], check=True)
-    subprocess.run(["git", "commit", "-qm", f"step {n}"], check=True)
+    subprocess.run(["git", "commit", "-qm", f"{uid}step {n}"], check=True)
 if "next" in step:
     open(goal[:-3] + "-PROGRESS.md", "a").write(f"### step {n}\nResult: x\n**Next:** {step['next']}\n")
 ev = [{"type": "thread.started", "thread_id": f"thread-{n}"}, {"type": "turn.started"},
@@ -168,12 +175,17 @@ class Adapters(unittest.TestCase):
 
     def test_run_passes_agent_to_headless_and_refuses_it_for_tabs(self):
         out = io.StringIO()
-        goal = os.path.join(os.path.dirname(HERE), 'examples', 'goal-template.md')
-        rc = aprun.cli([goal, '--backend', 'headless', '--agent', 'codex', '--dry-run'], out)
+        import shutil, tempfile  # fix-first-run U3: the raw template is refused now; a filled-in goal
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        goal = os.path.join(d, 'NIGHTLANE-x.md')
+        with open(goal, 'w') as f:
+            f.write('# X\n\nGoal: x.\n\n## Units\n\n- [ ] U1 Do x\n  - verify: `true`\n')
+        rc = aprun.cli([goal, '--backend', 'headless', '--agent', 'codex', '--dry-run', '--verbose'], out)
         self.assertEqual(rc, 0)
         self.assertIn('--agent codex', out.getvalue())
         out = io.StringIO()
-        self.assertEqual(aprun.cli([goal, '--backend', 'tmux', '--agent', 'codex', '--dry-run'], out), 2)
+        self.assertEqual(aprun.cli([goal, '--backend', 'tmux', '--agent', 'codex', '--dry-run', '--verbose'], out), 2)
         self.assertIn('headless', out.getvalue())
 
     def test_help_lists_agent(self):

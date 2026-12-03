@@ -1,4 +1,6 @@
 """v3 U4: the `nightlane` console entry point, `python -m nightlane`, and the hooks/ + scripts/ back-compat shims."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import json, os, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -19,11 +21,42 @@ class Cli(unittest.TestCase):
         return subprocess.run(list(argv), input=stdin, capture_output=True, text=True, env=self.env, timeout=60,
                               cwd=cwd or self.tmp)
 
-    def test_help_lists_every_command_group(self):
+    def test_help_is_short_and_lists_the_everyday_commands(self):
+        """wave6 U1: a first-time user sees ~6 commands with one line each, and where the rest live."""
         r = self.run_(sys.executable, '-m', 'nightlane', '--help')
         self.assertEqual(r.returncode, 0, r.stderr)
-        for word in ('start', 'status', 'report', 'supervisor', 'dashboard', 'statusline', 'hook-stop'):
-            self.assertIn(word, r.stdout)
+        self.assertLess(len(r.stdout.splitlines()), 25)
+        self.assertEqual(cli.EVERYDAY, ('demo', 'init', 'plan', 'run', 'status', 'report', 'verify'))
+        listed = [ln.split()[0] for ln in r.stdout.splitlines() if ln.startswith('  ') and not ln.startswith('   ')
+                  and not ln.strip().startswith('-')]
+        self.assertEqual(listed, list(cli.EVERYDAY))
+        self.assertIn('nightlane help all', r.stdout)
+        for word in ('supervisor', 'statusline', 'headless', 'hook-', 'plugin-hook'):
+            self.assertNotIn(word, r.stdout)
+
+    def test_help_all_lists_every_public_command_and_no_internal_one(self):
+        r = self.run_(sys.executable, '-m', 'nightlane', 'help', 'all')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for word in cli.PUBLIC:
+            self.assertRegex(r.stdout, rf'(?m)^  (\S+ \| )*{word}\b', word)
+        self.assertNotIn('hook-', r.stdout)
+        for word in cli.INTERNAL:
+            self.assertNotRegex(r.stdout, rf'(?m)^  (\S+ \| )*{word}\b', word)
+
+    def test_every_public_command_is_dispatched(self):
+        """PUBLIC must not drift from what main() accepts: no public name falls through to 'unknown command'."""
+        for word in cli.PUBLIC:
+            self.assertIn(word, cli.DISPATCHED, word)
+
+    def test_hidden_commands_still_work(self):
+        r = self.run_(sys.executable, '-m', 'nightlane', 'hook-stop', stdin='{}')
+        self.assertEqual(r.returncode, 0)
+
+    def test_sub_help_is_unchanged_for_commands_without_their_own(self):
+        r = self.run_(sys.executable, '-m', 'nightlane', 'supervisor', '--help')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('usage: nightlane supervisor', r.stdout)
+        self.assertIn('zero-token watchdog', r.stdout)
 
     def test_no_args_prints_help(self):
         self.assertEqual(self.run_(sys.executable, '-m', 'nightlane').returncode, 0)

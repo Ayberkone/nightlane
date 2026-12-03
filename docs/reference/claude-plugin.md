@@ -2,7 +2,7 @@
 
 [Docs home](../index.md) · [CLI](cli.md) · [Backends](backends.md) · [Hooks](hooks.md) · [Configuration](configuration.md) · [Goal file](goal-file.md) · [Dashboard](dashboard.md)
 
-The repo is a Claude Code plugin marketplace with one plugin, `nightlane`, in [`plugins/nightlane/`](../../plugins/nightlane). The plugin wires the lane hooks and adds four skills. It doesn't contain nightlane itself: it calls the `nightlane` CLI, so install that first (`pipx install nightlane`, see the [README](../../README.md#install)).
+The repo is a Claude Code plugin marketplace with one plugin, `nightlane`, in [`plugins/nightlane/`](../../plugins/nightlane). The plugin wires the lane hooks and adds four skills. It doesn't contain nightlane itself: it calls the `nightlane` CLI, so install that first (`pipx install nightlane`, see the [README](../../README.md#1-install)).
 
 ## Install
 

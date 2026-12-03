@@ -1,5 +1,7 @@
 """U7: supervisor robustness — restart-intensity quarantine, exponential backoff with full jitter, heartbeat.json
 dead-man file, install-launchd. Same harness as test_nightlane_supervisor.py (real nightlane.py + fake cmux)."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import json, os, plistlib, random, subprocess, sys, time, unittest
 from unittest import mock
 

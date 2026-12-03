@@ -15,7 +15,7 @@ import glob, json, os, shlex, shutil, subprocess, sys
 
 PLUGIN_ID = 'nightlane'
 ENTRIES = ('run', 'status', 'report', 'verify')
-DEFAULT_RUN_ARGS = '--for 8h --permission-mode acceptEdits'
+DEFAULT_RUN_ARGS = '--for 8h --permission-mode auto'
 GOAL_GLOBS = ('.claude/plans/active/NIGHTLANE*.md', 'docs/NIGHTLANE*.md', 'NIGHTLANE*.md', 'goals/*.md')
 INSTALL_HINT = ('the nightlane CLI is not on PATH. Install it (pipx install nightlane), '
                 'or set NIGHTLANE_BIN, e.g. "python3 -m nightlane", in the environment herdr starts from.')

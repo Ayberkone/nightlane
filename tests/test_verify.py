@@ -1,4 +1,6 @@
 """v3 U13: `nightlane verify` — VERIFIED vs CLAIMED ticks for any repo + goal file, suspicious flags, --run-verify."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, shutil, subprocess, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
 
@@ -42,6 +44,17 @@ class Repo(unittest.TestCase):
         git(self.repo, 'add', '-A')
         git(self.repo, 'commit', '-q', '--allow-empty', '-m', msg)
         return git(self.repo, 'rev-parse', 'HEAD')
+
+    def commit_sha(self, msg, files, n):
+        """A commit whose n-char short sha has a digit: shas follow the clock, and about 1 in 1000 short shas is
+        all letters, which nightlane rightly does not read as a sha (30 Nov: the suite went red once on that)."""
+        sha = self.commit(msg, files)
+        i = 0
+        while not any(ch.isdigit() for ch in sha[:n]):
+            i += 1
+            git(self.repo, 'commit', '-q', '--amend', '--allow-empty', '-m', f'{msg} {i}')
+            sha = git(self.repo, 'rev-parse', 'HEAD')
+        return sha[:n]
 
     def set_goal(self, text):
         write(self.goal, text)
@@ -99,9 +112,9 @@ class ForeignNotation(Repo):
     """U21: goal files written by other tools tick with `commit <sha>`, `(sha)` etc., often without ids."""
 
     def test_other_sha_notations_are_read_when_done_is_missing(self):
-        a = self.commit('parser', {'a.py': 'x = 1\n'})[:7]
-        b = self.commit('flag', {'b.py': 'y = 2\n'})[:7]
-        c = self.commit('docs', {'c.md': 'z\n'})[:9]
+        a = self.commit_sha('parser', {'a.py': 'x = 1\n'}, 7)
+        b = self.commit_sha('flag', {'b.py': 'y = 2\n'}, 7)
+        c = self.commit_sha('docs', {'c.md': 'z\n'}, 9)
         self.set_goal(f'- [x] Add parser — commit {a}\n- [x] Add flag ({b})\n- [x] Docs `{c}`\n'
                       f'- [x] Old (abc1234)\n- [x] Words (facade) and [added]\n- [ ] Open\n')
         res = self.audit()
@@ -114,7 +127,7 @@ class ForeignNotation(Repo):
         text = verify.render(res)
         self.assertIn('✓ VERIFIED Add parser  ', text)                      # the sha tag is not in the name
         self.assertIn('✓ VERIFIED Add flag  ', text)
-        self.assertIn('note: 4 sha(s) read from another notation', text)
+        self.assertIn('note: 4 shas read from another notation', text)
 
     def test_done_wins_over_other_notations(self):
         a = self.commit('real', {'a.py': 'x\n'})[:7]

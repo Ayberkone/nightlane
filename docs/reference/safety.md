@@ -11,8 +11,9 @@ The agent's own permission system is the first line. `nightlane run` and `nightl
 | Claude Code mode | What the lane can do unattended | Use it for |
 |---|---|---|
 | *(none)* | Stops at the first permission prompt. In a tab, the lane waits for you (the supervisor marks it `attention` and notifies). Headless (`claude -p`), the tool call is refused and the cycle carries on without it. | Never, for an unattended lane |
-| `acceptEdits` | Edits files without asking. Shell commands still need a rule in `permissions.allow` or they prompt. | The default for a lane in a repo you care about. Allow the commands the goal's `verify:` lines need (`Bash(python3 -m unittest *)`, `Bash(git commit *)` …) in `.claude/settings.json`. |
-| `auto` / `dontAsk` | Claude Code's newer automatic modes. Read their current behaviour in `claude --help` and the Claude Code docs before an overnight run. | When `acceptEdits` plus allow-rules prompts too often |
+| `auto` | Claude Code decides per action and asks only for risky ones. In the first real lane (29 Nov 2026) the cycles in auto mode ran with no prompts at all. | The recommended mode for a lane. Read its current behaviour in the Claude Code docs; it needs a Claude Code version and plan that offer it. |
+| `acceptEdits` | Edits files without asking. Shell commands still need a rule in `permissions.allow` or they prompt: the same lane asked 4 times in its first cycle in this mode (nightlane's own `start`, a `sed -i`, grep loops). | When auto mode isn't available. `nightlane init` adds a narrow `permissions.allow` to `.claude/settings.local.json` (nightlane itself, local git without push, the repo's test command; `--no-allow` skips it). Add whatever else the goal's `verify:` lines need. |
+| `dontAsk` | Refuses anything not already allowed instead of asking. | A locked-down lane with a complete allow list |
 | `bypassPermissions` | Everything, with no prompts. | Only in a sandbox: a container, a VM or a throwaway checkout with no credentials you would mind losing. The repo's `Dockerfile` and dev container are one; see [Sandbox](sandbox.md) |
 | `plan` | Read-only. | Not useful for a lane, which has to commit |
 
@@ -33,6 +34,10 @@ What it is not:
 - **Not a sandbox.** An agent that writes a script that pushes, or calls the GitHub API directly, gets past it. It stops the common slip (an agent that "helpfully" pushes after its last commit), not a determined one.
 - **Claude Code only.** It is a Claude Code hook. Codex and Gemini lanes don't run it. For those, use the backstops below.
 - **Hooks must be wired.** `nightlane doctor` reports `missing: hook-bash` for a settings file wired before this hook existed. Run `nightlane init` again: it adds only the missing hook.
+
+### Weekly quota cap
+
+A night of parallel lanes can use up a week of your Claude plan. `--max-weekly PCT` (`70` or `70%`) on `run`, `start` and `headless`, or `[lane] max_weekly = 70` (`NIGHTLANE_LANE_MAX_WEEKLY`) in `config.toml`, stops a lane before its next cycle once your 7-day usage window is at or over that share. It is off by default. The number is `seven_day.used_percentage` from the statusline tee (`scripts/statusline-tee.py` writes `<state>/ratelimits.json`). A snapshot older than 30 minutes, or none at all, never stops a lane. The lane finishes with `weekly cap reached: 70 % of your week used (cap 70 %)`, skips the closing summary run, and `nightlane report` shows `📅 stopped at 70 % of your week (cap 70 %)`.
 
 ## Git-level backstops
 

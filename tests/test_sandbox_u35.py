@@ -1,5 +1,7 @@
 """v3 U35: the sandbox (Dockerfile, .dockerignore, .devcontainer) checked statically, an optional real build, and
 `nightlane run` refusing a non-worktree lane on a protected branch unless --allow-protected."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 

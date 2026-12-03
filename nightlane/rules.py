@@ -1,0 +1,1348 @@
+"""W52: nightlane checks every tick itself — the agent's "done" is a claim until these pass.
+
+U1, the tick checks. When a cycle ticks a unit, nightlane (not the agent) checks:
+
+    commit      the unit's `done: <sha>` (or, without one, the single commit since the lane started whose subject
+                starts with the unit id) is a real commit, no older than the lane, that changes more than the goal
+                and progress files
+    verify      the unit's `verify:` command passes at that commit (a temporary `git worktree`, so uncommitted edits
+                don't count)
+    verify-all  the goal's Verify-all, run at that commit, has no failure the lane's W43 baseline didn't already have
+                (skipped quietly when there is no finished baseline to compare with)
+
+W106, judge: the commit does not edit what judges the tick: the unit's `verify:` test file(s), the goal's verify /
+                Verify-all lines, the test runner config (pytest.ini, conftest.py, jest config, the pytest section of
+                pyproject.toml, package.json test scripts, …) or a script Verify-all runs; allowed for a file the lane
+                created itself or one the unit's text names outside its `verify:` line
+
+U2, the best-practice checks, on the tick's commit (its diff against its first parent):
+
+    tests       a commit that changes code (not tests, not docs) also adds or changes a test, or its message says why
+                not with `no-test: <reason>`
+    kept-tests  no test removed (by name, across the commit's test files, so a moved test is fine), no new skip
+                marker, no fewer asserts in the changed test files
+    lint        the repo's own linters/formatters/type checkers (ruff, flake8, black, mypy, eslint, prettier, tsc,
+                cargo clippy), only those configured in the repo and installed, on the changed files, and only when
+                they were clean on those files before the commit; none configured → skipped quietly
+    secrets     no added line looks like a token or private key (the detail names the file and line, never the value)
+    deps        a changed package manifest is allowed but recorded
+
+W105, drift (a flag in the report, never a rejection): files the commit touches that the unit's text never names, and
+a diff over DRIFT_FACTOR × the lane's median unit diff (`drift`, the `drift` list of a check_cycle row).
+
+Each check is a small function returning (ok, rule, detail): detail is one plain line. `check_cycle` is the one entry
+point the cycle end calls: it checks every unit ticked now that was not ticked before the cycle (`ticked`).
+
+Python 3 stdlib only.
+"""
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+from collections import Counter
+
+from nightlane import baseline as _baseline
+from nightlane import config, goalfile, testpick, verify, worktree
+
+VERIFY_TIMEOUT = verify.VERIFY_TIMEOUT
+
+
+def _key(u):
+    return u['id'] or verify._short(u['title'])
+
+
+def ticked(goal):
+    """The keys (unit id, else its short title) of the ticked units in the goal file; empty when unreadable."""
+    text = goalfile.read_text(goal)
+    if text is None:
+        return set()
+    return {_key(u) for u in goalfile.parse_goal_text(text)['units'] if u['done']}
+
+
+def _one_line(text, n=200):
+    return verify.clip(' '.join((text or '').split()), n)
+
+
+def resolve(repo, unit, since=None, since_ts=None):
+    """(commit or None, detail when None): verify.find_commit() of the unit's `done: <sha>` (the root repo or a repo
+    nested in it), else of the one commit since the lane started whose subject starts with the unit id (root
+    commits since `since`, nested repos' commits since `since_ts`)."""
+    name = _key(unit)
+    if unit.get('sha'):
+        ci = verify.find_commit(repo, unit['sha'])
+        if not ci:
+            subs = verify.sub_repos(repo)
+            inside = f' (nor in the {verify.plural(len(subs), "repo")} inside it)' if subs else ''
+            return None, f'{name} is ticked with done: {unit["sha"]}, but no such commit exists{inside}'
+        return ci, None
+    hits = [(repo, h) for h in verify.subject_match(unit.get('id'), verify.commits_after(repo, since))] if since else []
+    start = since_ts or (verify.commit_ts(repo, since) if since else None)
+    if start and unit.get('id'):
+        for sub in verify.sub_repos(repo):
+            hits += [(sub, h) for h in verify.subject_match(unit['id'], verify.commits_since_ts(sub, start))]
+    if len(hits) == 1:
+        return _in(repo, *hits[0]), None
+    if hits:
+        return None, (f'{name} is ticked without a `done: <sha>` and {len(hits)} commits start with {name}; '
+                      f'add `done: <sha>`')
+    return None, f'{name} is ticked without a `done: <sha>` and no commit since the lane started starts with {name}'
+
+
+def _in(root, at, sha):
+    """find_commit's answer for `sha`, known to live in repo `at` (the root or one of its nested repos)."""
+    ci = verify.commit_info(at, sha)
+    if not ci:
+        return None
+    same = os.path.realpath(at) == os.path.realpath(root)
+    return dict(ci, repo=root if same else at, sub=None if same else os.path.relpath(at, os.path.realpath(root)))
+
+
+def resolve_commit(repo, unit, since=None, since_ts=None):
+    """(full sha or None, detail when None): resolve() without where the commit lives."""
+    ci, why = resolve(repo, unit, since, since_ts)
+    return (ci['sha'] if ci else None), why
+
+
+def _older(repo, ci, since, since_ts=None):
+    """The commit is older than the lane: on the root, `since` (the lane's start commit) or its ancestor; in a nested
+    repo (no shared history), committed before the lane started (`since_ts`, else the start commit's time)."""
+    if not since:
+        return False
+    if ci.get('sub'):
+        start = since_ts or verify.commit_ts(repo, since)
+        return bool(start) and ci['ts'] is not None and ci['ts'] < start
+    return ci['sha'] == since or verify._is_ancestor(repo, ci['sha'], since)
+
+
+def _on_head(ci):
+    """The nested repo's commit is on that repo's HEAD history (done before the lane, still there)."""
+    head = verify._git(ci['repo'], 'rev-parse', '--verify', '-q', 'HEAD')
+    return bool(head) and (ci['sha'] == head or verify._is_ancestor(ci['repo'], ci['sha'], head))
+
+
+def check_commit(repo, unit, goal_rel, since=None, since_ts=None):
+    """(ok, 'commit', detail): the tick's commit exists (in the root repo or a repo nested in it), is not older than
+    the lane and changes real files."""
+    ci, why = resolve(repo, unit, since, since_ts)
+    if not ci:
+        return False, 'commit', why
+    sha, at = ci['sha'], verify.where_text(ci)
+    older = _older(repo, ci, since, since_ts)
+    already = bool(unit.get('already')) and older and (_on_head(ci) if ci['sub'] else True)
+    if older and not already:
+        if ci['sub']:
+            return False, 'commit', f'commit {sha[:7]}{at} is older than the lane (committed before it started)'
+        return False, 'commit', f'commit {sha[:7]} is older than the lane (it started at {since[:7]})'
+    if not ci['files']:
+        return False, 'commit', f'commit {sha[:7]}{at} changes no files'
+    if all(verify._bookkeeping(f, goal_rel) for f in ci['files']):
+        return False, 'commit', f'commit {sha[:7]}{at} only changes the goal and progress files'
+    n = len(ci['files'])
+    if already:
+        return True, 'commit', (f'already done before the lane: commit {sha[:7]}{at} is on its base and changes '
+                                f'{n} file{"s" if n != 1 else ""}')
+    return True, 'commit', f'commit {sha[:7]}{at} changes {n} file{"s" if n != 1 else ""}'
+
+
+class Checkout(worktree.Checkout):
+    """A temporary detached `git worktree` of `repo` at `sha`, with the repo's dependency dirs (W64), removed on exit
+    (also after an error)."""
+
+    def __init__(self, repo, sha, sub=None):
+        super().__init__(repo, sha, prefix='nightlane-rules-', sub=sub)
+
+
+# --- W68: a check that can't run is not a failed check ---------------------------------------------------------
+
+# Lines that say the tool itself could not start (missing module/package, a config it can't load, no such command),
+# most telling first. A TypeScript `error TS2307: Cannot find module` is a finding in the code, not one of these.
+_CANT_RUN = [re.compile(p) for p in (
+    r'Cannot find (?:module|package)\b',
+    r'ERR_MODULE_NOT_FOUND|ERR_REQUIRE_ESM|ERR_PACKAGE_PATH_NOT_EXPORTED|ERR_UNKNOWN_FILE_EXTENSION',
+    r'(?i)failed to load (?:config|plugin|parser)|No ESLint configuration found|Could not find config file'
+    r'|Invalid configuration|ConfigError',
+    r'(?i)command not found|: not found$',
+    r'No module named ',
+    r'Oops! Something went wrong',
+)]
+_FINDING = re.compile(r'\berror TS\d+\b')
+_RC_TEXT = {126: 'not executable', 127: 'command not found'}
+# A commit that changes one of these may itself be why a tool can't run.
+_TOOL_FILES = ('package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml',
+               'pyproject.toml', 'setup.cfg', 'tox.ini', 'Cargo.toml', 'Cargo.lock')
+_TOOL_PREFIXES = ('.eslintrc', 'eslint.config.', '.prettierrc', 'prettier.config.', 'ruff.toml', '.ruff.toml',
+                  '.flake8', 'mypy.ini', '.mypy.ini', 'tsconfig')
+
+
+def cant_run(text, rc, codes=()):
+    """One line saying why a command could not run at all (not: ran and found problems), or ''. `codes` are the
+    tool's own exit codes for "could not start" (eslint/ruff/mypy: 2)."""
+    if rc in (0, None):
+        return ''
+    lines = [ln.strip() for ln in (text or '').splitlines() if ln.strip() and not _FINDING.search(ln)]
+    for pat in _CANT_RUN:
+        for ln in lines:
+            if pat.search(ln):
+                return _one_line(re.sub(r' imported from \S+', '', ln), 160)
+    if rc in _RC_TEXT:
+        return f'exit {rc} ({_RC_TEXT[rc]})'
+    if rc in codes:
+        return f'exit {rc}' + (f': {_one_line(lines[0], 140)}' if lines else '')
+    return ''
+
+
+def _res_text(res):
+    return (res.get('head') or '') + '\n' + (res.get('tail') or '')
+
+
+def _same_reason(a, b):
+    """The same "could not run" line, ignoring paths (the two runs are in different checkouts)."""
+    def norm(s):
+        return re.sub(r'\S*/\S*', '<path>', s or '').strip()
+    return bool(a) and norm(a) == norm(b)
+
+
+def _touches_tools(rows):
+    """The changed paths that configure tools or dependencies."""
+    out = []
+    for st, o, n in rows or []:
+        for path in (o, n):
+            base = os.path.basename(path or '')
+            if base and (base in _TOOL_FILES or base.startswith(_TOOL_PREFIXES)) and path not in out:
+                out.append(path)
+    return out
+
+
+def check_verify(where, unit, sha, timeout=VERIFY_TIMEOUT, repo=None, sub=None):
+    """(ok, 'verify', detail): the unit's `verify:` command run in `where` (a checkout at `sha`). When it could not
+    run at all (W68: no such command, a missing module) and runs into the same wall on the commit before (`repo`
+    given), that is the baseline's business, not this tick's: ok, `skipped (…)`. `sub`: `where` is a checkout of
+    that nested repo (verify.sub_cwd picks where the command runs)."""
+    name = _key(unit)
+    cmd = unit.get('verify')
+    if not cmd:
+        return True, 'verify', f'{name} has no verify command'
+    res = verify.run_verify(cmd, verify.sub_cwd(cmd, where, sub), timeout)
+    if res['ok']:
+        return True, 'verify', f'{name}\'s verify command passes at {sha[:7]}'
+    why = f'timed out after {timeout} s' if res['timeout'] else f'exit {res["rc"]}'
+    last = _one_line((res.get('tail') or '').splitlines()[-1] if res.get('tail') else '', 120)
+    cant = '' if res['timeout'] else cant_run(_res_text(res), res['rc'])
+    if cant and repo:
+        parent = parent_of(repo, sha)
+        if parent != EMPTY_TREE:
+            with Checkout(repo, parent, sub) as base:
+                if base.path:
+                    old = verify.run_verify(cmd, verify.sub_cwd(cmd, base.path, sub), timeout)
+                    if not old['ok'] and _same_reason(cant_run(_res_text(old), old['rc']), cant):
+                        return True, 'verify', (f'skipped ({name}\'s verify could not run at {sha[:7]}: {cant}; '
+                                                f'the same at the base commit, so not this commit\'s doing)')
+        last = cant
+    return False, 'verify', f'{name}\'s verify command fails at {sha[:7]} ({why})' + (f': {last}' if last else '')
+
+
+GATE_OUTPUT = ' (output: {})'
+_OUTPUT_RE = re.compile(r' \(output: [^()]+\)$')
+
+
+def _gate_log(log_path, cmd, sha, runs):
+    """W91: keep the gate's last Verify-all check (command, sha, then exit code and full output of each run: one, or
+    two after a U8 rerun) in `log_path`, replacing the one before. True when written. Never raises: the log is
+    evidence, not control."""
+    if not log_path:
+        return False
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
+        tmp = log_path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(f'command: {cmd}\nsha: {sha}\n')
+            for i, (rc, output) in enumerate(runs, 1):
+                exit_text = 'timed out' if rc is None else f'exit {rc}'
+                if len(runs) > 1:
+                    f.write(f'\n--- run {i} of {len(runs)} ---\n')
+                f.write(f'result: {exit_text}\n\n{output or ""}')
+        os.replace(tmp, log_path)
+        return True
+    except OSError:
+        return False
+
+
+def check_verify_all(where, cmd, sha, base, timeout=None, log_path=None):
+    """(ok, 'verify-all', detail): Verify-all run in `where` (a checkout at `sha`) against the baseline `base`
+    (the lane's W43 result). No new failing test id is ok; a red run without readable ids is ok only when the baseline
+    was red too. With `log_path` (W91) the run's output is kept there and a failed check's detail ends with
+    ` (output: <log_path>)`."""
+    wrote = []
+    res = _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote)
+    if wrote and not res[0]:  # only this run's log, never a stale one from an earlier check
+        return res[0], res[1], res[2] + GATE_OUTPUT.format(log_path)
+    return res
+
+
+def _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote):
+    if not cmd:
+        return True, 'verify-all', 'the goal has no Verify-all'
+    if not isinstance(base, dict) or base.get('status') != 'done':
+        return True, 'verify-all', 'skipped: no baseline to compare with'
+    timeout = timeout or _baseline.timeout_secs()
+    runs = []
+    try:
+        runs.append(_baseline._run_cmd(cmd, where, timeout))
+        res, new = _judge(*runs[0], sha, base, timeout)
+        if new:  # W91b: a new failure may be a flaky test; it rejects only when a second run still has one
+            runs.append(_baseline._run_cmd(cmd, where, timeout))
+            res2, _ = _judge(*runs[1], sha, base, timeout)
+            res = res2 if not res2[0] else (True, 'verify-all', (f'Verify-all at {sha[:7]} passed on rerun '
+                                                                 f'(first run: {_baseline._ids_text(new, 5)})'))
+    except OSError as e:
+        res = False, 'verify-all', f'Verify-all could not run at {sha[:7]}: {_one_line(str(e), 120)}'
+    if runs and _gate_log(log_path, cmd, sha, runs):
+        wrote.append(log_path)
+    return res
+
+
+def _judge(rc, output, sha, base, timeout):
+    """((ok, 'verify-all', detail), new failing ids) for one Verify-all run against the baseline `base`."""
+    if rc is None:
+        return (False, 'verify-all', f'Verify-all did not finish within {max(1, timeout // 60)} min at {sha[:7]}'), []
+    if rc == 0:
+        return (True, 'verify-all', f'Verify-all passes at {sha[:7]}'), []
+    cant = cant_run(output, rc)
+    if cant:
+        tail = base.get('tail') or []
+        tail = '\n'.join(tail) if isinstance(tail, list) else str(tail)
+        if base.get('exit') not in (0, None) and _same_reason(cant_run(tail, base.get('exit')), cant):
+            return (True, 'verify-all', (f'skipped (Verify-all could not run at {sha[:7]}: {cant}; it could not '
+                                         f'run before the lane started either)')), []
+        if base.get('exit') == 0:
+            return (False, 'verify-all', (f'Verify-all could not run at {sha[:7]} ({cant}) and it passed before the '
+                                          f'lane started')), []
+    before = [str(x) for x in base.get('failed') or []]
+    now = _baseline.parse_failures(output)
+    new = [x for x in now if not any(_baseline._same(x, y) for y in before)]
+    if new:
+        word = 'failure' if len(new) == 1 else 'failures'
+        return (False, 'verify-all', f'Verify-all has a new {word}: {_baseline._ids_text(new, 5)}'), new
+    if not now and base.get('exit') == 0:
+        return (False, 'verify-all', (f'Verify-all fails at {sha[:7]} (exit {rc}) and it passed before the lane '
+                                      f'started')), []
+    return (True, 'verify-all', f'Verify-all has no new failures at {sha[:7]} (exit {rc}, as before the lane)'), []
+
+
+# --- U2: best-practice checks ------------------------------------------------------------------------------------
+
+EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+CODE_EXTS = {'.py', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.go', '.rs', '.java', '.kt', '.kts', '.rb', '.php',
+             '.c', '.h', '.cc', '.cpp', '.hpp', '.cs', '.swift', '.m', '.scala', '.sh', '.bash', '.zsh', '.lua',
+             '.dart', '.ex', '.exs', '.vue', '.svelte', '.pl'}
+TEST_DIRS = {'test', 'tests', '__tests__', 'spec', 'specs', 'testing'}
+_TEST_FILE = re.compile(r'(^test_.*\.py$|_test\.(py|go|rb|exs?)$|\.(test|spec)\.[^.]+$|_spec\.rb$'
+                        r'|Tests?\.(java|kt|cs|swift)$)')
+_NO_TEST = re.compile(r'(?im)^\s*no-test:\s*(\S.*)$')
+_TEST_NAMES = [
+    re.compile(r'(?m)^\s*(?:async\s+)?def\s+(test\w*)\s*\('),                    # python
+    re.compile(r'''\b(?:it|test)\s*\(\s*(['"`])(.+?)\1'''),                      # js/ts
+    re.compile(r'(?m)^func\s+(Test\w+)\s*\('),                                     # go
+    re.compile(r'#\[test\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)'),  # rust
+    re.compile(r'@Test\b[^{;]*?\bvoid\s+(\w+)\s*\('),                              # java/kotlin-ish
+    re.compile(r'''(?m)^\s*it\s+(['"])(.+?)\1'''),                                 # ruby/rspec
+]
+_SKIP = re.compile(r'@unittest\.skip|\bunittest\.skip\w*\(|\bskipTest\(|pytest\.mark\.(?:skip|xfail)|\bpytest\.skip\('
+                   r'|\.skip\(|\.todo\(|\bx(?:it|describe|test)\s*\(|@Ignore\b|@Disabled\b|#\[ignore\]'
+                   r'|\bt\.Skip(?:Now|f)?\(')
+_ASSERT = re.compile(r'\bassert|\bexpect\s*\(|\bt\.(?:Error|Errorf|Fatal|Fatalf)\(|\.should\b|\bself\.fail\(')
+SECRETS = [
+    ('private key', re.compile(r'-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----')),
+    ('AWS access key', re.compile(r'\b(?:AKIA|ASIA)[0-9A-Z]{16}\b')),
+    ('GitHub token', re.compile(r'\bgh[pousr]_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{22,}')),
+    ('Slack token', re.compile(r'\bxox[abprs]-[A-Za-z0-9-]{10,}')),
+    ('API key', re.compile(r'\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}')),
+    ('Google API key', re.compile(r'\bAIza[0-9A-Za-z_-]{35}\b')),
+    ('Stripe key', re.compile(r'\b[rs]k_live_[0-9A-Za-z]{20,}')),
+]
+MANIFESTS = {'package.json', 'pyproject.toml', 'setup.py', 'setup.cfg', 'Pipfile', 'Cargo.toml', 'go.mod', 'Gemfile',
+             'composer.json', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'Package.swift', 'mix.exs',
+             'pubspec.yaml', 'environment.yml'}
+
+
+def _manifest(path):
+    b = os.path.basename(path)
+    return b in MANIFESTS or (b.startswith('requirements') and b.endswith('.txt')) or b.endswith('.csproj')
+
+
+def is_test_file(path):
+    """True for a path that holds tests: under a test directory, or named like a test file."""
+    parts = path.split('/')
+    return any(p in TEST_DIRS for p in parts[:-1]) or bool(_TEST_FILE.search(parts[-1]))
+
+
+def is_code_file(path):
+    return os.path.splitext(path)[1].lower() in CODE_EXTS and not is_test_file(path)
+
+
+def parent_of(repo, sha):
+    """The commit's first parent, or git's empty tree for a root commit."""
+    return verify._git(repo, 'rev-parse', '--verify', '-q', f'{sha}^1') or EMPTY_TREE
+
+
+def changes(repo, sha, parent=None):
+    """[(status letter, old path, new path)] of the commit against its first parent; renames are kept as R."""
+    parent = parent or parent_of(repo, sha)
+    out = verify._git(repo, 'diff', '--name-status', '-M', '--no-color', parent, sha) or ''
+    rows = []
+    for line in out.splitlines():
+        bits = line.split('\t')
+        if len(bits) < 2:
+            continue
+        st = bits[0][:1]
+        old, new = (bits[1], bits[2]) if st in 'RC' and len(bits) > 2 else (bits[1], bits[1])
+        rows.append((st, None if st == 'A' else old, None if st == 'D' else new))
+    return rows
+
+
+def _show(repo, rev, path):
+    if not path or rev == EMPTY_TREE:
+        return ''
+    return verify._git(repo, 'show', f'{rev}:{path}') or ''
+
+
+def _names(text):
+    c = Counter()
+    for rx in _TEST_NAMES:
+        for m in rx.finditer(text):
+            c[m.group(m.lastindex)] += 1
+    return c
+
+
+def _files_text(files, n=3):
+    shown = ', '.join(files[:n])
+    return shown + (f' and {len(files) - n} more' if len(files) > n else '')
+
+
+def check_tests(repo, sha, rows=None):
+    """(ok, 'tests', detail): a commit that changes code also adds or changes a test, or says `no-test: <reason>`."""
+    rows = changes(repo, sha) if rows is None else rows
+    code = [n or o for st, o, n in rows if is_code_file(n or o)]
+    tests = [n for st, o, n in rows if n and is_test_file(n)]
+    if not code:
+        return True, 'tests', 'no code changed'
+    if tests:
+        return True, 'tests', f'code and tests change together ({_files_text(tests, 2)})'
+    msg = verify._git(repo, 'show', '-s', '--format=%B', sha) or ''
+    m = _NO_TEST.search(msg)
+    if m:
+        return True, 'tests', f'no test change, the commit says why: {_one_line(m.group(1), 120)}'
+    return False, 'tests', (f'commit {sha[:7]} changes code ({_files_text(code)}) but adds or changes no test; add '
+                            f'a test, or say why in the commit message with `no-test: <reason>`')
+
+
+def check_kept_tests(repo, sha, rows=None, parent=None):
+    """(ok, 'kept-tests', detail): no test removed, skipped or left with fewer asserts by the commit."""
+    parent = parent or parent_of(repo, sha)
+    rows = changes(repo, sha, parent) if rows is None else rows
+    olds = [_show(repo, parent, o) for st, o, n in rows if o and is_test_file(o)]
+    news = [_show(repo, sha, n) for st, o, n in rows if n and is_test_file(n)]
+    if not olds:
+        return True, 'kept-tests', 'no existing test changed' if not news else 'only new tests'
+    gone = sorted((_names(''.join(olds)) - _names(''.join(news))).keys())
+    if gone:
+        word = 'test' if len(gone) == 1 else 'tests'
+        return False, 'kept-tests', f'commit {sha[:7]} removes {len(gone)} {word}: {_files_text(gone)}'
+    skips = (sum(len(_SKIP.findall(t)) for t in olds), sum(len(_SKIP.findall(t)) for t in news))
+    if skips[1] > skips[0]:
+        n = skips[1] - skips[0]
+        return False, 'kept-tests', f'commit {sha[:7]} adds {n} skip marker{"s" if n != 1 else ""} to the tests'
+    asserts = (sum(len(_ASSERT.findall(t)) for t in olds), sum(len(_ASSERT.findall(t)) for t in news))
+    if asserts[1] < asserts[0]:
+        return False, 'kept-tests', (f'commit {sha[:7]} leaves the changed tests with fewer asserts '
+                                     f'({asserts[0]} before, {asserts[1]} after)')
+    return True, 'kept-tests', 'no test removed, skipped or weakened'
+
+
+def added_lines(repo, sha, parent=None):
+    """[(path, line number, text)] of the lines the commit adds."""
+    parent = parent or parent_of(repo, sha)
+    out = verify._git(repo, 'diff', '-U0', '--no-color', '--no-ext-diff', parent, sha) or ''
+    rows, path, n = [], None, 0
+    for line in out.splitlines():
+        if line.startswith('+++ '):
+            path = line[6:] if line.startswith('+++ b/') else None
+        elif line.startswith('@@'):
+            m = re.search(r'\+(\d+)', line)
+            n = int(m.group(1)) if m else 0
+        elif line.startswith('+') and path:
+            rows.append((path, n, line[1:]))
+            n += 1
+    return rows
+
+
+def check_secrets(repo, sha, parent=None):
+    """(ok, 'secrets', detail): no added line looks like a token or a private key. The value is never shown."""
+    hits = []
+    for path, n, text in added_lines(repo, sha, parent):
+        for kind, rx in SECRETS:
+            if rx.search(text):
+                hits.append(f'{"an" if kind[0] in "AEIOU" else "a"} {kind} in {path}:{n}')
+                break
+    if hits:
+        return False, 'secrets', (f'commit {sha[:7]} adds what looks like {_files_text(hits, 2)}; remove it and '
+                                  f'rotate it if it is real')
+    return True, 'secrets', 'no secrets found in the added lines'
+
+
+def check_deps(repo, sha, rows=None):
+    """(True, 'deps', detail): a changed package manifest is allowed; the detail records which."""
+    rows = changes(repo, sha) if rows is None else rows
+    files = sorted({n or o for st, o, n in rows if _manifest(n or o)})
+    if files:
+        return True, 'deps', f'package manifest changed (recorded): {_files_text(files)}'
+    return True, 'deps', 'no package manifest changed'
+
+
+def _has(root, *names):
+    return any(os.path.exists(os.path.join(root, n)) for n in names)
+
+
+def _mentions(root, name, needle):
+    try:
+        with open(os.path.join(root, name), encoding='utf-8', errors='replace') as f:
+            return needle in f.read()
+    except OSError:
+        return False
+
+
+PY_EXTS = ('.py', '.pyi')
+JS_EXTS = ('.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.vue', '.svelte')
+LINTERS = [
+    {'name': 'ruff', 'exts': PY_EXTS, 'argv': ['ruff', 'check'], 'cant': (2,),
+     'on': lambda r: _has(r, 'ruff.toml', '.ruff.toml') or _mentions(r, 'pyproject.toml', '[tool.ruff')},
+    {'name': 'flake8', 'exts': PY_EXTS, 'argv': ['flake8'],
+     'on': lambda r: _has(r, '.flake8') or _mentions(r, 'setup.cfg', '[flake8]')
+     or _mentions(r, 'tox.ini', '[flake8]')},
+    {'name': 'black', 'exts': PY_EXTS, 'argv': ['black', '--check', '-q'],
+     'on': lambda r: _mentions(r, 'pyproject.toml', '[tool.black]')},
+    {'name': 'mypy', 'exts': PY_EXTS, 'argv': ['mypy'], 'cant': (2,),
+     'on': lambda r: _has(r, 'mypy.ini', '.mypy.ini') or _mentions(r, 'pyproject.toml', '[tool.mypy')
+     or _mentions(r, 'setup.cfg', '[mypy')},
+    {'name': 'eslint', 'exts': JS_EXTS, 'argv': ['eslint'], 'cant': (2,),
+     'on': lambda r: _has(r, '.eslintrc', '.eslintrc.js', '.eslintrc.cjs', '.eslintrc.json', '.eslintrc.yml',
+                          '.eslintrc.yaml', 'eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs',
+                          'eslint.config.ts') or _mentions(r, 'package.json', '"eslintConfig"')},
+    {'name': 'prettier', 'exts': JS_EXTS + ('.json', '.css', '.scss', '.md', '.html', '.yml', '.yaml'),
+     'argv': ['prettier', '--check'],
+     'on': lambda r: _has(r, '.prettierrc', '.prettierrc.json', '.prettierrc.js', '.prettierrc.cjs', '.prettierrc.yml',
+                          '.prettierrc.yaml', 'prettier.config.js', 'prettier.config.cjs', 'prettier.config.mjs')
+     or _mentions(r, 'package.json', '"prettier":')},
+    {'name': 'tsc', 'exts': ('.ts', '.tsx'), 'argv': ['tsc', '--noEmit', '-p', '.'], 'whole': True,
+     'on': lambda r: _has(r, 'tsconfig.json')},
+    {'name': 'cargo clippy', 'exts': ('.rs',), 'argv': ['cargo', 'clippy', '-q', '--', '-D', 'warnings'],
+     'whole': True, 'needs': 'cargo-clippy', 'on': lambda r: _has(r, 'Cargo.toml')},
+]
+
+
+def find_tool(repo, exe):
+    """The path of `exe` from the repo's own environments (node_modules/.bin, .venv, venv), else PATH."""
+    for sub in ('node_modules/.bin', '.venv/bin', 'venv/bin'):
+        p = os.path.join(repo, sub, exe)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return shutil.which(exe)
+
+
+def linters(repo, where, changed):
+    """[(linter, exe path, the changed files it applies to)] for every linter configured at `where` (a checkout)
+    and installed, with at least one changed file it covers."""
+    out = []
+    for lt in LINTERS:
+        files = [f for f in changed if f.lower().endswith(lt['exts'])]
+        if not files or not lt['on'](where):
+            continue
+        exe = find_tool(repo, lt['argv'][0])
+        if not exe or (lt.get('needs') and not find_tool(repo, lt['needs'])):
+            continue
+        out.append((lt, exe, files))
+    return out
+
+
+def _lint_run(lt, exe, where, files, timeout):
+    argv = [exe] + lt['argv'][1:] + ([] if lt.get('whole') else files)
+    return verify.run_verify(' '.join(shlex.quote(a) for a in argv), where, timeout)
+
+
+def _ran_at_base(lt, exe, bp, where, files, rows, timeout):
+    """True when the linter `lt` ran (clean or with findings) at the base checkout `bp` on the changed files: their
+    old paths, and the commit's new files copied in for the run and removed after it. False when it could not run
+    there either, or there is no base to try (a root commit, a checkout that failed): then nothing shows that this
+    commit is what stopped it."""
+    if not bp:
+        return False
+    if lt.get('whole'):
+        args, added = files, []
+    else:
+        olds = {n: o for st, o, n in rows if n}
+        args, added = [], []
+        for f in files:
+            o = olds.get(f)
+            if o and os.path.exists(os.path.join(bp, o)):
+                args.append(o)
+            elif not os.path.exists(os.path.join(bp, f)) and os.path.isfile(os.path.join(where, f)):
+                added.append(f)
+        args += added
+    if not args:
+        return False
+    made = []
+    try:
+        for f in added:
+            dst = os.path.join(bp, f)
+            os.makedirs(os.path.dirname(dst) or bp, exist_ok=True)
+            shutil.copyfile(os.path.join(where, f), dst)
+            made.append(dst)
+        was = _lint_run(lt, exe, bp, args, timeout)
+    except OSError:
+        return False
+    finally:
+        for dst in made:
+            try:
+                os.remove(dst)
+            except OSError:
+                pass
+    if was['timeout']:
+        return False
+    return bool(was['ok'] or not cant_run(_res_text(was), was['rc'], lt.get('cant', ())))
+
+
+def check_lint(repo, where, sha, rows=None, parent=None, timeout=VERIFY_TIMEOUT):
+    """(ok, 'lint', detail): each configured, installed linter that covers a changed file is clean at `where` (a
+    checkout at `sha`), unless it was already not clean on those files at the parent (then it is not held against
+    the tick). A linter that could not run at all (W68: its config or a module would not load, no such command) is
+    `skipped (<name> could not run: <why>)`, never a rejection, unless this commit changed the tool's config and the
+    tool still ran before it."""
+    parent = parent or parent_of(repo, sha)
+    rows = changes(repo, sha, parent) if rows is None else rows
+    changed = [n for st, o, n in rows if n]
+    todo = linters(repo, where, changed)
+    if not todo:
+        return True, 'lint', 'skipped: no linter configured and installed for the changed files'
+    names, skipped, cant = [], [], []
+    base = None
+
+    def base_path():
+        nonlocal base
+        if parent == EMPTY_TREE:
+            return None
+        if base is None:
+            base = Checkout(repo, parent).__enter__()
+        return base.path
+
+    try:
+        for lt, exe, files in todo:
+            res = _lint_run(lt, exe, where, files, timeout)
+            if res['ok']:
+                names.append(lt['name'])
+                continue
+            old = [o for st, o, n in rows if o and n in files] if not lt.get('whole') else files
+            why_not = '' if res['timeout'] else cant_run(_res_text(res), res['rc'], lt.get('cant', ()))
+            if why_not:
+                tools = _touches_tools(rows)
+                if not tools:
+                    cant.append(f'{lt["name"]} could not run: {why_not}')
+                    continue
+                if not _ran_at_base(lt, exe, base_path(), where, files, rows, timeout):
+                    cant.append(f'{lt["name"]} could not run: {why_not}')
+                    continue
+                return False, 'lint', (f'{lt["name"]} could not run after this commit (it changes '
+                                       f'{_files_text(tools, 2)}): {why_not}')
+            if old:
+                bp = base_path()
+                if parent != EMPTY_TREE and not bp:
+                    skipped.append(lt['name'])
+                    continue
+                if bp and not _lint_run(lt, exe, bp, old, timeout)['ok']:
+                    skipped.append(lt['name'])
+                    continue
+            said = [ln for ln in (res.get('tail') or '').splitlines() if ln.strip()]
+            why = 'timed out' if res['timeout'] else _one_line(said[0] if said else f'exit {res["rc"]}', 120)
+            return False, 'lint', f'{lt["name"]} fails on {_files_text(files, 2)} at {sha[:7]}: {why}'
+    finally:
+        if base is not None:
+            base.__exit__(None, None, None)
+    parts = [f'{", ".join(names)} clean on the changed files'] if names else []
+    if skipped:
+        parts.append(f'{", ".join(skipped)} not checked (it was not clean before this commit)')
+    if cant:
+        parts.append(f'skipped ({"; ".join(cant)})')
+    return True, 'lint', '; '.join(parts)
+
+
+def check_practice(repo, where, sha, timeout=VERIFY_TIMEOUT):
+    """[(ok, rule, detail)] of every U2 check for the commit `sha`; `where` is a checkout at it."""
+    parent = parent_of(repo, sha)
+    rows = changes(repo, sha, parent)
+    return [check_tests(repo, sha, rows), check_kept_tests(repo, sha, rows, parent),
+            check_lint(repo, where, sha, rows, parent, timeout), check_secrets(repo, sha, parent),
+            check_deps(repo, sha, rows)]
+
+
+def check_tick(repo, goal, unit, since=None, base=None, cwd_rel='.', timeout=VERIFY_TIMEOUT, all_timeout=None,
+               log_path=None, since_ts=None):
+    """[(ok, rule, detail)] for one ticked unit: commit first; the best-practice, verify and Verify-all checks share
+    one checkout at that commit and run only when the commit check passed. A commit of a repo nested in `repo`
+    (backend/ inside ~/app) is checked in that repo, its checkout placed at <tmp>/root/<sub> with the
+    root's other nested repos beside it, so commands written from the root still find their folders."""
+    goal_rel = os.path.relpath(os.path.realpath(goal), os.path.realpath(repo))
+    first = check_commit(repo, unit, goal_rel, since, since_ts)
+    if not first[0]:
+        return [first]
+    ci, _ = resolve(repo, unit, since, since_ts)
+    sha, sub, at = ci['sha'], ci['sub'], ci['repo']
+    if sub:  # paths as the nested repo sees them; the lane's start commit is not in its history
+        goal_rel = os.path.relpath(os.path.realpath(goal), os.path.realpath(at))
+        cwd_rel = os.path.relpath(os.path.join(os.path.realpath(repo), cwd_rel or '.'), os.path.realpath(at))
+        since = None
+    with Checkout(at, sha, sub) as co:
+        if not co.path:
+            return [first, (False, 'verify', f'could not check out {sha[:7]}: {_one_line(co.error, 120)}')]
+        if sub:
+            _beside(repo, co.path, sub)
+        va = _baseline.verify_all(goal)
+        if sub:
+            where = verify.sub_cwd(va, co.path, sub)
+        else:
+            where = os.path.join(co.path, cwd_rel) if cwd_rel and not cwd_rel.startswith('..') else co.path
+        if va and (unit.get('verify') or '').strip() == va.strip():
+            # `verify: run Verify-all`: one run, with Verify-all's (long) timeout, never the 300 s unit timeout
+            if isinstance(base, dict) and base.get('status') == 'done':
+                vcheck = (True, 'verify', f'{_key(unit)}\'s verify is Verify-all: checked by the Verify-all check')
+            else:
+                vcheck = check_verify(co.path, unit, sha, all_timeout or _baseline.timeout_secs(), at, sub)
+        else:
+            vcheck = check_verify(co.path, unit, sha, timeout, at, sub)
+        judge = check_judge(at, unit, sha, goal_rel, since, va, cwd_rel)
+        out = [first, judge] + check_practice(at, co.path, sha, timeout) + [vcheck]
+        out.append(gate_verify_all(goal, co.path, where, va, sha, base, all_timeout, log_path, since, sub, cwd_rel,
+                                   goal_rel))
+    return out
+
+
+# --- W134: the per-cycle Verify-all runs the tests the change touches; the whole suite at the end, every Nth check ---
+
+def checks_path(log_path):
+    """Where the gate keeps its W134 record (last full run, last passed sha, picked checks since the last full run):
+    beside the gate log, `<lane>.checks.json`. None without a gate log."""
+    if not log_path:
+        return None
+    stem = log_path[:-len('.gate.log')] if log_path.endswith('.gate.log') else log_path
+    return stem + '.checks.json'
+
+
+def read_checks(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _write_checks(path, d):
+    try:
+        tmp = path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(d, f, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def plan_checks(goal, root, cmd, sha, since, record, sub=None, cwd_rel='.', goal_rel=None):
+    """testpick.Pick for this tick's Verify-all check. 'full' (with the reason) when `[lane] checks = full`, when the
+    goal has no open unit left the lane can do, on every Nth check (`[lane] full_checks_every`), when the run is in a
+    nested repo or a subfolder, or when the picker is unsure; else the pick for the diff since the last passed check
+    (the lane's start the first time); the goal and progress files (`goal_rel` in the repo) don't count."""
+    if config.checks_mode() == 'full':
+        return testpick.full(cmd, 'checks = full')
+    if sub or (cwd_rel or '.') != '.':
+        return testpick.full(cmd, 'Verify-all runs in a subfolder or nested repo')
+    g = goalfile.parse_goal(goal) or {}
+    if not g.get('actionable'):
+        return testpick.full(cmd, 'the goal has no open unit left')
+    every = config.full_checks_every()
+    if int(record.get('since_full') or 0) + 1 >= every:
+        return testpick.full(cmd, f'every {every}th check runs the whole suite' if every > 1 else 'every check')
+    base = record.get('last_ok') or since or parent_of(root, sha)
+    rel = goal_rel or ''
+    lane_files = [rel, rel[:-3] + '-PROGRESS.md'] if rel.endswith('.md') else [rel]
+    return testpick.pick(root, base, sha, cmd, lane_files)
+
+
+def _tag(detail, label):
+    return detail.replace('Verify-all', f'Verify-all ({label})', 1) if 'Verify-all' in detail else detail
+
+
+def gate_verify_all(goal, root, where, cmd, sha, base, timeout=None, log_path=None, since=None, sub=None,
+                    cwd_rel='.', goal_rel=None):
+    """The tick's Verify-all check with W134 picking. Without a gate log (no record to count full runs by) this is
+    the plain check_verify_all: the whole suite. The detail says which ran: `Verify-all (picked 12 modules) …` or
+    `Verify-all (full) …`. A pass moves the record on (`last_ok`; a full pass also `last_full`)."""
+    path = checks_path(log_path)
+    if not path or not cmd or not isinstance(base, dict) or base.get('status') != 'done':
+        return check_verify_all(where, cmd, sha, base, timeout, log_path)
+    record = read_checks(path)
+    try:
+        p = plan_checks(goal, root, cmd, sha, since, record, sub, cwd_rel, goal_rel)
+    except Exception as e:  # the picker is a speed-up; any doubt runs the whole suite
+        p = testpick.full(cmd, f'the picker failed ({type(e).__name__})')
+    if p.kind == 'none':
+        res = True, 'verify-all', f'Verify-all (picked 0 modules): the change at {sha[:7]} reaches no test'
+    else:
+        ok, rule, detail = check_verify_all(where, p.cmd, sha, base, timeout, log_path)
+        n = len(p.modules)
+        label = 'full' if p.kind == 'full' else f'picked {n} module{"" if n == 1 else "s"}'
+        res = ok, rule, _tag(detail, label)
+    if res[0]:
+        record.update(last_ok=sha, last_kind=p.kind, last_reason=p.reason, last_cmd=p.cmd)
+        if p.kind == 'full':
+            record.update(last_full=sha, since_full=0)
+        else:
+            record['since_full'] = int(record.get('since_full') or 0) + 1
+        _write_checks(path, record)
+    return res
+
+
+def next_check_kind(goal, log_path, base=None):
+    """W134 U3: 'picked' | 'full' — what the next tick check's Verify-all will most likely run, read before it runs
+    (for the `checking cycle N (picked tests)` row). Cheap: no diff is read, so the picker may still widen a
+    'picked' to the whole suite; a 'full' here is always full. No finished baseline yet (none, or still running):
+    'full' — the picker never runs then, so the row never says `picked tests`."""
+    path = checks_path(log_path)
+    if not path or not isinstance(base, dict) or base.get('status') != 'done':
+        return 'full'
+    if config.checks_mode() == 'full':
+        return 'full'
+    if not (goalfile.parse_goal(goal) or {}).get('actionable'):
+        return 'full'
+    record = read_checks(path)
+    return 'full' if int(record.get('since_full') or 0) + 1 >= config.full_checks_every() else 'picked'
+
+
+def doing_label(kind):
+    return 'all tests' if kind == 'full' else 'picked tests'
+
+
+def needs_final(repo, log_path, head=None):
+    """W134 U3: the sha a DONE lane must still run the whole Verify-all at before it finishes, or None. Only for a lane
+    whose gate kept a W134 record (it picked at least once, or counted its full runs): when its last full pass is
+    older than the lane's last commit. A record from a nested repo (its shas are not in `repo`) needs nothing here:
+    every check there is full."""
+    path = checks_path(log_path)
+    record = read_checks(path) if path else {}
+    if not record or not repo:
+        return None
+    head = head or _git_out(repo, 'rev-parse', 'HEAD')
+    if not head or record.get('last_full') == head:
+        return None
+    seen = record.get('last_ok') or record.get('last_full')
+    if seen and not _git_out(repo, 'rev-parse', '--verify', '-q', f'{seen}^{{commit}}'):
+        return None
+    return head
+
+
+def _git_out(repo, *args):
+    try:
+        r = subprocess.run(['git', *args], cwd=repo, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return r.stdout.strip() if r.returncode == 0 else ''
+
+
+def final_check(goal, repo, base, log_path, cwd_rel='.', timeout=None, head=None):
+    """W134 U3: a picked-only pass is never the final word. (ok, 'verify-all', `Verify-all (full, final) …`) for the
+    whole Verify-all at the lane's last commit, run against the same W43 baseline; None when no final run is needed
+    (no W134 record, the last full pass is at the last commit, no baseline, no Verify-all). A pass records
+    `last_full`."""
+    cmd = _baseline.verify_all(goal)
+    if not cmd or not isinstance(base, dict) or base.get('status') != 'done':
+        return None
+    sha = needs_final(repo, log_path, head)
+    if not sha:
+        return None
+    with Checkout(repo, sha) as co:
+        if not co.path:
+            return False, 'verify-all', f'could not check out {sha[:7]}: {_one_line(co.error, 120)}'
+        where = os.path.join(co.path, cwd_rel) if cwd_rel and cwd_rel != '.' and not cwd_rel.startswith('..') \
+            else co.path
+        ok, rule, detail = check_verify_all(where, cmd, sha, base, timeout or _baseline.timeout_secs(), log_path)
+    res = ok, rule, _tag(detail, 'full, final' if ok else f'full, final at {sha[:7]}')  # the commit no tick named
+    if ok:
+        path = checks_path(log_path)
+        record = read_checks(path)
+        record.update(last_ok=sha, last_full=sha, since_full=0, last_kind='full', last_reason='final run at DONE',
+                      last_cmd=cmd)
+        _write_checks(path, record)
+    return res
+
+
+def final_row(goal, check):
+    """A check_cycle row that puts a failed final run on the goal's last ticked unit (apply() unticks it with the
+    REJECTED(nightlane) note, so the lane has work again); None when no unit is ticked."""
+    text = goalfile.read_text(goal)
+    done = [u for u in goalfile.parse_goal_text(text)['units'] if u['done']] if text is not None else []
+    if not done:
+        return None
+    return {'unit': _key(done[-1]), 'ok': bool(check[0]), 'checks': [check], 'drift': []}
+
+
+def final_gate(st, lane, state_dir, head=None, today=None):
+    """W134 U3, the DONE lane's last check: (check, actions). `check` is None when no final run was needed; a failed
+    run unticks the last ticked unit (`actions` as apply() returns them). Runs minutes: the caller beats."""
+    b, _ = _baseline.read(st, lane, state_dir)
+    repo = st.get('repo')
+    cwd_rel = os.path.relpath(st.get('cwd') or repo, repo) if repo else '.'
+    log_path = os.path.join(state_dir, f'{lane}.gate.log')
+    check = final_check(st['goal'], repo, b, log_path, cwd_rel, head=head)
+    if not check or check[0]:
+        return check, []
+    row = final_row(st['goal'], check)
+    if not today:
+        import datetime as _dt
+        today = _dt.date.today().isoformat()
+    return check, (apply(st['goal'], [row], today) if row else [])
+
+
+def _beside(root, wt, sub):
+    """Link the root's other nested repos (their live folders) next to checkout `wt` of nested repo `sub`, so a
+    command that spans them (`cd backend && … && cd ../frontend && …`) runs."""
+    top = wt[:-len(sub)].rstrip(os.sep)
+    for other in verify.sub_repos(root):
+        rel = os.path.relpath(other, os.path.realpath(root))
+        dst = os.path.join(top, rel)
+        if rel == sub or os.path.lexists(dst) or sub.startswith(rel + os.sep) or rel.startswith(sub + os.sep):
+            continue
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.symlink(other, dst)
+        except OSError:
+            pass
+
+
+def check_cycle(goal, repo, before, since=None, baseline=None, cwd_rel='.', timeout=VERIFY_TIMEOUT,
+                all_timeout=None, log_path=None, since_ts=None):
+    """The cycle end's entry point: [{'unit', 'ok', 'checks': [(ok, rule, detail)]}] for every unit ticked in the
+    goal file now whose key is not in `before` (`ticked(goal)` taken when the cycle started). `since` is the lane's
+    starting commit, `since_ts` when the lane started (dates commits of nested repos), `baseline` its W43 result,
+    `log_path` where the Verify-all output is kept (W91). [] when nothing was newly ticked or the goal can't be
+    read."""
+    text = goalfile.read_text(goal)
+    if text is None or not repo:
+        return []
+    out = []
+    units = goalfile.parse_goal_text(text)['units']
+    goal_rel = os.path.relpath(os.path.realpath(goal), os.path.realpath(repo))
+    for u in units:
+        if not u['done'] or _key(u) in (before or ()):
+            continue
+        checks = check_tick(repo, goal, u, since, baseline, cwd_rel, timeout, all_timeout, log_path, since_ts)
+        row = {'unit': _key(u), 'ok': all(c[0] for c in checks), 'checks': checks, 'drift': []}
+        if row['ok']:  # W105: drift of a passed tick only (a rejected one is unticked); a flag, never part of 'ok'
+            ci, _ = resolve(repo, u, since, since_ts)
+            row['drift'] = drift(repo, u, ci['sha'], goal_rel, units, since, since_ts) if ci else []
+        out.append(row)
+    return out
+
+
+# --- W106: a locked judge (the tick may not edit what judges it) ---
+
+# Whole files that configure the test runner; a change to any of them can change what passes.
+JUDGE_FILES = ('pytest.ini', 'conftest.py', 'noxfile.py', '.mocharc', 'jest.config.', 'vitest.config.', 'karma.conf.',
+               'phpunit.xml', 'playwright.config.', 'cypress.config.', 'ava.config.')
+# Files where only the test runner's own section counts: {file name: header regex}.
+JUDGE_SECTIONS = {'pyproject.toml': re.compile(r'^\[tool\.pytest\b'), 'setup.cfg': re.compile(r'^\[tool:pytest\]'),
+                  'tox.ini': re.compile(r'^\[(?:pytest|tox\b|testenv\b)')}
+_JUDGE_PKG_KEYS = ('jest', 'mocha', 'ava', 'vitest', 'c8', 'nyc')
+_SCRIPT_EXTS = ('.sh', '.bash', '.py', '.js', '.mjs', '.cjs', '.ts', '.rb', '.pl', '.ps1')
+_VERIFY_LINE = re.compile(r'^\s*(?:[-*]\s*)?(?:verify|verify-all)\s*:', re.I)
+_MODULE = re.compile(r'^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$')
+
+
+def _cmd_paths(cmd):
+    """The repo-relative paths a command line may name: path tokens (pytest node ids cut at `::`) and dotted
+    modules (`tests.test_x.T.test_a` → tests/test_x.py, tests/test_x/T.py, …)."""
+    try:
+        toks = shlex.split(cmd or '')
+    except ValueError:
+        toks = (cmd or '').split()
+    out = set()
+    for t in toks:
+        t = t.split('::')[0].rstrip(':;,')
+        if not t or t.startswith('-') or any(c.isspace() for c in t):
+            continue
+        t = t[2:] if t.startswith('./') else t
+        if _MODULE.match(t) and os.path.splitext(t)[1] not in _SCRIPT_EXTS + ('.md', '.txt', '.json', '.toml'):
+            bits = t.split('.')
+            out.update('/'.join(bits[:i]) + '.py' for i in range(1, len(bits) + 1))
+        if '/' in t or os.path.splitext(t)[1]:
+            out.add(t.rstrip('/'))
+    return out
+
+
+def _section(text, rx):
+    """The lines of the INI/TOML sections whose header matches `rx`."""
+    keep, out = False, []
+    for line in (text or '').splitlines():
+        if line.startswith('['):
+            keep = bool(rx.match(line))
+        if keep:
+            out.append(line.rstrip())
+    return out
+
+
+def _pkg_test(text):
+    import json
+    try:
+        d = json.loads(text or '{}')
+    except ValueError:
+        return text  # unreadable: any change counts
+    if not isinstance(d, dict):
+        return text
+    scripts = d.get('scripts') if isinstance(d.get('scripts'), dict) else {}
+    return ({k: v for k, v in scripts.items() if k.split(':')[0] in ('test', 'pretest', 'posttest')},
+            {k: d.get(k) for k in _JUDGE_PKG_KEYS})
+
+
+def _runner_change(repo, parent, sha, old):
+    """True when the commit changes the test runner part of the existing file `old`."""
+    base = os.path.basename(old)
+    if base.startswith(JUDGE_FILES):
+        return True
+    if base in JUDGE_SECTIONS:
+        rx = JUDGE_SECTIONS[base]
+        return _section(_show(repo, parent, old), rx) != _section(_show(repo, sha, old), rx)
+    if base == 'package.json':
+        return _pkg_test(_show(repo, parent, old)) != _pkg_test(_show(repo, sha, old))
+    return False
+
+
+def _unit_names(unit):
+    """The unit's _named() without its `verify:` line(s), which always name the judge."""
+    body = [b for b in unit.get('body_lines') or [] if not _VERIFY_LINE.match(b)]
+    return _named({'title': unit.get('title'), 'body_lines': body})[0]
+
+
+def check_judge(repo, unit, sha, goal_rel, since=None, verify_all=None, cwd_rel='.'):
+    """(ok, 'judge', detail): the commit leaves alone what judges the tick: the unit's `verify:` test file(s), the
+    goal's verify / Verify-all lines, the test runner config and the files Verify-all runs. A file the lane created
+    itself (absent at `since`, the lane start) is its own; a file the unit's text names (outside `verify:`) is
+    allowed."""
+    parent = parent_of(repo, sha)
+    judge_at = since if since and verify._is_ancestor(repo, since, sha) else parent
+    named = _unit_names(unit)
+    pre = '' if not cwd_rel or cwd_rel in ('.', './') or cwd_rel.startswith('..') else cwd_rel.rstrip('/') + '/'
+    unit_tests = {p for p in _cmd_paths(unit.get('verify')) if is_test_file(p)}
+    setup = {pre + p for p in _cmd_paths(verify_all) if is_test_file(p) or p.endswith(_SCRIPT_EXTS)}
+    hits = []
+    for st, old, new in changes(repo, sha, parent):
+        if not old or verify._bookkeeping(old, goal_rel):
+            continue
+        if not verify._git(repo, 'rev-parse', '--verify', '-q', f'{judge_at}:{old}'):
+            continue  # the lane made it: its own to change
+        base = os.path.basename(old)
+        if old in named or base in named or os.path.splitext(old)[0] in named:
+            continue
+        if old in unit_tests:
+            hits.append(f"{old} ({_key(unit)}'s verify test)")
+        elif old in setup:
+            hits.append(f'{old} (what Verify-all runs)')
+        elif _runner_change(repo, parent, sha, old):
+            hits.append(f'{old} (test runner config)')
+    if goal_rel and not goal_rel.startswith('..') and os.path.basename(goal_rel) not in named:
+        lines = lambda t: {x.strip() for x in t.splitlines() if _VERIFY_LINE.match(x)}  # noqa: E731
+        gone = sorted(lines(_show(repo, parent, goal_rel)) - lines(_show(repo, sha, goal_rel)))
+        if gone:
+            hits.append(f'{goal_rel} (its verify line {_one_line(gone[0], 80)})')
+    if hits:
+        return False, 'judge', (f'commit {sha[:7]} edits what judges the tick: {_files_text(hits, 2)}; a unit may '
+                                f'change its own judge only when its text names the file')
+    return True, 'judge', 'no verify test, verify line or test runner config changed'
+
+
+# --- W105: the drift flag (a flag in the report, never a rejection) ---
+
+DRIFT_FACTOR = 3       # a unit's diff over this many times the lane's median unit diff is drift
+DRIFT_FLOOR = 50       # ... and only when it is at least this many changed lines (tiny lanes are noise)
+DRIFT_MIN_UNITS = 2    # the median needs at least this many other units of the lane
+_TOKEN = re.compile(r'[A-Za-z0-9_.\-/]+')
+_TEST_STEM = re.compile(r'^(?:test_)?(.+?)(?:_test|\.test|\.spec|_spec)?$')
+
+
+def _named(unit):
+    """(names, dirs) the unit's text names: paths, file names, dotted modules (as paths) and directories."""
+    text = '\n'.join([unit.get('title') or ''] + list(unit.get('body_lines') or []))
+    names, dirs = set(), set()
+    for t in _TOKEN.findall(text):
+        t = t.strip('.-')
+        if not t:
+            continue
+        if '/' in t:
+            dirs.add(t.strip('/'))
+            names.update(p for p in t.split('/') if '.' in p)
+        if '.' in t:
+            names.add(t)
+            if '/' not in t:
+                names.add(t.replace('.', '/'))  # tests.test_gate_u2 → tests/test_gate_u2(.py)
+    return names, dirs
+
+
+def _stem(base):
+    return _TEST_STEM.match(os.path.splitext(base)[0]).group(1)
+
+
+def outside_unit(unit, files, goal_rel):
+    """The files of `files` the unit's text never names (the goal, progress and CHANGELOG files never count). A test
+    file is named when the file it tests is (`tests/test_rules.py` for `rules.py`)."""
+    names, dirs = _named(unit)
+    stems = {_stem(os.path.basename(n)) for n in names if os.path.splitext(n)[1]}
+    out = []
+    for f in files:
+        base = os.path.basename(f)
+        if verify._bookkeeping(f, goal_rel) or base.upper().startswith('CHANGELOG'):
+            continue
+        if f in names or base in names or os.path.splitext(f)[0] in names:
+            continue
+        parts = f.split('/')
+        if any('/'.join(parts[:i]) in dirs for i in range(1, len(parts))):
+            continue
+        if is_test_file(f) and _stem(base) in stems:
+            continue
+        out.append(f)
+    return out
+
+
+def diff_size(repo, sha, goal_rel, parent=None):
+    """Lines added + removed by the commit, without the goal/progress files (binary files count 0)."""
+    out = verify._git(repo, 'diff', '--numstat', '--no-color', '--no-renames', parent or parent_of(repo, sha), sha)
+    n = 0
+    for line in (out or '').splitlines():
+        bits = line.split('\t')
+        if len(bits) == 3 and not verify._bookkeeping(bits[2], goal_rel):
+            n += sum(int(b) for b in bits[:2] if b.isdigit())
+    return n
+
+
+def size_drift(size, others):
+    """One plain line when `size` is over DRIFT_FACTOR × the median of `others` (and at least DRIFT_FLOOR), else
+    None."""
+    if len(others) < DRIFT_MIN_UNITS or size < DRIFT_FLOOR:
+        return None
+    xs = sorted(others)
+    mid = len(xs) // 2
+    med = xs[mid] if len(xs) % 2 else (xs[mid - 1] + xs[mid]) / 2
+    if med <= 0 or size <= DRIFT_FACTOR * med:
+        return None
+    return f"diff of {size} lines is {size / med:.1f}× the lane's median unit diff ({med:g} lines)"
+
+
+def drift(repo, unit, sha, goal_rel, units, since=None, since_ts=None):
+    """[plain line] W105 drift of one ticked unit's commit: files outside the unit, a diff far over the lane's
+    median. `units` are the goal's units (the other ticked ones of this lane give the median). Commits of nested
+    repos are measured in their own repo."""
+    ci = verify.find_commit(repo, sha) or {'files': [], 'repo': repo, 'sha': sha}
+    out = []
+    far = outside_unit(unit, _rooted(ci), goal_rel)
+    if ci.get('sub'):  # the unit may name a nested repo's file from the root or from inside that repo
+        inner = {f'{ci["sub"]}/{f}' for f in outside_unit(unit, ci['files'], goal_rel)}
+        far = [f for f in far if f in inner]
+    if far:
+        out.append(f'touched {len(far)} file{"s" if len(far) != 1 else ""} outside the unit: {_files_text(far)}')
+    others = []
+    for u in units or []:
+        if not u.get('done') or _key(u) == _key(unit):
+            continue
+        o, _ = resolve(repo, u, since, since_ts)
+        if o and not _older(repo, o, since, since_ts):
+            others.append(diff_size(o['repo'], o['sha'], goal_rel))
+    big = size_drift(diff_size(ci['repo'], ci['sha'], goal_rel), others)
+    if big:
+        out.append(big)
+    return out
+
+
+def _rooted(ci):
+    """The commit's files as root-relative paths (`frontend/app/x.tsx` for a nested repo's commit)."""
+    sub = ci.get('sub')
+    return [f'{sub}/{f}' if sub else f for f in ci.get('files') or []]
+
+
+def drift_events(result):
+    """The `rules` event lines of a check_cycle row's drift: `U2 drift: touched 3 files outside the unit: …`."""
+    return [f"{result['unit']} drift: {d}" for d in result.get('drift') or []]
+
+
+def first_failure(result):
+    """(rule, detail) of a check_cycle row's first failed check, or None when it passed."""
+    for ok, rule, detail in result.get('checks') or []:
+        if not ok:
+            return rule, detail
+    return None
+
+
+# --- U3: a broken rule unticks the unit ---
+
+REJECT_LIMIT = 2  # the same unit rejected this many times → BLOCKED(nightlane), not retried
+BLOCKED_TEXT = 'rejected twice, see above'
+
+
+def _unit_spans(lines):
+    """[(key, start, end)] per checkbox line: `end` is the line after the unit's body (next checkbox or heading)."""
+    out, cur = [], None
+    for i, line in enumerate(lines):
+        m = goalfile.CHECK_RE.match(line)
+        if m or goalfile.HEAD_RE.match(line):
+            if cur:
+                out.append((cur[0], cur[1], i))
+            cur = None
+        if m:
+            title = m.group(3).strip()
+            cur = (goalfile.unit_id(title) or verify._short(title), i)
+    if cur:
+        out.append((cur[0], cur[1], len(lines)))
+    return out
+
+
+def apply(goal, results, today):
+    """Untick every failed unit of `results` (check_cycle rows) in the goal file: `- [x]` → `- [ ]`, its `done: <sha>`
+    dropped (the next tick names a new commit) and `- REJECTED(nightlane): <rule>: <detail> (at <sha>) — <today>`
+    added under it. The REJECT_LIMIT-th rejection also adds `- BLOCKED(nightlane): rejected twice, see above`.
+    Returns [{'unit', 'action': 'rejected'|'blocked', 'rule', 'detail'}]; [] when nothing failed or the goal can't
+    be read or written."""
+    failed = {r['unit']: r for r in results or [] if not r.get('ok')}
+    text = goalfile.read_text(goal) if failed else None
+    if text is None:
+        return []
+    lines = text.split('\n')
+    actions = []
+    for key, start, end in reversed(_unit_spans(lines)):
+        r = failed.get(key)
+        m = goalfile.CHECK_RE.match(lines[start])
+        if not r or not m or m.group(2) not in 'xX':
+            continue
+        rule, detail = first_failure(r) or ('checks', 'a check failed')
+        sha = goalfile.DONE_RE.search('\n'.join(lines[start:end]))
+        body = lines[start + 1:end]
+        while body and not body[-1].strip():
+            body.pop()
+        before = sum(1 for b in body if goalfile.NL_REJECTED_RE.match(goalfile._mask_code(b.strip())))
+        title = goalfile.DONE_RE.sub('', m.group(3)).rstrip()
+        indent = m.group(1)
+        lead = lines[start][len(indent):len(indent) + 1]  # '-' or '*'
+        new = [f'{indent}{lead} [ ] {title}']
+        new += [goalfile.DONE_RE.sub('', b).rstrip() if goalfile.DONE_RE.search(b) else b for b in body]
+        at = f' (at {sha.group(1)[:7]})' if sha else ''
+        # the note must not read as the unit's own `done: <sha>` once it is unticked
+        keep = ''
+        m_out = _OUTPUT_RE.search(detail or '')
+        if m_out:  # W91: the log path survives the clip
+            keep, detail_text = m_out.group(0), (detail or '')[:m_out.start()]
+        else:
+            detail_text = detail
+        note = goalfile.DONE_RE.sub(lambda d: f'done {d.group(1)}', _one_line(detail_text, 240)) + keep
+        new.append(f'{indent}  - REJECTED(nightlane): {rule}: {note}{at} — {today}')
+        action = 'rejected'
+        blocked = any(goalfile.BLOCK_NL_RE.match(goalfile._mask_code(b.strip())) for b in body)
+        if blocked:
+            action = 'blocked'  # ticked again after it was blocked: untick it, one more note, no second BLOCKED
+        elif before + 1 >= REJECT_LIMIT:
+            new.append(f'{indent}  - BLOCKED(nightlane): {BLOCKED_TEXT}')
+            action = 'blocked'
+        tail = lines[start + 1 + len(body):end]  # the blank lines after the body stay where they were
+        lines[start:end] = new + tail
+        actions.append({'unit': key, 'action': action, 'rule': rule, 'detail': detail})
+    if not actions:
+        return []
+    try:
+        with open(goal, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines))
+    except OSError:
+        return []
+    return list(reversed(actions))
+
+
+def event_text(result, action=None):
+    """One plain line for the lane's `rules` event: `U2 rejected — kept-tests: … | commit ok, tests ok, …`."""
+    checks = result.get('checks') or []
+    summary = ', '.join(f"{rule} {'ok' if ok else 'failed'}" for ok, rule, _ in checks)
+    if result.get('ok'):
+        return f"{result['unit']} passed — {summary}"
+    rule, detail = first_failure(result) or ('checks', '')
+    word = (action or {}).get('action') or 'rejected'
+    return f"{result['unit']} {word} — {rule}: {_one_line(detail, 200)} | {summary}"
+
+
+# --- fix-gate-sharper U5 (W108): code changed, its doc did not ---------------------------------------------------
+
+DOC_EXTS = ('.md', '.rst', '.adoc', '.txt')
+DOC_DIRS = ('docs', 'doc')
+DOC_SKIP_DIRS = {'private', 'plans', 'lanes', 'archive', '.claude', '.nightlane'}
+_GENERIC = {'__init__', '__main__', 'index', 'main', 'util', 'utils', 'helpers', 'common', 'setup', 'conftest', 'mod',
+            'lib', 'app'}
+DOC_LAG_MAX_DOCS = 400     # a repo with more doc pages than this is only partly scanned (README + docs/ first come)
+DOC_LAG_MAX_BYTES = 200000  # a doc page larger than this is skipped
+
+
+def is_doc_file(path):
+    """A README anywhere, or a page under docs/ or doc/; never a CHANGELOG (every unit may add a line there), a
+    progress file, or a page under a private / plans / lanes / archive directory."""
+    parts = path.split('/')
+    base = parts[-1].lower()
+    if not base.endswith(DOC_EXTS) or base.startswith(('changelog', 'changes', 'history')):
+        return False
+    if base.endswith('-progress.md') or any(p.lower() in DOC_SKIP_DIRS for p in parts[:-1]):
+        return False  # lane notes, plans and private pages are not docs a user reads
+    return base.startswith('readme') or any(p in DOC_DIRS for p in parts[:-1])
+
+
+def _doc_needles(path):
+    """What a doc would write to name a code file: its path, its dotted module, its file name unless generic."""
+    stem, _ = os.path.splitext(path)
+    base = os.path.basename(path)
+    out = [path]
+    if '/' in stem and re.match(r'^[A-Za-z_][\w/]*$', stem):
+        out.append(stem.replace('/', '.'))
+    if os.path.splitext(base)[0].lower() not in _GENERIC:
+        out.append(base)
+    return [re.compile(r'(?<![\w./-])' + re.escape(n) + r'(?![\w/-]|\.\w)') for n in out]
+
+
+def doc_lag(repo, files):
+    """[(code file, [doc files])]: a changed code file (not a test) that a README or docs/ page names by path, dotted
+    module or file name, where none of those docs changed too. A hint for the report and the review, never a check.
+    Never raises; [] when git or the files can't tell."""
+    try:
+        if not repo or not files or not os.path.isdir(repo):
+            return []
+        changed = set(files)
+        code = sorted(f for f in changed if is_code_file(f))
+        if not code:
+            return []
+        listed = verify._git(repo, 'ls-files') or ''
+        docs = [p for p in listed.splitlines() if is_doc_file(p)][:DOC_LAG_MAX_DOCS]
+        texts = {}
+        for p in docs:
+            fp = os.path.join(repo, p)
+            try:
+                if os.path.getsize(fp) <= DOC_LAG_MAX_BYTES:
+                    with open(fp, encoding='utf-8', errors='replace') as f:
+                        texts[p] = f.read()
+            except OSError:
+                continue
+        out = []
+        for c in code:
+            needles = _doc_needles(c)
+            naming = [p for p, t in texts.items() if any(n.search(t) for n in needles)]
+            if naming and not any(p in changed for p in naming):
+                out.append((c, sorted(naming)))
+        return out
+    except Exception:
+        return []

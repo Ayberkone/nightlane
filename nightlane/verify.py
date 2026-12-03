@@ -3,8 +3,11 @@
 Works for any repo and any goal file, whoever ran the agent (nightlane, firstmate, herdr, a hand-run session):
 no lane, no state dir. For every ticked unit it asks git whether the claimed `done: <sha>` is real.
 
-    VERIFIED  the sha resolves to a commit in the repo that is not older than the goal file
-    CLAIMED   no sha, a sha git doesn't know, a sha that predates the goal file, or (with --run-verify)
+    VERIFIED  the sha resolves to a commit in the repo (or in a git repo nested in it, dated by commit time since it
+              shares no history with the root) that is not older than the goal file
+              (a tick with no sha counts when exactly one commit newer than the goal file has a subject that
+              starts with the unit's id, e.g. `feat: U4 …`; the output says "matched by commit subject")
+    CLAIMED   no sha (or two or more such commits), a sha git doesn't know, a sha that predates the goal file, or (with --run-verify)
               a `verify:` command that fails on the current checkout (or, with --at-commit, at the unit's own commit),
               or (with --unit-age) a sha older than the commit that added that unit's `- [ ] U<n>` line
 
@@ -19,6 +22,7 @@ Python 3 stdlib only.
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -37,11 +41,12 @@ ALT_SHA_RE = re.compile(r'(?:\b(?:commit|sha1?|rev|(?:fixed|landed|done|shipped)
                         r'|[(\[`](' + _HEX + r')[)\]`])', re.I)
 GIT_TIMEOUT = 15
 
-USAGE = """usage: nightlane verify <goal.md> [--repo DIR] [--json | --markdown] [--run-verify [--at-commit]]
+USAGE = """usage: nightlane verify <goal.md>... [--repo DIR] [--json | --markdown] [--run-verify [--at-commit]]
                         [--unit-age] [--timeout SECONDS]
 
 Audit a goal file against git: each ticked unit is VERIFIED (its `done: <sha>` is a real commit in the repo)
 or CLAIMED (no sha, an unknown sha, or one older than the goal file). Works on any repo, whoever ran the agent.
+Give several goal files to check each one (exit 0 only if every file is proven; --json then prints a list).
 
   --repo DIR        the git repo to check (default: the repo that holds the goal file, else the current dir)
   --json            machine-readable output
@@ -69,11 +74,29 @@ def _is_ancestor(repo, a, b):
         return False
 
 
-def find_repo(goal, repo=None):
+CWD_NOTE = 'the folder this ran from: the goal file is outside git and no lane repo for it is left'
+
+
+def repo_source(goal, repo=None):
+    """W133 U3: (root, how) — the repo a goal's ticks are checked in and why. how: 'given' (--repo), 'lane' (a lane
+    runs or ran this goal: its own repo, core.lane_repo), 'goal' (the goal file's own repo) or 'cwd' (none of those:
+    the folder this ran from, said out loud by render/accept). root is None when nothing is a git repo."""
     if repo:
-        return _git(repo, 'rev-parse', '--show-toplevel')
-    return (_git(os.path.dirname(os.path.abspath(goal)), 'rev-parse', '--show-toplevel')
-            or _git(os.getcwd(), 'rev-parse', '--show-toplevel'))
+        return _git(repo, 'rev-parse', '--show-toplevel'), 'given'
+    from nightlane import core
+    st = core.lane_for_goal(goal)
+    root = core.lane_repo(st) if st else None
+    if root:
+        return root, 'lane'
+    own = _git(os.path.dirname(os.path.abspath(goal)), 'rev-parse', '--show-toplevel')
+    if own:
+        return own, 'goal'
+    cwd = _git(os.getcwd(), 'rev-parse', '--show-toplevel')
+    return cwd, ('cwd' if cwd else None)
+
+
+def find_repo(goal, repo=None):
+    return repo_source(goal, repo)[0]
 
 
 def goal_added(repo, goal):
@@ -83,6 +106,15 @@ def goal_added(repo, goal):
         return None
     out = _git(repo, 'log', '--diff-filter=A', '--follow', '--format=%H', '--', rel)
     return out.splitlines()[-1] if out else None
+
+
+def lane_start(repo, goal):
+    """W87: for a goal file git doesn't track (a lane on another repo keeps it out of git), the commit the lane
+    started from (refs/nightlane/start/<branch>); ticks are dated against it as against a goal commit."""
+    from nightlane import worktree
+    if _git(repo, 'ls-files', '--', os.path.relpath(os.path.realpath(goal), os.path.realpath(repo))):
+        return None
+    return worktree.lane_start(repo, _branch(repo).get('branch'))
 
 
 def born_ticked(repo, added, goal):
@@ -117,11 +149,115 @@ def commit_info(repo, sha):
         return None
     meta = _git(repo, 'show', '-s', '--format=%ct%x09%s', full) or '\t'
     ts, _, subject = meta.partition('\t')
-    files = _git(repo, 'show', '--format=', '--name-only', '--no-renames', full)
+    # a merge lists what it brought in (its diff against the first parent), not an empty combined diff
+    files = _git(repo, 'show', '--format=', '--name-only', '--no-renames', '--diff-merges=first-parent', full)
     if files is None:
         files = ''
     return {'sha': full, 'ts': int(ts) if ts.isdigit() else None, 'subject': subject,
             'files': [f for f in files.splitlines() if f.strip()]}
+
+
+# --- nested repos: a folder that holds independent git repos (no submodules) -----------------------------------
+# ~/app is a repo whose backend/ and frontend/ are separate repos with their own .git. A tick there
+# cites a BE/FE sha; git in the root does not know it. One resolver, shared by the gate, verify, the report and
+# the board, so they all give the same answer.
+
+SUB_REPO_DEPTH = 2          # folders below the root that are searched for a `.git` entry
+SUB_REPO_TTL = 300          # seconds a scan is reused (long-running supervisors see new sub-repos within this)
+_SKIP_DIRS = {'node_modules', 'worktrees', 'vendor', 'venv', 'dist', 'build', 'target', '__pycache__'}
+_SUB_CACHE = {}             # realpath(root) -> (scanned at, [abs sub-repo dir])
+
+
+def _git_common(path):
+    common = _git(path, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    return os.path.realpath(common) if common else None
+
+
+def sub_repos(root):
+    """[abs dir] of the independent git repos nested in `root` (a `.git` dir or file in a folder up to
+    SUB_REPO_DEPTH below it), sorted. Hidden folders, dependency/build dirs and worktrees of `root` itself are
+    skipped; a nested repo is not searched further. Cached per root for SUB_REPO_TTL seconds."""
+    import time
+    if not root or not os.path.isdir(root):
+        return []
+    key = os.path.realpath(root)
+    hit = _SUB_CACHE.get(key)
+    if hit and time.time() - hit[0] < SUB_REPO_TTL:
+        return list(hit[1])
+    own = _git_common(key)
+    found, level = [], [key]
+    for _ in range(SUB_REPO_DEPTH):
+        nxt = []
+        for d in level:
+            try:
+                names = sorted(os.listdir(d))
+            except OSError:
+                continue
+            for n in names:
+                p = os.path.join(d, n)
+                if n.startswith('.') or n in _SKIP_DIRS or os.path.islink(p) or not os.path.isdir(p):
+                    continue
+                if os.path.lexists(os.path.join(p, '.git')):
+                    if _git_common(p) not in (None, own):
+                        found.append(p)
+                    continue
+                nxt.append(p)
+        level = nxt
+    _SUB_CACHE[key] = (time.time(), found)
+    return list(found)
+
+
+def find_commit(root, sha):
+    """commit_info() of `sha` in the root repo, else in the first nested repo (sub_repos) that has it, plus
+    'repo' (the repo it lives in) and 'sub' (that repo's path relative to the root, None for the root); None when
+    no repo knows it."""
+    if not root or not sha:
+        return None
+    ci = commit_info(root, sha)
+    if ci:
+        return dict(ci, repo=root, sub=None)
+    for sub in sub_repos(root):
+        ci = commit_info(sub, sha)
+        if ci:
+            return dict(ci, repo=sub, sub=os.path.relpath(sub, os.path.realpath(root)))
+    return None
+
+
+def commit_ts(repo, rev):
+    """Committer time (epoch) of `rev` in `repo`, or None."""
+    out = _git(repo, 'show', '-s', '--format=%ct', rev) if rev else None
+    return int(out) if out and out.isdigit() else None
+
+
+def where_text(ci):
+    """' in frontend' for a commit found in a nested repo, '' for the root."""
+    return f' in {ci["sub"]}' if ci and ci.get('sub') else ''
+
+
+def subject_match(uid, rows):
+    """Wave 6 W18: the full shas in `rows` ([{sha, subject}]) whose subject starts with the unit id as a word,
+    after an optional `type(scope)!:` prefix: `feat: U4 …`, `U4: …`, `fix(run): U4 …`, not `U41` or `see U4`.
+    A tick without `done: <sha>` is proven only when exactly one commit newer than the goal file matches."""
+    if not uid:
+        return []
+    pat = re.compile(r'^\s*(?:[A-Za-z]+(?:\([^)]*\))?!?:\s*)?' + re.escape(uid) + r'(?![0-9A-Za-z])')
+    return [r['sha'] for r in rows or [] if pat.match(r.get('subject') or '')]
+
+
+def commits_after(repo, added, tip='HEAD'):
+    """[{sha, subject}] for the commits after `added` (the goal file's first commit) on HEAD's history (or `tip`'s)."""
+    out = _git(repo, 'log', '--format=%H%x09%s', f'{added}..{tip}') if added else None
+    rows = []
+    for line in (out or '').splitlines():
+        sha, _, subject = line.partition('\t')
+        rows.append({'sha': sha, 'subject': subject})
+    return rows
+
+
+def commits_since_ts(repo, ts):
+    """[{sha, subject}] for the commits on HEAD's history committed at or after epoch `ts`."""
+    out = _git(repo, 'log', '--format=%H%x09%s', f'--since=@{int(ts)}', 'HEAD') if ts else None
+    return [dict(zip(('sha', 'subject'), line.split('\t', 1))) for line in (out or '').splitlines() if '\t' in line]
 
 
 def _bookkeeping(path, goal_rel):
@@ -129,13 +265,19 @@ def _bookkeeping(path, goal_rel):
     return path == goal_rel or 'PROGRESS' in base
 
 
+def timed_out(vr):
+    """bug-bash U2: 'timed out after 300 s' (as the gate says it), so a hanging check says which limit it hit (--timeout)."""
+    return f'timed out after {vr["limit"]} s' if vr.get('limit') else 'timed out'
+
+
 def run_verify(cmd, repo, timeout):
     """Run one `verify:` line with the shell in `repo`. On a timeout the whole process group is killed, so a
     child the command started can't outlive it (and keep a temp worktree busy)."""
     posix = os.name == 'posix'
     try:
+        from nightlane import worktree
         p = subprocess.Popen(cmd, shell=True, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             stdin=subprocess.DEVNULL, start_new_session=posix)
+                             stdin=subprocess.DEVNULL, start_new_session=posix, env=worktree.dep_env(repo))
     except OSError as e:
         return {'cmd': cmd, 'ok': False, 'rc': None, 'timeout': False, 'tail': str(e)}
     try:
@@ -152,9 +294,12 @@ def run_verify(cmd, repo, timeout):
             p.communicate(timeout=5)
         except (subprocess.SubprocessError, OSError):
             pass
-        return {'cmd': cmd, 'ok': False, 'rc': None, 'timeout': True, 'tail': ''}
-    tail = '\n'.join(((out or '') + (err or '')).strip().splitlines()[-3:])
-    return {'cmd': cmd, 'ok': p.returncode == 0, 'rc': p.returncode, 'timeout': False, 'tail': tail[-400:]}
+        return {'cmd': cmd, 'ok': False, 'rc': None, 'timeout': True, 'tail': '', 'limit': timeout}
+    lines = ((out or '') + (err or '')).strip().splitlines()
+    tail = '\n'.join(lines[-3:])
+    # W68: `head` keeps the first lines too: a tool that can't start says why there, before its stack trace
+    return {'cmd': cmd, 'ok': p.returncode == 0, 'rc': p.returncode, 'timeout': False, 'tail': tail[-400:],
+            'head': '\n'.join(lines[:30])[:3000]}
 
 
 def _git_run(repo, *args):
@@ -165,18 +310,33 @@ def _git_run(repo, *args):
         return subprocess.CompletedProcess(args, 1, '', str(e))
 
 
-def run_verify_at(cmd, repo, sha, timeout):
+def sub_cwd(cmd, wt, sub):
+    """Where a command runs against a checkout `wt` of nested repo `sub` (made at <dir>/<sub>, see run_verify_at):
+    from that <dir> (the root's place) when the command names the sub-repo's folder (`cd backend && …`),
+    else inside the checkout."""
+    if not sub:
+        return wt
+    root = wt[:-len(sub)].rstrip(os.sep) if wt.endswith(sub) else wt
+    return root if re.search(r'(?<![\w.-])' + re.escape(sub) + r'(?![\w.-])', cmd or '') else wt
+
+
+def run_verify_at(cmd, repo, sha, timeout, sub=None):
     """v3 U34: run `cmd` in a temp detached `git worktree` at `sha`, then remove the worktree, also after a
-    timeout or an error. The result carries `at` (the short sha)."""
+    timeout or an error. The result carries `at` (the short sha). For a commit of nested repo `sub` the worktree
+    sits at <tmp>/root/<sub>, so a command written from the root (`cd <sub> && …`) works too (sub_cwd)."""
     tmp = tempfile.mkdtemp(prefix='nightlane-verify-')
-    wt = os.path.join(tmp, 'wt')
+    wt = os.path.join(tmp, 'root', sub) if sub else os.path.join(tmp, 'wt')
     try:
+        if sub:
+            os.makedirs(os.path.dirname(wt), exist_ok=True)
         r = _git_run(repo, 'worktree', 'add', '--detach', '-q', wt, sha)
         if r.returncode != 0:
             why = ((r.stderr or r.stdout or '').strip().splitlines() or ['git worktree add failed'])[-1]
             return {'cmd': cmd, 'ok': False, 'rc': None, 'timeout': False, 'at': sha[:12],
                     'tail': f'could not check out {sha[:7]} in a worktree: {why}'[-400:]}
-        res = run_verify(cmd, wt, timeout)
+        from nightlane import worktree
+        worktree.bring_deps(repo, wt)  # W64
+        res = run_verify(cmd, sub_cwd(cmd, wt, sub), timeout)
         res['at'] = sha[:12]
         return res
     finally:
@@ -218,92 +378,207 @@ def _branch(root):
         return {'branch': None, 'worktree': False}
 
 
-def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_commit=False, unit_age=False):
+FULL_SHA_RE = re.compile(r'^[0-9a-f]{40}$')
+
+
+def lane_record(goal, st=None):
+    """W145: the record of the lane that runs (or ran) this goal file — `st` when the caller has it, else looked up
+    in the state dir. None for a goal no lane ran (a plain `nightlane verify` in any repo)."""
+    if isinstance(st, dict):
+        return st
+    try:
+        from nightlane import core
+        return core.lane_for_goal(goal)
+    except Exception:
+        return None
+
+
+LANDED_SHA_RE = re.compile(r'^[0-9a-f]{7,40}$')
+
+
+def landed_sha(lane):
+    """W145: the sha a lane's record says it landed at (`nightlane land` writes it), or None."""
+    ld = lane.get('landed') if isinstance(lane, dict) else None
+    sha = ld.get('sha') if isinstance(ld, dict) else None
+    return sha if isinstance(sha, str) and LANDED_SHA_RE.match(sha) else None
+
+
+def landed_proven(lane, names):
+    """W145: the ticks of `names` (every ticked unit, as `id or title[:40]`) that were proven when the lane landed.
+    A landed lane never drops to CLAIMED because its branch was deleted, its worktree removed or its commits
+    squashed: the proof stands as it was at landing. `landed.proven` is the list kept at land time; an older
+    record without it counts every tick when nothing was claimed at finish (its saved `units`) and no tick was
+    added since. Empty for a lane that has not landed."""
+    if not landed_sha(lane):
+        return set()
+    names = [n for n in names if n]
+    kept = lane['landed'].get('proven')
+    if isinstance(kept, list):
+        return set(names) & {n for n in kept if isinstance(n, str)}
+    saved = lane.get('units')
+    if (isinstance(saved, list) and len(saved) == 3 and all(isinstance(x, int) for x in saved)
+            and saved[1] == 0 and len(names) <= saved[0]):
+        return set(names)
+    return set()
+
+
+def lane_refs(lane):
+    """W145: (start, tips) of a lane, read from its record without asking git: the commit it started from and the
+    ends of its own history (its branch, the head it finished on). A rev git doesn't know proves nothing later."""
+    if not isinstance(lane, dict):
+        return None, []
+    start, branch, head = lane.get('start_sha'), lane.get('branch'), lane.get('head_sha')
+    tips = [f'refs/heads/{branch}' if isinstance(branch, str) and branch else None,
+            head if isinstance(head, str) and FULL_SHA_RE.match(head) else None,
+            landed_sha(lane)]  # the commit it landed at: a merged lane stays proven after its branch is deleted
+    return (start if isinstance(start, str) and FULL_SHA_RE.match(start) else None), [t for t in tips if t]
+
+
+def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_commit=False, unit_age=False, st=None):
     """{'goal', 'repo', 'units': [...], 'summary': {...}} or {'error': ...}.
     at_commit (v3 U34): run each `verify:` at the unit's own commit in a temp worktree, not on the checkout.
-    unit_age (v3 U34): also CLAIM a tick whose commit predates the commit that added its unit line."""
+    unit_age (v3 U34): also CLAIM a tick whose commit predates the commit that added its unit line.
+    st (W145): the lane's record when the caller has it. For a lane's goal the answer is the lane's own: a goal
+    file git doesn't track is dated by the lane's start commit, and a sha that is neither in HEAD's history nor
+    in the lane's own (its branch, the head it finished on, the commit it landed at) is CLAIMED — the same on
+    every screen. A landed lane keeps the proof it had at landing (landed_proven)."""
     text = goalfile.read_text(goal)
     if text is None:
         return {'error': f'cannot read goal file: {goal}'}
-    root = find_repo(goal, repo)
+    root, repo_from = repo_source(goal, repo)
     if not root:
-        return {'error': f'not a git repo: {repo or os.path.dirname(os.path.abspath(goal))}'}
+        return {'error': f'not a git repo: {repo or os.path.dirname(os.path.abspath(goal))}'
+                         + ('' if repo else f' (nor {os.getcwd()}, the folder this ran from; no lane repo for it is left)'
+                                            ' — pass --repo DIR')}
     g = goalfile.parse_goal_text(text)
     added = goal_added(root, goal)
+    start = None if added else lane_start(root, goal)  # W87: the lane's start commit is itself on the base
+    lane = lane_record(goal, st)
+    lane_from, lane_tips = lane_refs(lane)
+    if not added and not start:  # W145: no goal commit, no start ref: the lane's record knows where it started
+        start = lane_from
+    added = added or start
     born = born_ticked(root, added, goal)
     rel = os.path.relpath(os.path.realpath(goal), os.path.realpath(root))
     head = _git(root, 'rev-parse', '--verify', '-q', 'HEAD')
     ticked = [u for u in g['units'] if u['done']]
+    newer = added_ts = None
     for u in ticked:
-        u['sha_from'] = None
+        u['sha_from'] = u['matched'] = u['ambiguous'] = None
         if not u['sha']:
             m = ALT_SHA_RE.search(u['title'])
             if m:
                 u['sha'], u['sha_from'] = (m.group(1) or m.group(2)).lower(), m.group(0).strip()
+        if not u['sha'] and u['id'] and added:   # W18: no sha anywhere on the line; try the commit subjects
+            if newer is None:
+                newer = commits_after(root, added)
+                if landed_sha(lane):  # W145: a landed lane's commits are also the ones under its landing commit
+                    seen = {r['sha'] for r in newer}
+                    newer = newer + [r for r in commits_after(root, added, landed_sha(lane)) if r['sha'] not in seen]
+            hits = subject_match(u['id'], newer)
+            if len(hits) == 1:
+                u['sha'], u['matched'] = hits[0], 'subject'
+            elif hits:
+                u['ambiguous'] = len(hits)
     infos = {}
     for u in ticked:
         if u['sha'] and u['sha'] not in infos:
-            infos[u['sha']] = commit_info(root, u['sha'])
+            infos[u['sha']] = find_commit(root, u['sha'])
     by_full = {}
     for u in ticked:
         ci = infos.get(u['sha']) if u['sha'] else None
         if ci:
             by_full.setdefault(ci['sha'], []).append(u['id'] or _short(u['title']))
 
+    at_landing = landed_proven(lane, [u['id'] or u['title'][:40] for u in ticked])
     rows = []
     for u in ticked:
         name = u['id'] or _short(u['title'])
-        row = {'id': u['id'], 'title': u['title'][:120], 'sha': u['sha'], 'sha_from': u['sha_from'],
-               'status': 'VERIFIED', 'reason': None, 'note': None,
+        row = {'id': u['id'], 'title': u['title'][:120], 'sha': u['sha'][:12] if u['matched'] else u['sha'], 'sha_from': u['sha_from'],
+               'status': 'VERIFIED', 'reason': None, 'note': None, 'matched': u['matched'],
                'flags': [], 'commit': None, 'verify': u['verify'], 'verify_result': None, 'unit_added': None}
         ci = infos.get(u['sha']) if u['sha'] else None
-        if not u['sha']:
+        if not u['sha'] and u['ambiguous']:
+            row.update(status='CLAIMED', reason=f'no sha on the line and {u["ambiguous"]} commit subjects start '
+                                                f'with {u["id"]} (ambiguous); add `done: <sha>`')
+        elif not u['sha']:
             row.update(status='CLAIMED', reason='no sha on the line; add `done: <sha>`')
         elif ci is None:
-            row.update(status='CLAIMED', reason=f'sha {u["sha"]} is not a commit in this repo')
+            subs = sub_repos(root)
+            inside = f' or the {plural(len(subs), "repo")} inside it' if subs else ''
+            # bug-bash U2: in a repo with no commits yet, say so instead of blaming the sha
+            empty = '' if head or subs else '; the repo has no commits yet'
+            row.update(status='CLAIMED', reason=f'sha {u["sha"]} is not a commit in this repo{inside}{empty}')
         else:
-            row['commit'] = {'sha': ci['sha'][:12], 'subject': ci['subject'][:120], 'files': len(ci['files'])}
-            if added and ci['sha'] != added and _is_ancestor(root, ci['sha'], added):
-                if any(ci['sha'].startswith(b) for b in born):
+            sub, at = ci['sub'], ci['repo']
+            sub_head = _git(at, 'rev-parse', '--verify', '-q', 'HEAD') if sub else head
+            row['commit'] = {'sha': ci['sha'][:12], 'subject': ci['subject'][:120], 'files': len(ci['files']),
+                             'repo': sub}
+            if sub:  # a nested repo shares no history with the root: date the commit by its time instead
+                if added_ts is None:
+                    added_ts = commit_ts(root, added) or 0
+                older = bool(added) and ci['ts'] is not None and ci['ts'] < added_ts
+            else:
+                older = bool(added) and (ci['sha'] == start or ci['sha'] != added and _is_ancestor(root, ci['sha'], added))
+            if older:
+                if u.get('already') and sub_head and (ci['sha'] == sub_head or _is_ancestor(at, ci['sha'], sub_head)):
+                    row['note'] = 'already done before the goal file (on the base), not redone'
+                elif any(ci['sha'].startswith(b) for b in born):
                     row['note'] = 'ticked when the goal file was first committed, so its age is not checked'
                 else:
-                    row.update(status='CLAIMED', reason=f'{ci["sha"][:7]} predates the goal file ({added[:7]})')
-            if unit_age and row['status'] == 'VERIFIED' and u['id']:
+                    since = 'the lane\'s start' if start else 'the goal file'
+                    row.update(status='CLAIMED', reason=f'{ci["sha"][:7]}{where_text(ci)} predates {since} '
+                                                        f'({added[:7]})')
+            if unit_age and row['status'] == 'VERIFIED' and u['id'] and not u.get('already'):
                 ua = unit_added(root, rel, u['id'])
                 if ua:
                     row['unit_added'] = ua[:12]
-                    if ua != ci['sha'] and _is_ancestor(root, ci['sha'], ua):
+                    ua_ts = commit_ts(root, ua) if sub else None
+                    if (ci['ts'] is not None and ua_ts is not None and ci['ts'] < ua_ts if sub
+                            else ua != ci['sha'] and _is_ancestor(root, ci['sha'], ua)):
                         row.update(status='CLAIMED', reason=f'{ci["sha"][:7]} predates the line that added '
                                                             f'{u["id"]} ({ua[:7]})')
+            if u['matched'] and row['status'] == 'VERIFIED' and not row['note']:
+                row['note'] = 'matched by commit subject'
             others = [x for x in by_full.get(ci['sha'], []) if x != name]
             if others:
                 row['flags'].append(f'same sha as {", ".join(others)}')
-            if head and ci['sha'] != head and not _is_ancestor(root, ci['sha'], head):
-                row['flags'].append('not in HEAD\'s history')
+            if sub_head and ci['sha'] != sub_head and not _is_ancestor(at, ci['sha'], sub_head):
+                row['flags'].append(f'not in {sub}\'s HEAD history' if sub else 'not in HEAD\'s history')
+                # W145: for a lane's goal the strict answer wins: a commit only another branch holds is not this
+                # lane's work, on any screen (a goal no lane ran keeps the flag alone)
+                if (lane is not None and not sub and row['status'] == 'VERIFIED'
+                        and not any(_is_ancestor(root, ci['sha'], t) for t in lane_tips)):
+                    row.update(status='CLAIMED', reason=f'{ci["sha"][:7]} is on another branch: not in HEAD\'s '
+                                                        f'history nor in this lane\'s own')
             if not ci['files']:
                 row['flags'].append('empty commit (touches no files)')
             elif all(_bookkeeping(f, rel) for f in ci['files']):
                 row['flags'].append('only touches the goal/progress files')
+        if row['status'] == 'CLAIMED' and (u['id'] or u['title'][:40]) in at_landing:
+            # W145: git can no longer show it (branch deleted, squashed, cherry-picked), the landing record can
+            row.update(status='VERIFIED', reason=None, note=f'proven when the lane landed at {landed_sha(lane)[:7]}')
         if run_verify_cmds and u['verify'] and at_commit and not ci:
             row['verify_result'] = None   # no commit to check out; the tick is already CLAIMED
         elif run_verify_cmds and u['verify']:
-            res = run_verify_at(u['verify'], root, ci['sha'], timeout) if at_commit else run_verify(u['verify'], root, timeout)
+            res = (run_verify_at(u['verify'], ci['repo'], ci['sha'], timeout, ci['sub']) if at_commit
+                   else run_verify(u['verify'], root, timeout))
             row['verify_result'] = res
             if not res['ok'] and row['status'] == 'VERIFIED':
-                why = 'timed out' if res['timeout'] else f'exit {res["rc"]}'
+                why = timed_out(res) if res['timeout'] else f'exit {res["rc"]}'
                 row.update(status='CLAIMED', reason=f'verify command failed ({why})')
         rows.append(row)
 
     verified = [r for r in rows if r['status'] == 'VERIFIED']
     claimed = [r for r in rows if r['status'] == 'CLAIMED']
     return {
-        'goal': os.path.abspath(goal), 'repo': root, 'goal_added': added[:12] if added else None,
+        'goal': os.path.abspath(goal), 'repo': root, 'repo_from': repo_from, 'goal_added': added[:12] if added else None,
         **_branch(root), 'shallow': is_shallow(root), 'units': rows,
         'summary': {'units': g['total'], 'ticked': len(rows), 'open': g['open'], 'verified': len(verified),
                     'claimed': len(claimed), 'suspicious': sum(bool(r['flags']) for r in rows),
-                    'undated': sum(bool(r['note']) for r in rows),
+                    'undated': sum(bool(r['note']) and not r['matched'] for r in rows),
                     'verify_ran': sum(r['verify_result'] is not None for r in rows),
-                    'verify_at_commit': bool(run_verify_cmds and at_commit),
+                    'verify_at_commit': bool(run_verify_cmds and at_commit), 'verify_asked': bool(run_verify_cmds),
                     'unit_age': bool(unit_age), 'unit_dated': sum(bool(r['unit_added']) for r in rows),
                     'ok': not claimed},
     }
@@ -314,14 +589,76 @@ def _short(title, n=40):
     t = goalfile.DONE_RE.sub('', title)
     t = ALT_SHA_RE.sub('', t)
     t = re.sub(r'\s*[—–-]\s*$', '', t).strip().rstrip('.').strip() or title
-    return t[:n]
+    return clip(t, n)
+
+
+def clip(text, n):
+    """`text` in at most n characters: cut at a word boundary and ended with "…", never mid-word (one long word is
+    cut, still with "…")."""
+    if len(text) <= n:
+        return text
+    cut = text[:n - 1]
+    if not (text[n - 1].isspace() or cut[-1].isspace()) and ' ' in cut.strip():
+        cut = cut[:cut.rstrip().rfind(' ')]
+    return cut.rstrip(' ,;:—–-') + '…'
+
+
+def plural(n, word):
+    """'1 unit', '2 units': plain English, no 'unit(s)'."""
+    return f'{n} {word}' + ('' if n == 1 else 's')
+
+
+def short_path(path):
+    """A path as the owner types it: relative under the current directory, else `~/…` under home, else absolute."""
+    home, cwd = os.path.expanduser('~'), os.getcwd()
+    for p, c in ((path, cwd), (os.path.realpath(path), os.path.realpath(cwd))):  # macOS: /var is /private/var
+        if c != os.sep and (p == c or p.startswith(c.rstrip(os.sep) + os.sep)):  # under `/`: ~ or absolute reads better
+            return os.path.relpath(p, c)
+    return '~' + path[len(home):] if home != '/' and path.startswith(home + os.sep) else path
+
+
+def short_arg(path):
+    """short_path, quoted for the shell but with a leading `~/` left bare so the shell still expands it."""
+    p = short_path(path)
+    return '~/' + shlex.quote(p[2:]) if p.startswith('~' + os.sep) and len(p) > 2 else shlex.quote(p)
+
+
+_home = short_path
+
+
+def _run_hint(g, res):
+    from nightlane import run  # lazy: run imports a lot
+    return run.run_hint(g, res.get('repo'))
+
+
+def headline(res):
+    """W9: the first line answers "is it proven, and what now"."""
+    s, g = res['summary'], short_arg(res['goal'])
+    if not s['ticked'] and not s['open']:  # bug-bash U1: not "0 open — next: run it"
+        return (f'✗ no units in {g}: a unit line looks like `- [ ] U1 <what>` (nightlane plan "<idea>" '
+                'writes a goal file)')
+    if not s['ticked']:
+        return f'• no unit ticked yet, {s["open"]} open — next: {_run_hint(g, res)}'
+    proven = f'{s["verified"]}/{s["ticked"]} ticks proven by git'
+    if s['claimed']:
+        u = next((r['id'] for r in res['units'] if r['status'] != 'VERIFIED' and r['id']), 'U<n>')
+        return (f'✗ {proven}, {s["claimed"]} only claimed — next: check {u}, then '
+                f'nightlane accept {g} {u} --sha <sha>, or nightlane reject {g} {u}')
+    if s['open']:
+        return f'✓ {proven}; {plural(s["open"], "unit")} still open — next: {_run_hint(g, res)}'
+    return f'✓ {proven}; every unit is done'
 
 
 def render(res):
     if 'error' in res:
         return f'nightlane verify: {res["error"]}'
     s = res['summary']
-    out = [f'goal: {res["goal"]}', f'repo: {res["repo"]}']
+    repo = short_path(res['repo'])
+    if res.get('repo_from') == 'cwd':  # W133 U3: name it, '.' says nothing about which repo that was
+        home = os.path.expanduser('~')
+        full = os.path.abspath(res['repo'])
+        repo = f"{'~' + full[len(home):] if full == home or full.startswith(home + os.sep) else full} ({CWD_NOTE})"
+    out = [headline(res), f'goal: {short_path(res["goal"])}', f'repo: {repo}']
     if res.get('branch') or res.get('worktree'):
         out.append(f'branch: {res.get("branch") or "(detached HEAD)"}' + (' (a git worktree)' if res.get('worktree') else ''))
     if res.get('shallow'):
@@ -337,7 +674,8 @@ def render(res):
         mark = '✓' if r['status'] == 'VERIFIED' else '✗'
         line = f'{mark} {r["status"]:<8} {name}'
         if r['commit']:
-            line += f'  {r["commit"]["sha"][:7]} {r["commit"]["subject"][:70]}'
+            sub = r['commit'].get('repo')
+            line += f'  {r["commit"]["sha"][:7]}{f" (in {sub})" if sub else ""} {clip(r["commit"]["subject"], 70)}'
         if r['reason'] or r.get('note'):
             line += f'  ({r["reason"] or r["note"]})'
         out.append(line)
@@ -345,30 +683,32 @@ def render(res):
             out.append(f'    ! suspicious: {f}')
         vr = r['verify_result']
         if vr:
-            state = 'passed' if vr['ok'] else ('timed out' if vr['timeout'] else f'failed (exit {vr["rc"]})')
+            state = 'passed' if vr['ok'] else (timed_out(vr) if vr['timeout'] else f'failed (exit {vr["rc"]})')
             at = f' at {vr["at"][:7]}' if vr.get('at') else ''
             out.append(f'    verify {state}{at}: {vr["cmd"]}')
             if not vr['ok'] and vr['tail']:
                 out.extend('      ' + t for t in vr['tail'].splitlines())
+        elif res['summary'].get('verify_asked') and not r['verify']:  # bug-bash U2: not silence
+            out.append('    no `verify:` line, so nothing was run for this unit')
     if not res['units']:
         out.append('(no ticked units)')
     if s.get('undated'):
         out.append('')
-        out.append(f'note: {s["undated"]} tick(s) were already in the goal file when it was first committed, so '
+        out.append(f'note: {plural(s["undated"], "tick")} {"was" if s["undated"] == 1 else "were"} already in the goal file when it was first committed, so '
                    'their age is not checked; commit the goal file before the lane starts')
     if alt:
         out.append('')
-        out.append(f'note: {alt} sha(s) read from another notation (e.g. `commit <sha>`); '
+        out.append(f'note: {plural(alt, "sha")} read from another notation (e.g. `commit <sha>`); '
                    'nightlane\'s own is `done: <sha>`')
     out.append('')
     tail = f'{s["verified"]}/{s["ticked"]} ticks proven by git, {s["claimed"]} only claimed'
     if s['suspicious']:
         tail += f', {s["suspicious"]} suspicious'
-    tail += f'; {s["open"]} unit(s) still open'
+    tail += f'; {plural(s["open"], "unit")} still open'
     if s['verify_ran']:
-        tail += f'; {s["verify_ran"]} verify command(s) run' + (' at their commits' if s.get('verify_at_commit') else '')
+        tail += f'; {plural(s["verify_ran"], "verify command")} run' + (' at their commits' if s.get('verify_at_commit') else '')
     if s.get('unit_age'):
-        tail += f'; {s["unit_dated"]} tick(s) dated by their unit line'
+        tail += f'; {plural(s["unit_dated"], "tick")} dated by {"its" if s["unit_dated"] == 1 else "their"} unit line'
     out.append(tail)
     return '\n'.join(out)
 
@@ -404,26 +744,31 @@ def render_markdown(res, heading='nightlane verify'):
         for r in res['units']:
             mark = ':white_check_mark:' if r['status'] == 'VERIFIED' else ':x:'
             name = r['id'] or _short(r['title'])
-            commit = f'`{r["commit"]["sha"][:7]}` {_md(r["commit"]["subject"][:60])}' if r['commit'] else (
-                f'`{_md(r["sha"])}`' if r['sha'] else '')
+            if r['commit']:
+                sub = r['commit'].get('repo')
+                commit = (f'`{r["commit"]["sha"][:7]}`' + (f' (in {_md(sub)})' if sub else '')
+                          + f' {_md(clip(r["commit"]["subject"], 60))}')
+            else:
+                commit = f'`{_md(r["sha"])}`' if r['sha'] else ''
             notes = ([r['reason']] if r['reason'] else []) + ([r['note']] if r.get('note') else []) + [f'suspicious: {f}' for f in r['flags']]
             vr = r['verify_result']
             if vr:
                 notes.append(('verify passed' if vr['ok'] else
-                              ('verify timed out' if vr['timeout'] else f'verify failed (exit {vr["rc"]})'))
+                              ('verify ' + timed_out(vr) if vr['timeout'] else f'verify failed (exit {vr["rc"]})'))
                              + (f' at {vr["at"][:7]}' if vr.get('at') else ''))
             out.append(f'| {mark} | {_md(name)} | {r["status"]} | {commit} | {_md("; ".join(notes))} |')
     else:
         out.append('_No ticked units._')
     alt = sum(bool(r.get('sha_from')) for r in res['units'])
     if alt:
-        out += ['', f'{alt} sha(s) read from another notation (e.g. `commit <sha>`); '
+        out += ['', f'{plural(alt, "sha")} read from another notation (e.g. `commit <sha>`); '
                 'nightlane\'s own is `done: <sha>`.']
     if s['verify_ran']:
-        out += ['', f'{s["verify_ran"]} `verify:` command(s) run '
+        out += ['', f'{s["verify_ran"]} `verify:` command{"" if s["verify_ran"] == 1 else "s"} run '
                 + ('at each unit\'s own commit (temp worktrees).' if s.get('verify_at_commit') else 'on this checkout.')]
     if s.get('unit_age'):
-        out += ['', f'{s["unit_dated"]} tick(s) checked against the commit that added their unit line.']
+        out += ['', f'{plural(s["unit_dated"], "tick")} checked against the commit that added '
+                f'{"its" if s["unit_dated"] == 1 else "their"} unit line.']
     out += ['', '<sub>VERIFIED: the `done: <sha>` is a real commit no older than the goal file. '
             'CLAIMED: it is not, or its verify command failed.</sub>', '']
     return '\n'.join(out)
@@ -434,7 +779,7 @@ def cli(argv):
     if not args or args[0] in ('-h', '--help'):
         print(USAGE)
         return 0 if args else 2
-    goal, repo, as_json, run_v, timeout, as_md = None, None, False, False, VERIFY_TIMEOUT, False
+    goals, repo, as_json, run_v, timeout, as_md = [], None, False, False, VERIFY_TIMEOUT, False
     at_c, u_age = False, False
     i = 0
     while i < len(args):
@@ -462,15 +807,18 @@ def cli(argv):
         elif a.startswith('-'):
             print(f'nightlane verify: unknown option {a!r}\n\n{USAGE}', file=sys.stderr)
             return 2
-        elif goal is None:
-            goal = a
-        else:
-            print(f'nightlane verify: unexpected argument {a!r}', file=sys.stderr)
-            return 2
+        elif a not in goals:  # the same file twice is checked once
+            goals.append(a)
         i += 1
-    if goal is None:
+    if not goals:
         print(USAGE, file=sys.stderr)
         return 2
+    for goal in goals:
+        if goal.endswith('-PROGRESS.md'):  # an easy slip: the two files sit side by side
+            sib = goal[:-len('-PROGRESS.md')] + '.md'
+            hint = f'nightlane verify {sib}' if os.path.isfile(sib) else 'pass its goal file'
+            print(f'nightlane verify: {goal} is a progress file, not a goal; {hint}', file=sys.stderr)
+            return 2
     if as_json and as_md:
         print('nightlane verify: --json and --markdown are exclusive', file=sys.stderr)
         return 2
@@ -478,13 +826,31 @@ def cli(argv):
         print('nightlane verify: --at-commit needs --run-verify (it says where the verify commands run)',
               file=sys.stderr)
         return 2
-    res = audit(goal, repo, run_v, timeout, at_commit=at_c, unit_age=u_age)
-    if as_md:
-        print(render_markdown(res))
-    elif as_json:
-        print(json.dumps(res, indent=2, ensure_ascii=False))
+    results = [audit(g, repo, run_v, timeout, at_commit=at_c, unit_age=u_age) for g in goals]
+    if as_json:
+        print(json.dumps(results if len(results) > 1 else results[0], indent=2, ensure_ascii=False))
+    elif as_md:
+        print('\n'.join(render_markdown(r) for r in results))
     else:
-        print(render(res), file=sys.stderr if 'error' in res else sys.stdout)
-    if 'error' in res:
+        first = True
+        for r in results:
+            if 'error' in r:
+                print(render(r), file=sys.stderr)
+                continue
+            if not first:
+                print('\n' + '─' * 60 + '\n')
+            print(render(r))
+            first = False
+        if len(results) > 1:
+            good = sum('error' not in r and r['summary']['ok'] for r in results)
+            bad = sum('error' not in r and not r['summary']['ok'] for r in results)
+            errs = len(results) - good - bad
+            line = f'{len(results)} goal files: {good} proven'
+            if bad:
+                line += f', {bad} not'
+            if errs:
+                line += f', {errs} could not be read'
+            print('\n' + line)
+    if any('error' in r for r in results):
         return 2
-    return 0 if res['summary']['ok'] else 1
+    return 0 if all(r['summary']['ok'] for r in results) else 1

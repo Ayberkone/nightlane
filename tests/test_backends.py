@@ -1,4 +1,6 @@
 """v3 U6: the terminal backend seam — protocol, cmux argv (unchanged from v2), selection, fake, and the callers."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import json, os, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
 
@@ -15,7 +17,7 @@ from _fsutil import _r, _w  # noqa: E402
 FAKE = '''#!/usr/bin/env python3
 import json, os, sys
 open(os.environ["FAKE_LOG"], "a").write(json.dumps(sys.argv[1:]) + "\\n")
-if sys.argv[1] == os.environ.get("FAKE_FAIL"):
+if sys.argv[1] == os.environ.get("FAKE_FAIL") or os.environ.get("FAKE_FAIL_ARG") in sys.argv:
     sys.exit(1)
 out = {"read-screen": os.environ.get("FAKE_SCREEN", ""), "tree": os.environ.get("FAKE_TREE", ""),
        "workspace": os.environ.get("FAKE_WS", ""), "new-workspace": "OK workspace:7"}.get(sys.argv[1], "")
@@ -83,8 +85,32 @@ class CmuxArgv(unittest.TestCase):
             self.assertFalse(self.b.tab_exists('UUID-GONE'))
         self.assertEqual(self.calls()[0], ['tree', '--all', '--json', '--id-format', 'both'])
 
+    def test_tab_exists_unsure_when_only_the_plain_tree_answers(self):
+        # W86 (1 Dec 04:59): `tree --id-format both` failed once (cmux busy), the plain tree lists only refs, so a
+        # live lane tab named by its UUID read as gone → the typer quit and the lane sat idle for 50 min
+        plain = json.dumps({'windows': [{'workspaces': [{'surfaces': [{'ref': 'surface:1'}]}]}]})
+        with mock.patch.dict(os.environ, FAKE_FAIL_ARG='--id-format', FAKE_TREE=plain):
+            self.assertIsNone(self.b.tab_exists('B817E462-41DE-4159-914D-4935C8975438'))
+            self.assertTrue(self.b.tab_exists('surface:1'))
+            self.assertFalse(self.b.tab_exists('surface:9'))  # a ref the plain tree can answer for
+
+    def test_close_tab_closes_the_surface_first(self):
+        self.assertTrue(self.b.close_tab('S1', 'WS'))
+        self.assertEqual(self.calls(), [['close-surface', '--surface', 'S1', '--force']])
+
+    def test_close_tab_falls_back_to_the_workspace_found_in_the_tree(self):
+        # real cmux 29 Nov: "Cannot close the last surface" → the workspace; it needs --force over the live agent
+        tree = json.dumps({'windows': [{'workspaces': [{'id': 'WS-UUID', 'panes': [
+            {'surfaces': [{'id': 'UUID-A', 'ref': 'surface:1'}]}]}]}]})
+        with mock.patch.dict(os.environ, FAKE_FAIL='close-surface', FAKE_TREE=tree):
+            self.assertTrue(self.b.close_tab('UUID-A'))
+            self.assertFalse(self.b.close_tab('UUID-GONE'))
+        self.assertIn(['workspace', 'close', '--workspace', 'WS-UUID', '--force'], self.calls())
+        self.assertEqual(sum(c[:2] == ['workspace', 'close'] for c in self.calls()), 1)
+
     def test_new_tab(self):
-        self.assertEqual(self.b.new_tab(cwd='/w', command='claude', name='lane'), 'workspace:7')
+        with mock.patch.dict(os.environ, NIGHTLANE_CMUX_GROUP='off', NIGHTLANE_CMUX_LAYOUT='workspace'):  # W40: own tests
+            self.assertEqual(self.b.new_tab(cwd='/w', command='claude', name='lane'), 'workspace:7')
         self.assertEqual(self.calls(), [['new-workspace', '--name', 'lane', '--cwd', '/w', '--command', 'claude']])
 
     def test_status_pill(self):
@@ -203,6 +229,7 @@ class TypeCommand(unittest.TestCase):
         env['FAKE_FAIL'] = 'paste'
         self.assertEqual(run('cmux', 'S1', 'paste', 'x'), 1)
         calls = [json.loads(x) for x in _r(log).splitlines(True)]
+        calls = [c for c in calls if c[:1] != ['tree']]  # W116: the read-only shell check before typing
         self.assertEqual(calls[:2], [['send', '--surface', 'S1', '/clear\\n'],
                                      ['paste', '--surface', 'S1', '--submit', 'next cycle']])
 

@@ -21,7 +21,7 @@ An alternative is **Usage-limit auto-resume and retry** in the same file. It fit
 Fill in the real repo path and star count at publish time, and put the row in star order.
 
 ```markdown
-| [**Ayberkone/nightlane · herdr plugin**](https://github.com/Ayberkone/nightlane/tree/main/integrations/herdr) | 0 | Runs Claude Code on a goal file overnight in a Herdr tab, reads the pane's working/blocked/idle state, waits out usage limits, and counts a ticked unit only when git has its commit. A popup shows the morning report of VERIFIED vs CLAIMED units, and `nightlane verify` audits goal files from any other tool. |
+| [**Ayberkone/nightlane · herdr plugin**](https://github.com/Ayberkone/nightlane/tree/main/integrations/herdr) | 0 | Checks what Claude Code did in a Herdr tab: a ticked unit counts only when git has its commit and its tests pass, and a failing tick is rejected. Runs the agent on a goal file overnight, reads the pane's working/blocked/idle state, and shows a popup morning report of VERIFIED vs CLAIMED units; `nightlane verify` audits goal files from any other tool. |
 ```
 
 ## Before submitting (owner)

@@ -2,6 +2,8 @@
 one pretty-printed `{session_id, response, stats}` object on stdout, or `{session_id, error: {type, message, code}}` on
 stderr with the code as the exit status. When the real `gemini` is installed, one test runs it in a temp HOME with no
 credentials and checks that its auth error parks the lane as blocked (no network: it fails before any request)."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import datetime as dt
 import io, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
@@ -22,13 +24,18 @@ step = plan[min(n, len(plan) - 1)]
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "lane": os.environ.get("NIGHTLANE_LANE"), "cwd": os.getcwd()}) + "\n")
 goal = os.environ["FAKE_GOAL"]
+uid = ""
 if step.get("tick"):
-    t = open(goal).read().replace("- [ ]", "- [x]", 1)
+    t = open(goal).read()
+    i = t.find("- [ ]")
+    if i >= 0:
+        uid = t[i + 6:].split()[0] + " "  # W52: a unit's commit subject starts with its id, as nightlane checks
+    t = t.replace("- [ ]", "- [x]", 1)
     open(goal, "w").write(t)
 if step.get("commit"):
     open("work.txt", "a").write(f"step {n}\n")
     subprocess.run(["git", "add", "-A"], check=True)
-    subprocess.run(["git", "commit", "-qm", f"step {n}"], check=True)
+    subprocess.run(["git", "commit", "-qm", f"{uid}step {n}"], check=True)
 if "next" in step:
     open(goal[:-3] + "-PROGRESS.md", "a").write(f"### step {n}\nResult: x\n**Next:** {step['next']}\n")
 sid = f"sess-{n}"
@@ -170,9 +177,14 @@ class Adapter(unittest.TestCase):
         self.assertIsNone(self.g.reset('You have exhausted your daily quota on this model.', base)[0])
 
     def test_run_passes_gemini_to_headless_and_refuses_it_for_tabs(self):
-        goal = os.path.join(os.path.dirname(HERE), 'examples', 'goal-template.md')
+        import shutil, tempfile  # fix-first-run U3: the raw template is refused now; a filled-in goal
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        goal = os.path.join(d, 'NIGHTLANE-x.md')
+        with open(goal, 'w') as f:
+            f.write('# X\n\nGoal: x.\n\n## Units\n\n- [ ] U1 Do x\n  - verify: `true`\n')
         out = io.StringIO()
-        self.assertEqual(aprun.cli([goal, '--backend', 'headless', '--agent', 'gemini', '--dry-run'], out), 0)
+        self.assertEqual(aprun.cli([goal, '--backend', 'headless', '--agent', 'gemini', '--dry-run', '--verbose'], out), 0)
         self.assertIn('--agent gemini', out.getvalue())
         self.assertEqual(aprun.cli([goal, '--backend', 'tmux', '--agent', 'gemini', '--dry-run'], io.StringIO()), 2)
 

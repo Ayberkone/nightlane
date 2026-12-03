@@ -40,7 +40,7 @@ description = "nightlane: run a goal"
 
 ## Configuration
 
-- **Run flags:** the first non-comment line of `$(herdr plugin config-dir nightlane)/run-args` is the default answer to the "run flags" prompt. Without that file the default is `--for 8h --permission-mode acceptEdits`. Pick a permission mode you trust for the repo, because without one an unattended lane stops at every permission prompt.
+- **Run flags:** the first non-comment line of `$(herdr plugin config-dir nightlane)/run-args` is the default answer to the "run flags" prompt. Without that file the default is `--for 8h --permission-mode auto`. Pick a permission mode you trust for the repo, because without one an unattended lane stops at every permission prompt.
 - **Finding the CLI:** `NIGHTLANE_BIN` in herdr's environment wins (for example `python3 -m nightlane` from a checkout). Otherwise it uses `nightlane` on `PATH`, then `~/.local/bin/nightlane` (pipx), `/opt/homebrew/bin` and `/usr/local/bin`. herdr can start with a shorter `PATH` than your shell. If the CLI can't be found, the popup says how to install it and exits 127.
 
 ## How it's tested

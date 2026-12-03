@@ -22,7 +22,7 @@ nightlane never trusts that last line on its own. After every cycle it asks git 
 | Lane runner | `nightlane/core.py` (`nightlane start…`) | One cycle does one unit of work in a fresh context. The Stop hook types `/clear` and then `NIGHTLANE RESUME …` back into the same cmux tab. It enforces a deadline, a cycle budget and a subagent cap per cycle. It also handles pause/unpause, the no-progress breaker (3 cycles with no commit, no tick and the same **Next:**), token accounting, the event timeline, attention and limit tracking, and the cmux sidebar pill. |
 | Supervisor | `nightlane/supervisor.py` (`nightlane supervisor …`) | A background loop that makes no model calls. It resumes stalled lanes but never types into a tab that is busy or has a draft. It waits out usage limits (reset time + 60–180 s jitter) and pauses everything when two or more lanes hit a limit. It detects Mac sleep and quarantines a lane that restarts too often (>4 times in 2 h). It chains goals per tab, wakes a manager tab only when a decision is needed, writes a heartbeat, and sends the morning report once. |
 | Goal parser | `nightlane/goalfile.py` | Unit ids, dependencies, blocked units, `done: <sha>` proof, the ready set, and the PROGRESS asks and next step. Used by the supervisor, the dashboard and the report. |
-| Morning report | `nightlane/report.py` (`nightlane report`) | A verdict per lane. Commits, diffstat, units proven by sha and tokens are labelled **VERIFIED (git)**. Ticks and the progress `Result:` are labelled **CLAIMED**. Also lists owner questions and the next step, in TR or EN, with a Telegram-sized version. |
+| Morning report | `nightlane/report.py` (`nightlane report`) | A verdict per lane. Commits, diffstat, units proven by git (by `done: <sha>` or by one commit whose subject starts with the unit id, like `feat: U4 …`) and tokens are labelled **VERIFIED (git)**. Ticks and the progress `Result:` are labelled **CLAIMED**. Also lists owner questions and the next step, in TR or EN, with a Telegram-sized version. |
 | Dashboard | `nightlane/chain_status_page.py`, `dashboard_data.py`, `dashboard_page.py` (`nightlane dashboard`) | `index.html`, `status.json` and `status.js` in one folder. Works offline from `file://` and patches itself in place every 15 s. |
 | Statusline tee | `nightlane/statusline.py` (`nightlane statusline`) | An optional statusLine command. It prints a short line and saves `rate_limits` to `<state>/ratelimits.json`, which the dashboard uses for its 5h/7d meters. |
 
@@ -32,6 +32,8 @@ nightlane never trusts that last line on its own. After every cycle it asks git 
 | Failure | What nightlane does |
 |---|---|
 | The agent says "done" but nothing landed | Ticks only count with a `done: <sha>` that git confirms. The report and dashboard show unproven ticks separately. |
+| The agent ticks a unit it did not really finish, or deletes a failing test | nightlane checks every tick itself: a real commit, a test with the code change, no test removed or skipped, the repo's linters, no secrets, the unit's `verify:` and Verify-all at that commit. A broken rule unticks the unit (`REJECTED(nightlane)`); twice blocks it (`BLOCKED(nightlane)`) and the lane goes on with the rest. |
+| Nobody read the code before "done" | When every unit is ticked, a fresh agent with no memory of writing it reviews the whole diff. Must-fix findings become `R<n>` units; at most 2 rounds, then what is still open is recorded for the morning. |
 | It loops on the same thing for hours | No-progress breaker: 3 cycles with no commit, no tick and the same **Next:** stops the lane. |
 | Context fills up and quality drops | Every cycle starts from a clean context; the goal and PROGRESS files carry the state. |
 | A usage limit hits at 3 am | The `StopFailure` hook (or the headless runner) records the reset time; the lane waits it out plus jitter, never past the deadline. Two lanes on a limit pause everything. |
@@ -40,5 +42,22 @@ nightlane never trusts that last line on its own. After every cycle it asks git 
 | It needs a decision from you | `BLOCKED(owner):` units and `**Ask:**` lines go to the needs-you inbox and the notifier; a lane with only blocked units is not restarted. |
 | It burns through budget | Deadline, cycle cap and a subagent cap per cycle (Workflow fan-outs blocked); tokens and cost per cycle are recorded. |
 | You wake up and don't know what happened | `nightlane report`: a verdict per lane, verified numbers, claimed results, owner questions, next step. A Telegram-sized version is sent once. |
+
+## Landing a finished lane
+
+A lane run with `--worktree` works on its own branch. When it is done, one command takes it into the branch it came from:
+
+```sh
+nightlane land wave6-land            # or the goal file, or nightlane/wave6-land
+nightlane land a b c --dry-run       # what it would do, for three lanes, in that order
+```
+
+1. **It finds the base**: `--into`, else the goal's `Base:` line, else the branch the lane was made from. A lane that is still running is refused.
+2. **It merges somewhere safe**: in a temporary worktree, never in your checkout. When the lane and the base both only added lines to `CHANGELOG.md` (or a file in config `land_union`), it keeps both; any other conflict stops and says `merge it by hand: git merge <branch>`.
+3. **It leaves the lane's goal and progress files out** of the base and copies them to `~/.nightlane/state/landed/<repo>/` (config `land_archive`).
+4. **It runs the goal's `Verify-all:`** on the merge. Only when that passes does the base move: a fast-forward of the checkout that has it (if that checkout has no uncommitted changes), or a guarded `git update-ref` when nothing has it checked out. Red tests: the base stays where it was, the failing lines are printed, and the merge is kept for you to look at.
+5. **It cleans up**: the lane's worktree and branch go (`git branch -d`) when nothing else would be lost; otherwise they stay and `land` names what is in them. `--keep` skips this. `nightlane status --all` and the report then say `landed into <base> at <sha>`.
+
+`land` never pushes, never force-moves a branch, and never deletes a branch the base does not fully have. Every flag and exit code: [CLI → Land a finished lane](reference/cli.md#land-a-finished-lane).
 
 See also: [CLI](reference/cli.md), [Backends](reference/backends.md), [Hooks](reference/hooks.md).

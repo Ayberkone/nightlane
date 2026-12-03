@@ -48,9 +48,9 @@ class Supervisor(unittest.TestCase):
         r = subprocess.run([sys.executable, SUP, *args], capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr); return r.stdout
 
-    def ap(self, *args, s='LANE', stdin=''):
+    def ap(self, *args, s='LANE', stdin='', cwd=None):
         return subprocess.run([sys.executable, HOOK, *args], input=stdin, capture_output=True, text=True,
-                              env=dict(self.env, CMUX_SURFACE_ID=s))
+                              env=dict(self.env, CMUX_SURFACE_ID=s), cwd=cwd)
 
     def st(self, s='LANE'):
         return _rj(os.path.join(self.state, f'{s}.json'))
@@ -196,7 +196,7 @@ class Supervisor(unittest.TestCase):
         self.sup('tick')
         c = self.calls()
         self.assertIn('send --surface LANE /clear', c)
-        self.assertRegex(c, r'paste --surface LANE --submit Run: python3 \S+core\.py start \S+NIGHTLANE-two\.md --until \d\d:\d\d --max-cycles 7 ')
+        self.assertRegex(c, r'paste --surface LANE --submit Run this command: `python3 \S+core\.py start \S+NIGHTLANE-two\.md --until \d\d:\d\d --max-cycles 7`, ')
         self.assertEqual(_rj(os.path.join(self.state, 'supervisor', 'queue.json'))['chains']['LANE'], [])
         self.sup('tick')  # same finish is handled once; the pending start is not typed twice within the wait
         self.start(nxt)   # the tab's session ran the typed command
@@ -263,6 +263,74 @@ class Supervisor(unittest.TestCase):
         self.assertNotIn('RESUME by command', self.lane_log())
         self.assertEqual(self.st()['status'], 'paused')
 
+    # ---- closing finished tabs (owner 29 Nov: "i also closed 5-6 session of yours … you had to do it auto")
+    def summarized(self, verdict='Safe to /clear — next: nothing'):
+        self.start(self.mkgoal('NIGHTLANE-full.md', '- [x] a\n')); self.finish()
+        self.ap('hook-prompt', stdin=json.dumps({'prompt': 'NIGHTLANE SUMMARY — nightlane finished'}))
+        self.screen('LANE', f'⏺ summary\n  {verdict}\n❯ \n  ⏵⏵ bypass permissions on\n')
+        self.patch(launcher='run')  # W130: only a tab `nightlane run` opened closes by itself
+        self.env['NIGHTLANE_SUP_CLOSE_GRACE'] = '0'
+
+    def test_finished_safe_tab_is_closed_once_after_its_screen_settles(self):
+        self.summarized()
+        self.sup('tick'); self.assertNotIn('close-surface', self.calls())  # first look only records the screen
+        self.sup('tick'); self.sup('tick')
+        self.assertEqual(self.calls().count('close-surface --surface LANE --force'), 1)
+        self.assertIn('CLOSE finished tab LANE', self.suplog())
+
+    def test_last_surface_refusal_closes_the_lanes_workspace(self):
+        exe = self.env['CMUX_BUNDLED_CLI_PATH']
+        _w(exe, FAKE_CMUX.replace('#!/bin/sh\n', '#!/bin/sh\n[ "$1" = close-surface ] && { echo "$@" >> "$FAKE_DIR/calls"; exit 1; }\n', 1))
+        self.summarized(); self.patch(workspace='WS-LANE')
+        self.sup('tick'); self.sup('tick')
+        self.assertIn('workspace close --workspace WS-LANE --force', self.calls())
+
+    def test_not_safe_summary_keeps_the_tab_open(self):
+        self.summarized('NOT safe to /clear — waiting on your password')
+        self.sup('tick'); self.sup('tick')
+        self.assertNotIn('close-', self.calls())
+
+    def test_tab_the_owner_typed_into_after_the_summary_is_never_closed(self):
+        self.summarized()
+        self.ap('hook-prompt', stdin=json.dumps({'prompt': 'why did you close my sessions'}))
+        self.sup('tick'); self.sup('tick')
+        self.assertNotIn('close-', self.calls())
+
+    def test_system_turn_in_a_finished_tab_does_not_count_as_the_owner(self):
+        self.summarized()
+        self.ap('hook-prompt', stdin=json.dumps({'prompt': '<task-notification>done</task-notification>'}))
+        self.assertNotIn('human_at', self.st())
+
+    def test_tab_with_a_queued_goal_or_the_manager_tab_is_never_closed(self):
+        self.summarized(); self.sup('queue', 'LANE', self.goal)
+        self.sup('tick'); self.sup('tick')
+        self.assertNotIn('close-', self.calls())
+        self.setUp(); self.summarized(); self.sup('manager', 'LANE')
+        self.sup('tick'); self.sup('tick')
+        self.assertNotIn('close-', self.calls())
+
+    def test_screen_still_changing_or_grace_not_over_keeps_the_tab(self):
+        self.summarized(); self.env['NIGHTLANE_SUP_CLOSE_GRACE'] = '3600'
+        self.sup('tick'); self.sup('tick')
+        self.assertNotIn('close-', self.calls())
+        self.env['NIGHTLANE_SUP_CLOSE_GRACE'] = '0'; _w(os.path.join(self.fake, 'ticking-LANE'), '')
+        self.sup('tick'); self.sup('tick')
+        self.assertNotIn('close-', self.calls())
+
+    def test_lane_without_a_summary_prompt_is_not_closed(self):
+        self.start(self.mkgoal('NIGHTLANE-full.md', '- [x] a\n')); self.finish()
+        self.screen('LANE', '⏺ x\n  Safe to /clear — next: y\n❯ \n'); self.env['NIGHTLANE_SUP_CLOSE_GRACE'] = '0'
+        self.sup('tick'); self.sup('tick')
+        self.assertNotIn('close-', self.calls())
+
+    def test_daemon_stays_live_until_the_finished_tab_is_closed(self):
+        self.summarized(); self.sup('manager', 'MGR')
+        self.patch(finished_at=(dt.datetime.now() - dt.timedelta(hours=1)).isoformat(timespec='seconds'))
+        code = 'import sys; sys.path.insert(0, %r); from nightlane import supervisor as s; print(s.live())' % os.path.join(HERE, '..')
+        live = lambda: subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env=self.env).stdout.strip()
+        self.sup('tick'); self.assertEqual(live(), 'True')
+        self.sup('tick'); self.assertEqual(live(), 'False')
+
     # ---- plumbing
     def test_supervisor_files_do_not_break_nightlane_status_all(self):
         self.start(); self.sup('queue', 'LANE', self.goal); self.sup('tick')
@@ -278,6 +346,9 @@ class Supervisor(unittest.TestCase):
         got = [e['goal'] for e in _rj(os.path.join(self.state, 'supervisor', 'queue.json'))['chains']['LANE']]
         self.assertEqual(sorted(got), sorted(os.path.abspath(g) for g in goals))
 
+    @unittest.skipIf(os.path.isfile(os.path.join(HERE, '..', '.git')),
+                     "a lane's worktree: `ensure` starts the installed supervisor there by design (W62), not this "
+                     "checkout's code, so this would test the wrong copy (or none under an isolated HOME)")
     def test_ensure_starts_one_daemon_only_when_a_lane_is_live_and_it_exits_when_asked(self):
         del self.env['NIGHTLANE_SUP_NO_DAEMON']; self.sup('ensure')
         self.assertIn('NOT running', self.sup('status'))  # nothing live → no daemon

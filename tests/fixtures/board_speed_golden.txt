@@ -1,0 +1,1936 @@
+=== nightlane report ===
+☀️ nightlane morning report · Dec 3 09:26 · 20 lanes, 12 needs you: NIGHTLANE-L02.md, NIGHTLANE-L04.md, NIGHTLANE-L07.md … · 24 of 60 units VERIFIED by git · 4 ready to land
+
+⚠️ NIGHTLANE-L02.md — reported DONE with 1 unit open
+  ➜ needs you: check U1, U2, git does not show its commit
+  VERIFIED (git): 2 commits · 2 files +2/-0 · no unit proven by git
+  files: L04-u1, L04-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · unproven: U1, U2 · last result: did L02.
+  ✗ U1 CLAIMED · 5744315a is not a commit of this run · nightlane verify /TMP/repo0/NIGHTLANE-L02.md
+  ✗ U2 CLAIMED · 0123abcd is not a commit of this run · nightlane verify /TMP/repo0/NIGHTLANE-L02.md
+  → Next: nightlane run /TMP/repo0/NIGHTLANE-L02.md
+  How to try it:
+    cd /TMP/repo0
+  Throw it away: git -C /TMP/repo0 reset --hard 05fdf77
+  Redo one unit: nightlane reject /TMP/repo0/NIGHTLANE-L02.md U1 --note '<why>'
+
+⚠️ NIGHTLANE-L04.md — reported DONE with 1 unit open
+  ➜ partial: 2 of 3 units
+  VERIFIED (git): 2 commits · 2 files +2/-0 · units proven by git: U1, U2
+  files: L04-u1, L04-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · last result: did L04.
+  ✓ U1 VERIFIED d47f560 U1 L04 part 1 · +1/-0, 1 file · git show d47f560
+  ✓ U2 VERIFIED cf9d3f6 U2 L04 part 2 · +1/-0, 1 file · git show cf9d3f6
+  → Next: nightlane run /TMP/repo0/NIGHTLANE-L04.md
+  How to try it:
+    cd /TMP/repo0
+  Throw it away: git -C /TMP/repo0 reset --hard 05fdf77
+  Redo one unit: nightlane reject /TMP/repo0/NIGHTLANE-L04.md U1 --note '<why>'
+
+⚠️ NIGHTLANE-L07.md — reported DONE with 1 unit open
+  ➜ needs you: check U1, U2, git does not show its commit
+  VERIFIED (git): 2 commits · 2 files +2/-0 · no unit proven by git
+  files: L09-u1, L09-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · unproven: U1, U2 · last result: did L07.
+  ✗ U1 CLAIMED · bea8a65a is not a commit of this run · nightlane verify /TMP/repo1/NIGHTLANE-L07.md
+  ✗ U2 CLAIMED · 0123abcd is not a commit of this run · nightlane verify /TMP/repo1/NIGHTLANE-L07.md
+  → Next: nightlane run /TMP/repo1/NIGHTLANE-L07.md
+  How to try it:
+    cd /TMP/repo1
+  Throw it away: git -C /TMP/repo1 reset --hard 6208f03
+  Redo one unit: nightlane reject /TMP/repo1/NIGHTLANE-L07.md U1 --note '<why>'
+
+⚠️ NIGHTLANE-L09.md — reported DONE with 1 unit open
+  ➜ partial: 2 of 3 units
+  VERIFIED (git): 2 commits · 2 files +2/-0 · units proven by git: U1, U2
+  files: L09-u1, L09-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · last result: did L09.
+  ✓ U1 VERIFIED ac37ed8 U1 L09 part 1 · +1/-0, 1 file · git show ac37ed8
+  ✓ U2 VERIFIED 9d92b58 U2 L09 part 2 · +1/-0, 1 file · git show 9d92b58
+  → Next: nightlane run /TMP/repo1/NIGHTLANE-L09.md
+  How to try it:
+    cd /TMP/repo1
+  Throw it away: git -C /TMP/repo1 reset --hard 6208f03
+  Redo one unit: nightlane reject /TMP/repo1/NIGHTLANE-L09.md U1 --note '<why>'
+
+⚠️ NIGHTLANE-L12.md — reported DONE with 1 unit open
+  ➜ needs you: check U1, U2, git does not show its commit
+  VERIFIED (git): 2 commits · 2 files +2/-0 · no unit proven by git
+  files: L14-u1, L14-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · unproven: U1, U2 · last result: did L12.
+  ✗ U1 CLAIMED · ee82879c is not a commit of this run · nightlane verify /TMP/repo2/NIGHTLANE-L12.md
+  ✗ U2 CLAIMED · 0123abcd is not a commit of this run · nightlane verify /TMP/repo2/NIGHTLANE-L12.md
+  → Next: nightlane run /TMP/repo2/NIGHTLANE-L12.md
+  How to try it:
+    cd /TMP/repo2
+  Throw it away: git -C /TMP/repo2 reset --hard 7fcec0b
+  Redo one unit: nightlane reject /TMP/repo2/NIGHTLANE-L12.md U1 --note '<why>'
+
+⚠️ NIGHTLANE-L14.md — reported DONE with 1 unit open
+  ➜ partial: 2 of 3 units
+  VERIFIED (git): 2 commits · 2 files +2/-0 · units proven by git: U1, U2
+  files: L14-u1, L14-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · last result: did L14.
+  ✓ U1 VERIFIED 6602b1f U1 L14 part 1 · +1/-0, 1 file · git show 6602b1f
+  ✓ U2 VERIFIED 7816bcb U2 L14 part 2 · +1/-0, 1 file · git show 7816bcb
+  → Next: nightlane run /TMP/repo2/NIGHTLANE-L14.md
+  How to try it:
+    cd /TMP/repo2
+  Throw it away: git -C /TMP/repo2 reset --hard 7fcec0b
+  Redo one unit: nightlane reject /TMP/repo2/NIGHTLANE-L14.md U1 --note '<why>'
+
+⚠️ NIGHTLANE-L17.md — reported DONE with 1 unit open
+  ➜ needs you: check U1, U2, git does not show its commit
+  VERIFIED (git): 2 commits · 2 files +2/-0 · no unit proven by git
+  files: L19-u1, L19-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · unproven: U1, U2 · last result: did L17.
+  ✗ U1 CLAIMED · 5516b8ff is not a commit of this run · nightlane verify /TMP/repo3/NIGHTLANE-L17.md
+  ✗ U2 CLAIMED · 0123abcd is not a commit of this run · nightlane verify /TMP/repo3/NIGHTLANE-L17.md
+  → Next: nightlane run /TMP/repo3/NIGHTLANE-L17.md
+  How to try it:
+    cd /TMP/repo3
+  Throw it away: git -C /TMP/repo3 reset --hard 3711ff0
+  Redo one unit: nightlane reject /TMP/repo3/NIGHTLANE-L17.md U1 --note '<why>'
+
+⚠️ NIGHTLANE-L19.md — reported DONE with 1 unit open
+  ➜ partial: 2 of 3 units
+  VERIFIED (git): 2 commits · 2 files +2/-0 · units proven by git: U1, U2
+  files: L19-u1, L19-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · last result: did L19.
+  ✓ U1 VERIFIED 23a68d3 U1 L19 part 1 · +1/-0, 1 file · git show 23a68d3
+  ✓ U2 VERIFIED 31d0afa U2 L19 part 2 · +1/-0, 1 file · git show 31d0afa
+  → Next: nightlane run /TMP/repo3/NIGHTLANE-L19.md
+  How to try it:
+    cd /TMP/repo3
+  Throw it away: git -C /TMP/repo3 reset --hard 3711ff0
+  Redo one unit: nightlane reject /TMP/repo3/NIGHTLANE-L19.md U1 --note '<why>'
+
+▶️ NIGHTLANE-L01.md — still running, cycle 1/4
+  ➜ still running
+  VERIFIED (git): 3 commits · 3 files +3/-0 · units proven by git: U1
+  files: L01-u1, L04-u1, L04-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · unproven: U3 · last result: did L01.
+  ✓ U1 VERIFIED 05fdf77 feat: U1 L01 · +1/-0, 1 file · git show 05fdf77
+  ✗ U3 CLAIMED · the tick names no commit · nightlane verify /TMP/repo0/NIGHTLANE-L01.md
+  → Next: U2
+
+▶️ NIGHTLANE-L03.md — still running, cycle 1/4
+  ➜ still running
+  VERIFIED (git): 2 commits · 2 files +2/-0 · no unit proven by git
+  files: L04-u1, L04-u2
+  CLAIMED (progress file): 0 units ticked this run (0/3) · last result: did L03.
+  → Next: U1
+
+▶️ NIGHTLANE-L06.md — still running, cycle 1/4
+  ➜ still running
+  VERIFIED (git): 3 commits · 3 files +3/-0 · units proven by git: U1
+  files: L06-u1, L09-u1, L09-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · unproven: U3 · last result: did L06.
+  ✓ U1 VERIFIED 6208f03 feat: U1 L06 · +1/-0, 1 file · git show 6208f03
+  ✗ U3 CLAIMED · the tick names no commit · nightlane verify /TMP/repo1/NIGHTLANE-L06.md
+  → Next: U2
+
+▶️ NIGHTLANE-L08.md — still running, cycle 1/4
+  ➜ still running
+  VERIFIED (git): 2 commits · 2 files +2/-0 · no unit proven by git
+  files: L09-u1, L09-u2
+  CLAIMED (progress file): 0 units ticked this run (0/3) · last result: did L08.
+  → Next: U1
+
+▶️ NIGHTLANE-L11.md — still running, cycle 1/4
+  ➜ still running
+  VERIFIED (git): 3 commits · 3 files +3/-0 · units proven by git: U1
+  files: L11-u1, L14-u1, L14-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · unproven: U3 · last result: did L11.
+  ✓ U1 VERIFIED 7fcec0b feat: U1 L11 · +1/-0, 1 file · git show 7fcec0b
+  ✗ U3 CLAIMED · the tick names no commit · nightlane verify /TMP/repo2/NIGHTLANE-L11.md
+  → Next: U2
+
+▶️ NIGHTLANE-L13.md — still running, cycle 1/4
+  ➜ still running
+  VERIFIED (git): 2 commits · 2 files +2/-0 · no unit proven by git
+  files: L14-u1, L14-u2
+  CLAIMED (progress file): 0 units ticked this run (0/3) · last result: did L13.
+  → Next: U1
+
+▶️ NIGHTLANE-L16.md — still running, cycle 1/4
+  ➜ still running
+  VERIFIED (git): 3 commits · 3 files +3/-0 · units proven by git: U1
+  files: L16-u1, L19-u1, L19-u2
+  CLAIMED (progress file): 2 units ticked this run (2/3) · unproven: U3 · last result: did L16.
+  ✓ U1 VERIFIED 3711ff0 feat: U1 L16 · +1/-0, 1 file · git show 3711ff0
+  ✗ U3 CLAIMED · the tick names no commit · nightlane verify /TMP/repo3/NIGHTLANE-L16.md
+  → Next: U2
+
+▶️ NIGHTLANE-L18.md — still running, cycle 1/4
+  ➜ still running
+  VERIFIED (git): 2 commits · 2 files +2/-0 · no unit proven by git
+  files: L19-u1, L19-u2
+  CLAIMED (progress file): 0 units ticked this run (0/3) · last result: did L18.
+  → Next: U1
+
+✅ NIGHTLANE-L00.md — done, all 3 units closed
+  ➜ ready to merge
+  VERIFIED (git): 6 commits · 6 files +6/-0 · units proven by git: U1, U2, U3
+  files: L00-u1, L00-u2, L00-u3, L01-u1, L04-u1, L04-u2
+  CLAIMED (progress file): 3 units ticked this run (3/3) · last result: did L00.
+  ✓ U1 VERIFIED a3cdbe1 feat: U1 L00 part 1 · +1/-0, 1 file · git show a3cdbe1
+  ✓ U2 VERIFIED 80d0962 feat: U2 L00 part 2 · +1/-0, 1 file · git show 80d0962
+  ✓ U3 VERIFIED 617bb6c feat: U3 L00 part 3 · +1/-0, 1 file · git show 617bb6c
+  How to try it:
+    cd /TMP/repo0
+  Land it: nightlane land /TMP/repo0/NIGHTLANE-L00.md
+  Throw it away: git -C /TMP/repo0 reset --hard db99785
+
+✅ NIGHTLANE-L05.md — done, all 3 units closed
+  ➜ ready to merge
+  VERIFIED (git): 6 commits · 6 files +6/-0 · units proven by git: U1, U2, U3
+  files: L05-u1, L05-u2, L05-u3, L06-u1, L09-u1, L09-u2
+  CLAIMED (progress file): 3 units ticked this run (3/3) · last result: did L05.
+  ✓ U1 VERIFIED d361cd6 feat: U1 L05 part 1 · +1/-0, 1 file · git show d361cd6
+  ✓ U2 VERIFIED cec4424 feat: U2 L05 part 2 · +1/-0, 1 file · git show cec4424
+  ✓ U3 VERIFIED 872e3fd feat: U3 L05 part 3 · +1/-0, 1 file · git show 872e3fd
+  How to try it:
+    cd /TMP/repo1
+  Land it: nightlane land /TMP/repo1/NIGHTLANE-L05.md
+  Throw it away: git -C /TMP/repo1 reset --hard db99785
+
+✅ NIGHTLANE-L10.md — done, all 3 units closed
+  ➜ ready to merge
+  VERIFIED (git): 6 commits · 6 files +6/-0 · units proven by git: U1, U2, U3
+  files: L10-u1, L10-u2, L10-u3, L11-u1, L14-u1, L14-u2
+  CLAIMED (progress file): 3 units ticked this run (3/3) · last result: did L10.
+  ✓ U1 VERIFIED 7954bed feat: U1 L10 part 1 · +1/-0, 1 file · git show 7954bed
+  ✓ U2 VERIFIED ec5ab38 feat: U2 L10 part 2 · +1/-0, 1 file · git show ec5ab38
+  ✓ U3 VERIFIED 1c178cb feat: U3 L10 part 3 · +1/-0, 1 file · git show 1c178cb
+  How to try it:
+    cd /TMP/repo2
+  Land it: nightlane land /TMP/repo2/NIGHTLANE-L10.md
+  Throw it away: git -C /TMP/repo2 reset --hard db99785
+
+✅ NIGHTLANE-L15.md — done, all 3 units closed
+  ➜ ready to merge
+  VERIFIED (git): 6 commits · 6 files +6/-0 · units proven by git: U1, U2, U3
+  files: L15-u1, L15-u2, L15-u3, L16-u1, L19-u1, L19-u2
+  CLAIMED (progress file): 3 units ticked this run (3/3) · last result: did L15.
+  ✓ U1 VERIFIED dc74632 feat: U1 L15 part 1 · +1/-0, 1 file · git show dc74632
+  ✓ U2 VERIFIED d44cfad feat: U2 L15 part 2 · +1/-0, 1 file · git show d44cfad
+  ✓ U3 VERIFIED 90f3a61 feat: U3 L15 part 3 · +1/-0, 1 file · git show 90f3a61
+  How to try it:
+    cd /TMP/repo3
+  Land it: nightlane land /TMP/repo3/NIGHTLANE-L15.md
+  Throw it away: git -C /TMP/repo3 reset --hard db99785
+
+=== nightlane status --all --old ===
+finished  3/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L00.md  model reported DONE
+running   1/3 proven · 1 claimed   cycle 1/4    last N min ago  NIGHTLANE-L01.md
+finished  0/3 proven · 2 claimed   cycle 1/4    last N min ago  NIGHTLANE-L02.md  model reported DONE
+running   0/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L03.md
+finished  2/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L04.md  model reported DONE
+finished  3/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L05.md  model reported DONE
+running   1/3 proven · 1 claimed   cycle 1/4    last N min ago  NIGHTLANE-L06.md
+finished  0/3 proven · 2 claimed   cycle 1/4    last N min ago  NIGHTLANE-L07.md  model reported DONE
+running   0/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L08.md
+finished  2/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L09.md  model reported DONE
+finished  3/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L10.md  model reported DONE
+running   1/3 proven · 1 claimed   cycle 1/4    last N min ago  NIGHTLANE-L11.md
+finished  0/3 proven · 2 claimed   cycle 1/4    last N min ago  NIGHTLANE-L12.md  model reported DONE
+running   0/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L13.md
+finished  2/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L14.md  model reported DONE
+finished  3/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L15.md  model reported DONE
+running   1/3 proven · 1 claimed   cycle 1/4    last N min ago  NIGHTLANE-L16.md
+finished  0/3 proven · 2 claimed   cycle 1/4    last N min ago  NIGHTLANE-L17.md  model reported DONE
+running   0/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L18.md
+finished  2/3 proven               cycle 1/4    last N min ago  NIGHTLANE-L19.md  model reported DONE
+
+=== board page ===
+<section class="s-needs">
+<h2>
+<span class="tr">Seni bekliyor</span>
+<span class="en">Needs you</span>
+<span class="n">8</span>
+</h2>
+<article class="need t-warn" data-key="L02:unverified:U1,U2">
+<div class="r1">
+<span class="kd">
+<span class="tr">İşaretli, kanıtsız</span>
+<span class="en">Ticked, not proven</span>
+</span>
+<span class="who">
+<b>L02</b>
+<span class="ptag">repo0</span>
+</span>
+<span class="meta">
+<time data-ts="1796289942" data-f="ago" title="03.12 09:25">58 sn önce</time>
+</span>
+</div>
+<p class="q">U1, U2 are ticked, but git does not have their commits</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo0/NIGHTLANE-L02.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo0/NIGHTLANE-L02.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</article>
+<article class="need t-warn" data-key="L07:unverified:U1,U2">
+<div class="r1">
+<span class="kd">
+<span class="tr">İşaretli, kanıtsız</span>
+<span class="en">Ticked, not proven</span>
+</span>
+<span class="who">
+<b>L07</b>
+<span class="ptag">repo1</span>
+</span>
+<span class="meta">
+<time data-ts="1796289947" data-f="ago" title="03.12 09:25">53 sn önce</time>
+</span>
+</div>
+<p class="q">U1, U2 are ticked, but git does not have their commits</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo1/NIGHTLANE-L07.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo1/NIGHTLANE-L07.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</article>
+<article class="need t-warn" data-key="L12:unverified:U1,U2">
+<div class="r1">
+<span class="kd">
+<span class="tr">İşaretli, kanıtsız</span>
+<span class="en">Ticked, not proven</span>
+</span>
+<span class="who">
+<b>L12</b>
+<span class="ptag">repo2</span>
+</span>
+<span class="meta">
+<time data-ts="1796289952" data-f="ago" title="03.12 09:25">48 sn önce</time>
+</span>
+</div>
+<p class="q">U1, U2 are ticked, but git does not have their commits</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo2/NIGHTLANE-L12.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo2/NIGHTLANE-L12.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</article>
+<article class="need t-warn" data-key="L17:unverified:U1,U2">
+<div class="r1">
+<span class="kd">
+<span class="tr">İşaretli, kanıtsız</span>
+<span class="en">Ticked, not proven</span>
+</span>
+<span class="who">
+<b>L17</b>
+<span class="ptag">repo3</span>
+</span>
+<span class="meta">
+<time data-ts="1796289957" data-f="ago" title="03.12 09:25">43 sn önce</time>
+</span>
+</div>
+<p class="q">U1, U2 are ticked, but git does not have their commits</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo3/NIGHTLANE-L17.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo3/NIGHTLANE-L17.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</article>
+<article class="need t-warn" data-key="L01:unverified:U3">
+<div class="r1">
+<span class="kd">
+<span class="tr">İşaretli, kanıtsız</span>
+<span class="en">Ticked, not proven</span>
+</span>
+<span class="who">
+<b>L01</b>
+<span class="ptag">repo0</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</div>
+<p class="q">U3 is ticked without a commit (no <code>done: &lt;sha&gt;</code>)</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo0/NIGHTLANE-L01.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo0/NIGHTLANE-L01.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo0/NIGHTLANE-L01.md U3</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo0/NIGHTLANE-L01.md U3" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</article>
+<article class="need t-warn" data-key="L06:unverified:U3">
+<div class="r1">
+<span class="kd">
+<span class="tr">İşaretli, kanıtsız</span>
+<span class="en">Ticked, not proven</span>
+</span>
+<span class="who">
+<b>L06</b>
+<span class="ptag">repo1</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</div>
+<p class="q">U3 is ticked without a commit (no <code>done: &lt;sha&gt;</code>)</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo1/NIGHTLANE-L06.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo1/NIGHTLANE-L06.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo1/NIGHTLANE-L06.md U3</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo1/NIGHTLANE-L06.md U3" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</article>
+<article class="need t-warn" data-key="L11:unverified:U3">
+<div class="r1">
+<span class="kd">
+<span class="tr">İşaretli, kanıtsız</span>
+<span class="en">Ticked, not proven</span>
+</span>
+<span class="who">
+<b>L11</b>
+<span class="ptag">repo2</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</div>
+<p class="q">U3 is ticked without a commit (no <code>done: &lt;sha&gt;</code>)</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo2/NIGHTLANE-L11.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo2/NIGHTLANE-L11.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo2/NIGHTLANE-L11.md U3</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo2/NIGHTLANE-L11.md U3" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</article>
+<article class="need t-warn" data-key="L16:unverified:U3">
+<div class="r1">
+<span class="kd">
+<span class="tr">İşaretli, kanıtsız</span>
+<span class="en">Ticked, not proven</span>
+</span>
+<span class="who">
+<b>L16</b>
+<span class="ptag">repo3</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</div>
+<p class="q">U3 is ticked without a commit (no <code>done: &lt;sha&gt;</code>)</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo3/NIGHTLANE-L16.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo3/NIGHTLANE-L16.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo3/NIGHTLANE-L16.md U3</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo3/NIGHTLANE-L16.md U3" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</article>
+</section>
+<section class="s-sug">
+<h2>
+<span class="tr">Sıradaki öneriler</span>
+<span class="en">Suggested next</span>
+</h2>
+<p class="none">
+<span class="tr">Yöneticiden öneri yok.</span>
+<span class="en">No suggestions from the manager.</span>
+</p>
+</section>
+<div class="phead">
+<h1 class="pname">repo0</h1>
+<p class="where">
+<code>/TMP/repo0</code> · <span class="tr">dal: main</span>
+<span class="en">on main</span>
+</p>
+</div>
+<section class="s-now">
+<h2>
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+<span class="n">2</span>
+</h2>
+<div class="rlist">
+<details class="run t-run" data-key="L01">
+<summary>
+<span class="st" title="Running">
+</span>
+<b class="nm">L01</b>
+<span class="pr">
+<span class="bar" role="meter" aria-valuenow="33" aria-valuemin="0" aria-valuemax="100">
+<i style="width:33%">
+</i>
+<i class="cl" style="width:33%">
+</i>
+</span>
+<span class="pn">1/3</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="stw">
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+</p>
+<p class="doing">
+<span class="tr">üzerinde çalıştığı: </span>
+<span class="en">working on </span>
+<span>U2</span>
+</p>
+<p class="pt">
+<span class="tr">3 birimden 1 tanesi git ile kanıtlı</span>
+<span class="en">1 of 3 units proven by git</span>
+</p>
+<p class="meta">
+<span class="tr">döngü 1</span>
+<span class="en">cycle 1</span> · <span class="tr">son commit</span>
+<span class="en">last commit</span>
+<time data-ts="1796119200" data-f="ago" title="01.12 10:00">1 g 23 sa önce</time>
+</p>
+</div>
+</details>
+<details class="run t-run" data-key="L03">
+<summary>
+<span class="st" title="Running">
+</span>
+<b class="nm">L03</b>
+<span class="pr">
+<span class="bar" role="meter" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+<i style="width:0%">
+</i>
+</span>
+<span class="pn">0/3</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="stw">
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+</p>
+<p class="doing">
+<span class="tr">üzerinde çalıştığı: </span>
+<span class="en">working on </span>
+<span>U1</span>
+</p>
+<p class="pt">
+<span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</p>
+<p class="meta">
+<span class="tr">döngü 1</span>
+<span class="en">cycle 1</span> · <span class="tr">son commit</span>
+<span class="en">last commit</span>
+<time data-ts="1796119200" data-f="ago" title="01.12 10:00">1 g 23 sa önce</time>
+</p>
+</div>
+</details>
+</div>
+</section>
+<section class="s-done">
+<details class="dsec" data-key="done">
+<summary>
+<h2>
+<span class="tr">Bitti · son 48 sa</span>
+<span class="en">Done · last 48 h</span>
+<span class="n">3</span>
+</h2>
+</summary>
+<div class="dlist">
+<details class="done" data-key="L02">
+<summary>
+<span class="mk">
+</span>
+<b>L02</b>
+<span class="meta">
+<span class="tr">2 birim</span>
+<span class="en">2 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289942" data-f="ago" title="03.12 09:25">58 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</p>
+<article class="review" data-key="L02">
+<header>
+<h3>L02</h3>
+<p class="why">
+<span class="tr">2 birim işaretli ama git kanıtlamıyor</span>
+<span class="en">2 units ticked, but git does not prove them</span>
+</p>
+<p class="meta">
+<code>main</code> · <span class="tr">bitti</span>
+<span class="en">finished</span>
+<time data-ts="1796289942" data-f="ago" title="03.12 09:25">58 sn önce</time>
+</p>
+</header>
+<div class="prog">
+<span class="bar" role="meter" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+<i style="width:0%">
+</i>
+<i class="cl" style="width:67%">
+</i>
+</span>
+<span>
+<span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</span>
+</div>
+<h4>
+<span class="tr">Ne yaptı</span>
+<span class="en">What it did</span>
+</h4>
+<ul class="units">
+<li class="u no">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="first thing done: 5744315a">first thing done: 5744315a</span>
+<span class="ur">
+<span class="miss">
+<span class="tr">kanıtsız</span>
+<span class="en">not proven</span>: 5744315a is not a commit of this run</span>
+</span>
+</li>
+<li class="u no">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="second thing done: 0123abcd">second thing done: 0123abcd</span>
+<span class="ur">
+<span class="miss">
+<span class="tr">kanıtsız</span>
+<span class="en">not proven</span>: 0123abcd is not a commit of this run</span>
+</span>
+</li>
+</ul>
+<ol class="steps">
+<li>
+<p class="sl">
+<span class="tr">Kanıtsız birimlere bak</span>
+<span class="en">Check the unproven units</span>
+</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo0/NIGHTLANE-L02.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo0/NIGHTLANE-L02.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo0/NIGHTLANE-L02.md U1</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo0/NIGHTLANE-L02.md U1" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo0/NIGHTLANE-L02.md U2</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo0/NIGHTLANE-L02.md U2" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</li>
+</ol>
+<p class="links">
+<a href="file:///TMP/repo0/NIGHTLANE-L02.md">
+<span class="tr">hedef dosyası</span>
+<span class="en">goal file</span>
+</a> · <a href="file:///TMP/repo0/NIGHTLANE-L02-PROGRESS.md">
+<span class="tr">ilerleme notları</span>
+<span class="en">progress notes</span>
+</a>
+</p>
+</article>
+</div>
+</details>
+<details class="done" data-key="L04">
+<summary>
+<span class="mk">
+</span>
+<b>L04</b>
+<span class="meta">
+<span class="tr">2 birim</span>
+<span class="en">2 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289944" data-f="ago" title="03.12 09:25">56 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 2 tanesi git ile kanıtlı</span>
+<span class="en">2 of 3 units proven by git</span>
+</p>
+<ul class="units">
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="thing 1">thing 1</span>
+<span class="ur">
+<code class="sha">d47f560</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo0 show d47f560" title="git -C /TMP/repo0 show d47f560">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="thing 2">thing 2</span>
+<span class="ur">
+<code class="sha">cf9d3f6</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo0 show cf9d3f6" title="git -C /TMP/repo0 show cf9d3f6">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+</ul>
+</div>
+</details>
+<details class="done" data-key="L00">
+<summary>
+<span class="mk">
+</span>
+<b>L00</b>
+<span class="meta">
+<span class="tr">3 birim</span>
+<span class="en">3 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289940" data-f="ago" title="03.12 09:25">1 dk önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 3 tanesi git ile kanıtlı</span>
+<span class="en">3 of 3 units proven by git</span>
+</p>
+<ul class="units">
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="thing 1 done: a3cdbe1d">thing 1 done: a3cdbe1d</span>
+<span class="ur">
+<code class="sha">a3cdbe1</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo0 show a3cdbe1" title="git -C /TMP/repo0 show a3cdbe1">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="thing 2 done: 80d0962d">thing 2 done: 80d0962d</span>
+<span class="ur">
+<code class="sha">80d0962</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo0 show 80d0962" title="git -C /TMP/repo0 show 80d0962">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U3</span>
+<span class="ut" title="thing 3 done: 617bb6c7">thing 3 done: 617bb6c7</span>
+<span class="ur">
+<code class="sha">617bb6c</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo0 show 617bb6c" title="git -C /TMP/repo0 show 617bb6c">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+</ul>
+</div>
+</details>
+</div>
+</details>
+</section>
+<details class="act" data-key="activity">
+<summary>
+<h2>
+<span class="tr">Hareketler · son 48 sa</span>
+<span class="en">Activity · last 48 h</span>
+</h2>
+</summary>
+<p class="none">
+<span class="tr">Son 48 saatte olay yok. Olaylar v2 kancalarıyla kaydedilir.</span>
+<span class="en">No events in the last 48 h. Events are recorded by the v2 hooks.</span>
+</p>
+</details>
+<div class="phead">
+<h1 class="pname">repo1</h1>
+<p class="where">
+<code>/TMP/repo1</code> · <span class="tr">dal: main</span>
+<span class="en">on main</span>
+</p>
+</div>
+<section class="s-now">
+<h2>
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+<span class="n">2</span>
+</h2>
+<div class="rlist">
+<details class="run t-run" data-key="L06">
+<summary>
+<span class="st" title="Running">
+</span>
+<b class="nm">L06</b>
+<span class="pr">
+<span class="bar" role="meter" aria-valuenow="33" aria-valuemin="0" aria-valuemax="100">
+<i style="width:33%">
+</i>
+<i class="cl" style="width:33%">
+</i>
+</span>
+<span class="pn">1/3</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="stw">
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+</p>
+<p class="doing">
+<span class="tr">üzerinde çalıştığı: </span>
+<span class="en">working on </span>
+<span>U2</span>
+</p>
+<p class="pt">
+<span class="tr">3 birimden 1 tanesi git ile kanıtlı</span>
+<span class="en">1 of 3 units proven by git</span>
+</p>
+<p class="meta">
+<span class="tr">döngü 1</span>
+<span class="en">cycle 1</span> · <span class="tr">son commit</span>
+<span class="en">last commit</span>
+<time data-ts="1796119200" data-f="ago" title="01.12 10:00">1 g 23 sa önce</time>
+</p>
+</div>
+</details>
+<details class="run t-run" data-key="L08">
+<summary>
+<span class="st" title="Running">
+</span>
+<b class="nm">L08</b>
+<span class="pr">
+<span class="bar" role="meter" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+<i style="width:0%">
+</i>
+</span>
+<span class="pn">0/3</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="stw">
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+</p>
+<p class="doing">
+<span class="tr">üzerinde çalıştığı: </span>
+<span class="en">working on </span>
+<span>U1</span>
+</p>
+<p class="pt">
+<span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</p>
+<p class="meta">
+<span class="tr">döngü 1</span>
+<span class="en">cycle 1</span> · <span class="tr">son commit</span>
+<span class="en">last commit</span>
+<time data-ts="1796119200" data-f="ago" title="01.12 10:00">1 g 23 sa önce</time>
+</p>
+</div>
+</details>
+</div>
+</section>
+<section class="s-done">
+<details class="dsec" data-key="done">
+<summary>
+<h2>
+<span class="tr">Bitti · son 48 sa</span>
+<span class="en">Done · last 48 h</span>
+<span class="n">3</span>
+</h2>
+</summary>
+<div class="dlist">
+<details class="done" data-key="L07">
+<summary>
+<span class="mk">
+</span>
+<b>L07</b>
+<span class="meta">
+<span class="tr">2 birim</span>
+<span class="en">2 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289947" data-f="ago" title="03.12 09:25">53 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</p>
+<article class="review" data-key="L07">
+<header>
+<h3>L07</h3>
+<p class="why">
+<span class="tr">2 birim işaretli ama git kanıtlamıyor</span>
+<span class="en">2 units ticked, but git does not prove them</span>
+</p>
+<p class="meta">
+<code>main</code> · <span class="tr">bitti</span>
+<span class="en">finished</span>
+<time data-ts="1796289947" data-f="ago" title="03.12 09:25">53 sn önce</time>
+</p>
+</header>
+<div class="prog">
+<span class="bar" role="meter" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+<i style="width:0%">
+</i>
+<i class="cl" style="width:67%">
+</i>
+</span>
+<span>
+<span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</span>
+</div>
+<h4>
+<span class="tr">Ne yaptı</span>
+<span class="en">What it did</span>
+</h4>
+<ul class="units">
+<li class="u no">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="first thing done: bea8a65a">first thing done: bea8a65a</span>
+<span class="ur">
+<span class="miss">
+<span class="tr">kanıtsız</span>
+<span class="en">not proven</span>: bea8a65a is not a commit of this run</span>
+</span>
+</li>
+<li class="u no">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="second thing done: 0123abcd">second thing done: 0123abcd</span>
+<span class="ur">
+<span class="miss">
+<span class="tr">kanıtsız</span>
+<span class="en">not proven</span>: 0123abcd is not a commit of this run</span>
+</span>
+</li>
+</ul>
+<ol class="steps">
+<li>
+<p class="sl">
+<span class="tr">Kanıtsız birimlere bak</span>
+<span class="en">Check the unproven units</span>
+</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo1/NIGHTLANE-L07.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo1/NIGHTLANE-L07.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo1/NIGHTLANE-L07.md U1</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo1/NIGHTLANE-L07.md U1" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo1/NIGHTLANE-L07.md U2</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo1/NIGHTLANE-L07.md U2" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</li>
+</ol>
+<p class="links">
+<a href="file:///TMP/repo1/NIGHTLANE-L07.md">
+<span class="tr">hedef dosyası</span>
+<span class="en">goal file</span>
+</a> · <a href="file:///TMP/repo1/NIGHTLANE-L07-PROGRESS.md">
+<span class="tr">ilerleme notları</span>
+<span class="en">progress notes</span>
+</a>
+</p>
+</article>
+</div>
+</details>
+<details class="done" data-key="L09">
+<summary>
+<span class="mk">
+</span>
+<b>L09</b>
+<span class="meta">
+<span class="tr">2 birim</span>
+<span class="en">2 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289949" data-f="ago" title="03.12 09:25">51 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 2 tanesi git ile kanıtlı</span>
+<span class="en">2 of 3 units proven by git</span>
+</p>
+<ul class="units">
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="thing 1">thing 1</span>
+<span class="ur">
+<code class="sha">ac37ed8</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo1 show ac37ed8" title="git -C /TMP/repo1 show ac37ed8">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="thing 2">thing 2</span>
+<span class="ur">
+<code class="sha">9d92b58</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo1 show 9d92b58" title="git -C /TMP/repo1 show 9d92b58">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+</ul>
+</div>
+</details>
+<details class="done" data-key="L05">
+<summary>
+<span class="mk">
+</span>
+<b>L05</b>
+<span class="meta">
+<span class="tr">3 birim</span>
+<span class="en">3 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289945" data-f="ago" title="03.12 09:25">55 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 3 tanesi git ile kanıtlı</span>
+<span class="en">3 of 3 units proven by git</span>
+</p>
+<ul class="units">
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="thing 1 done: d361cd66">thing 1 done: d361cd66</span>
+<span class="ur">
+<code class="sha">d361cd6</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo1 show d361cd6" title="git -C /TMP/repo1 show d361cd6">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="thing 2 done: cec44248">thing 2 done: cec44248</span>
+<span class="ur">
+<code class="sha">cec4424</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo1 show cec4424" title="git -C /TMP/repo1 show cec4424">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U3</span>
+<span class="ut" title="thing 3 done: 872e3fd5">thing 3 done: 872e3fd5</span>
+<span class="ur">
+<code class="sha">872e3fd</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo1 show 872e3fd" title="git -C /TMP/repo1 show 872e3fd">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+</ul>
+</div>
+</details>
+</div>
+</details>
+</section>
+<details class="act" data-key="activity">
+<summary>
+<h2>
+<span class="tr">Hareketler · son 48 sa</span>
+<span class="en">Activity · last 48 h</span>
+</h2>
+</summary>
+<p class="none">
+<span class="tr">Son 48 saatte olay yok. Olaylar v2 kancalarıyla kaydedilir.</span>
+<span class="en">No events in the last 48 h. Events are recorded by the v2 hooks.</span>
+</p>
+</details>
+<div class="phead">
+<h1 class="pname">repo2</h1>
+<p class="where">
+<code>/TMP/repo2</code> · <span class="tr">dal: main</span>
+<span class="en">on main</span>
+</p>
+</div>
+<section class="s-now">
+<h2>
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+<span class="n">2</span>
+</h2>
+<div class="rlist">
+<details class="run t-run" data-key="L11">
+<summary>
+<span class="st" title="Running">
+</span>
+<b class="nm">L11</b>
+<span class="pr">
+<span class="bar" role="meter" aria-valuenow="33" aria-valuemin="0" aria-valuemax="100">
+<i style="width:33%">
+</i>
+<i class="cl" style="width:33%">
+</i>
+</span>
+<span class="pn">1/3</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="stw">
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+</p>
+<p class="doing">
+<span class="tr">üzerinde çalıştığı: </span>
+<span class="en">working on </span>
+<span>U2</span>
+</p>
+<p class="pt">
+<span class="tr">3 birimden 1 tanesi git ile kanıtlı</span>
+<span class="en">1 of 3 units proven by git</span>
+</p>
+<p class="meta">
+<span class="tr">döngü 1</span>
+<span class="en">cycle 1</span> · <span class="tr">son commit</span>
+<span class="en">last commit</span>
+<time data-ts="1796119200" data-f="ago" title="01.12 10:00">1 g 23 sa önce</time>
+</p>
+</div>
+</details>
+<details class="run t-run" data-key="L13">
+<summary>
+<span class="st" title="Running">
+</span>
+<b class="nm">L13</b>
+<span class="pr">
+<span class="bar" role="meter" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+<i style="width:0%">
+</i>
+</span>
+<span class="pn">0/3</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="stw">
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+</p>
+<p class="doing">
+<span class="tr">üzerinde çalıştığı: </span>
+<span class="en">working on </span>
+<span>U1</span>
+</p>
+<p class="pt">
+<span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</p>
+<p class="meta">
+<span class="tr">döngü 1</span>
+<span class="en">cycle 1</span> · <span class="tr">son commit</span>
+<span class="en">last commit</span>
+<time data-ts="1796119200" data-f="ago" title="01.12 10:00">1 g 23 sa önce</time>
+</p>
+</div>
+</details>
+</div>
+</section>
+<section class="s-done">
+<details class="dsec" data-key="done">
+<summary>
+<h2>
+<span class="tr">Bitti · son 48 sa</span>
+<span class="en">Done · last 48 h</span>
+<span class="n">3</span>
+</h2>
+</summary>
+<div class="dlist">
+<details class="done" data-key="L12">
+<summary>
+<span class="mk">
+</span>
+<b>L12</b>
+<span class="meta">
+<span class="tr">2 birim</span>
+<span class="en">2 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289952" data-f="ago" title="03.12 09:25">48 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</p>
+<article class="review" data-key="L12">
+<header>
+<h3>L12</h3>
+<p class="why">
+<span class="tr">2 birim işaretli ama git kanıtlamıyor</span>
+<span class="en">2 units ticked, but git does not prove them</span>
+</p>
+<p class="meta">
+<code>main</code> · <span class="tr">bitti</span>
+<span class="en">finished</span>
+<time data-ts="1796289952" data-f="ago" title="03.12 09:25">48 sn önce</time>
+</p>
+</header>
+<div class="prog">
+<span class="bar" role="meter" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+<i style="width:0%">
+</i>
+<i class="cl" style="width:67%">
+</i>
+</span>
+<span>
+<span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</span>
+</div>
+<h4>
+<span class="tr">Ne yaptı</span>
+<span class="en">What it did</span>
+</h4>
+<ul class="units">
+<li class="u no">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="first thing done: ee82879c">first thing done: ee82879c</span>
+<span class="ur">
+<span class="miss">
+<span class="tr">kanıtsız</span>
+<span class="en">not proven</span>: ee82879c is not a commit of this run</span>
+</span>
+</li>
+<li class="u no">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="second thing done: 0123abcd">second thing done: 0123abcd</span>
+<span class="ur">
+<span class="miss">
+<span class="tr">kanıtsız</span>
+<span class="en">not proven</span>: 0123abcd is not a commit of this run</span>
+</span>
+</li>
+</ul>
+<ol class="steps">
+<li>
+<p class="sl">
+<span class="tr">Kanıtsız birimlere bak</span>
+<span class="en">Check the unproven units</span>
+</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo2/NIGHTLANE-L12.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo2/NIGHTLANE-L12.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo2/NIGHTLANE-L12.md U1</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo2/NIGHTLANE-L12.md U1" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo2/NIGHTLANE-L12.md U2</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo2/NIGHTLANE-L12.md U2" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</li>
+</ol>
+<p class="links">
+<a href="file:///TMP/repo2/NIGHTLANE-L12.md">
+<span class="tr">hedef dosyası</span>
+<span class="en">goal file</span>
+</a> · <a href="file:///TMP/repo2/NIGHTLANE-L12-PROGRESS.md">
+<span class="tr">ilerleme notları</span>
+<span class="en">progress notes</span>
+</a>
+</p>
+</article>
+</div>
+</details>
+<details class="done" data-key="L14">
+<summary>
+<span class="mk">
+</span>
+<b>L14</b>
+<span class="meta">
+<span class="tr">2 birim</span>
+<span class="en">2 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289954" data-f="ago" title="03.12 09:25">46 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 2 tanesi git ile kanıtlı</span>
+<span class="en">2 of 3 units proven by git</span>
+</p>
+<ul class="units">
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="thing 1">thing 1</span>
+<span class="ur">
+<code class="sha">6602b1f</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo2 show 6602b1f" title="git -C /TMP/repo2 show 6602b1f">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="thing 2">thing 2</span>
+<span class="ur">
+<code class="sha">7816bcb</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo2 show 7816bcb" title="git -C /TMP/repo2 show 7816bcb">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+</ul>
+</div>
+</details>
+<details class="done" data-key="L10">
+<summary>
+<span class="mk">
+</span>
+<b>L10</b>
+<span class="meta">
+<span class="tr">3 birim</span>
+<span class="en">3 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289950" data-f="ago" title="03.12 09:25">50 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 3 tanesi git ile kanıtlı</span>
+<span class="en">3 of 3 units proven by git</span>
+</p>
+<ul class="units">
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="thing 1 done: 7954bedd">thing 1 done: 7954bedd</span>
+<span class="ur">
+<code class="sha">7954bed</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo2 show 7954bed" title="git -C /TMP/repo2 show 7954bed">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="thing 2 done: ec5ab385">thing 2 done: ec5ab385</span>
+<span class="ur">
+<code class="sha">ec5ab38</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo2 show ec5ab38" title="git -C /TMP/repo2 show ec5ab38">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U3</span>
+<span class="ut" title="thing 3 done: 1c178cba">thing 3 done: 1c178cba</span>
+<span class="ur">
+<code class="sha">1c178cb</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo2 show 1c178cb" title="git -C /TMP/repo2 show 1c178cb">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+</ul>
+</div>
+</details>
+</div>
+</details>
+</section>
+<details class="act" data-key="activity">
+<summary>
+<h2>
+<span class="tr">Hareketler · son 48 sa</span>
+<span class="en">Activity · last 48 h</span>
+</h2>
+</summary>
+<p class="none">
+<span class="tr">Son 48 saatte olay yok. Olaylar v2 kancalarıyla kaydedilir.</span>
+<span class="en">No events in the last 48 h. Events are recorded by the v2 hooks.</span>
+</p>
+</details>
+<div class="phead">
+<h1 class="pname">repo3</h1>
+<p class="where">
+<code>/TMP/repo3</code> · <span class="tr">dal: main</span>
+<span class="en">on main</span>
+</p>
+</div>
+<section class="s-now">
+<h2>
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+<span class="n">2</span>
+</h2>
+<div class="rlist">
+<details class="run t-run" data-key="L16">
+<summary>
+<span class="st" title="Running">
+</span>
+<b class="nm">L16</b>
+<span class="pr">
+<span class="bar" role="meter" aria-valuenow="33" aria-valuemin="0" aria-valuemax="100">
+<i style="width:33%">
+</i>
+<i class="cl" style="width:33%">
+</i>
+</span>
+<span class="pn">1/3</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="stw">
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+</p>
+<p class="doing">
+<span class="tr">üzerinde çalıştığı: </span>
+<span class="en">working on </span>
+<span>U2</span>
+</p>
+<p class="pt">
+<span class="tr">3 birimden 1 tanesi git ile kanıtlı</span>
+<span class="en">1 of 3 units proven by git</span>
+</p>
+<p class="meta">
+<span class="tr">döngü 1</span>
+<span class="en">cycle 1</span> · <span class="tr">son commit</span>
+<span class="en">last commit</span>
+<time data-ts="1796119200" data-f="ago" title="01.12 10:00">1 g 23 sa önce</time>
+</p>
+</div>
+</details>
+<details class="run t-run" data-key="L18">
+<summary>
+<span class="st" title="Running">
+</span>
+<b class="nm">L18</b>
+<span class="pr">
+<span class="bar" role="meter" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+<i style="width:0%">
+</i>
+</span>
+<span class="pn">0/3</span>
+</span>
+<span class="meta">
+<time data-ts="1796289995" data-f="ago" title="03.12 09:26">5 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="stw">
+<span class="tr">Çalışıyor</span>
+<span class="en">Running</span>
+</p>
+<p class="doing">
+<span class="tr">üzerinde çalıştığı: </span>
+<span class="en">working on </span>
+<span>U1</span>
+</p>
+<p class="pt">
+<span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</p>
+<p class="meta">
+<span class="tr">döngü 1</span>
+<span class="en">cycle 1</span> · <span class="tr">son commit</span>
+<span class="en">last commit</span>
+<time data-ts="1796119200" data-f="ago" title="01.12 10:00">1 g 23 sa önce</time>
+</p>
+</div>
+</details>
+</div>
+</section>
+<section class="s-done">
+<details class="dsec" data-key="done">
+<summary>
+<h2>
+<span class="tr">Bitti · son 48 sa</span>
+<span class="en">Done · last 48 h</span>
+<span class="n">3</span>
+</h2>
+</summary>
+<div class="dlist">
+<details class="done" data-key="L17">
+<summary>
+<span class="mk">
+</span>
+<b>L17</b>
+<span class="meta">
+<span class="tr">2 birim</span>
+<span class="en">2 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289957" data-f="ago" title="03.12 09:25">43 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</p>
+<article class="review" data-key="L17">
+<header>
+<h3>L17</h3>
+<p class="why">
+<span class="tr">2 birim işaretli ama git kanıtlamıyor</span>
+<span class="en">2 units ticked, but git does not prove them</span>
+</p>
+<p class="meta">
+<code>main</code> · <span class="tr">bitti</span>
+<span class="en">finished</span>
+<time data-ts="1796289957" data-f="ago" title="03.12 09:25">43 sn önce</time>
+</p>
+</header>
+<div class="prog">
+<span class="bar" role="meter" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+<i style="width:0%">
+</i>
+<i class="cl" style="width:67%">
+</i>
+</span>
+<span>
+<span class="tr">3 birimden 0 tanesi git ile kanıtlı</span>
+<span class="en">0 of 3 units proven by git</span>
+</span>
+</div>
+<h4>
+<span class="tr">Ne yaptı</span>
+<span class="en">What it did</span>
+</h4>
+<ul class="units">
+<li class="u no">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="first thing done: 5516b8ff">first thing done: 5516b8ff</span>
+<span class="ur">
+<span class="miss">
+<span class="tr">kanıtsız</span>
+<span class="en">not proven</span>: 5516b8ff is not a commit of this run</span>
+</span>
+</li>
+<li class="u no">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="second thing done: 0123abcd">second thing done: 0123abcd</span>
+<span class="ur">
+<span class="miss">
+<span class="tr">kanıtsız</span>
+<span class="en">not proven</span>: 0123abcd is not a commit of this run</span>
+</span>
+</li>
+</ul>
+<ol class="steps">
+<li>
+<p class="sl">
+<span class="tr">Kanıtsız birimlere bak</span>
+<span class="en">Check the unproven units</span>
+</p>
+<div class="cmd">
+<code>nightlane verify /TMP/repo3/NIGHTLANE-L17.md</code>
+<button type="button" class="copy" data-copy="nightlane verify /TMP/repo3/NIGHTLANE-L17.md" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo3/NIGHTLANE-L17.md U1</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo3/NIGHTLANE-L17.md U1" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+<div class="cmd">
+<span class="cl">
+<span class="tr">ya da işareti geri al</span>
+<span class="en">or undo the tick</span>
+</span>
+<code>nightlane reject /TMP/repo3/NIGHTLANE-L17.md U2</code>
+<button type="button" class="copy" data-copy="nightlane reject /TMP/repo3/NIGHTLANE-L17.md U2" aria-label="Copy">
+<span class="lbl">
+<span class="tr">Kopyala</span>
+<span class="en">Copy</span>
+</span>
+</button>
+</div>
+</li>
+</ol>
+<p class="links">
+<a href="file:///TMP/repo3/NIGHTLANE-L17.md">
+<span class="tr">hedef dosyası</span>
+<span class="en">goal file</span>
+</a> · <a href="file:///TMP/repo3/NIGHTLANE-L17-PROGRESS.md">
+<span class="tr">ilerleme notları</span>
+<span class="en">progress notes</span>
+</a>
+</p>
+</article>
+</div>
+</details>
+<details class="done" data-key="L19">
+<summary>
+<span class="mk">
+</span>
+<b>L19</b>
+<span class="meta">
+<span class="tr">2 birim</span>
+<span class="en">2 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289959" data-f="ago" title="03.12 09:25">41 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 2 tanesi git ile kanıtlı</span>
+<span class="en">2 of 3 units proven by git</span>
+</p>
+<ul class="units">
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="thing 1">thing 1</span>
+<span class="ur">
+<code class="sha">23a68d3</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo3 show 23a68d3" title="git -C /TMP/repo3 show 23a68d3">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="thing 2">thing 2</span>
+<span class="ur">
+<code class="sha">31d0afa</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo3 show 31d0afa" title="git -C /TMP/repo3 show 31d0afa">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+</ul>
+</div>
+</details>
+<details class="done" data-key="L15">
+<summary>
+<span class="mk">
+</span>
+<b>L15</b>
+<span class="meta">
+<span class="tr">3 birim</span>
+<span class="en">3 units</span> · <span class="tr">main dalına commit edildi</span>
+<span class="en">committed on main</span> · <time data-ts="1796289955" data-f="ago" title="03.12 09:25">45 sn önce</time>
+</span>
+</summary>
+<div class="body">
+<p class="hs">model reported DONE · <span class="tr">3 birimden 3 tanesi git ile kanıtlı</span>
+<span class="en">3 of 3 units proven by git</span>
+</p>
+<ul class="units">
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U1</span>
+<span class="ut" title="thing 1 done: dc74632b">thing 1 done: dc74632b</span>
+<span class="ur">
+<code class="sha">dc74632</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo3 show dc74632" title="git -C /TMP/repo3 show dc74632">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U2</span>
+<span class="ut" title="thing 2 done: d44cfadd">thing 2 done: d44cfadd</span>
+<span class="ur">
+<code class="sha">d44cfad</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo3 show d44cfad" title="git -C /TMP/repo3 show d44cfad">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+<li class="u ok">
+<span class="mk">
+</span>
+<span class="uid">U3</span>
+<span class="ut" title="thing 3 done: 90f3a610">thing 3 done: 90f3a610</span>
+<span class="ur">
+<code class="sha">90f3a61</code>
+<span class="add">+1</span>
+<span class="del">−0</span>
+<button type="button" class="copy mini" data-copy="git -C /TMP/repo3 show 90f3a61" title="git -C /TMP/repo3 show 90f3a61">
+<span class="lbl">git show</span>
+</button>
+</span>
+</li>
+</ul>
+</div>
+</details>
+</div>
+</details>
+</section>
+<details class="act" data-key="activity">
+<summary>
+<h2>
+<span class="tr">Hareketler · son 48 sa</span>
+<span class="en">Activity · last 48 h</span>
+</h2>
+</summary>
+<p class="none">
+<span class="tr">Son 48 saatte olay yok. Olaylar v2 kancalarıyla kaydedilir.</span>
+<span class="en">No events in the last 48 h. Events are recorded by the v2 hooks.</span>
+</p>
+</details>
+
+L00 finished done 3/3 proven U1,U2,U3 claimed - units U1:VERIFIED:a3cdbe1:{'files': 1, 'insertions': 1, 'deletions': 0}:- U2:VERIFIED:80d0962:{'files': 1, 'insertions': 1, 'deletions': 0}:- U3:VERIFIED:617bb6c:{'files': 1, 'insertions': 1, 'deletions': 0}:-
+L01 running done 2/3 proven U1 claimed U3 units U1:VERIFIED:05fdf77:{'files': 1, 'insertions': 1, 'deletions': 0}:- U3:CLAIMED:-:-:the tick names no commit
+L02 claimed done 2/3 proven - claimed U1,U2 units U1:CLAIMED:5744315a:-:5744315a is not a commit of this run U2:CLAIMED:0123abcd:-:0123abcd is not a commit of this run
+L03 running done 0/3 proven - claimed - units 
+L04 finished done 2/3 proven U1,U2 claimed - units U1:VERIFIED:d47f560:{'files': 1, 'insertions': 1, 'deletions': 0}:- U2:VERIFIED:cf9d3f6:{'files': 1, 'insertions': 1, 'deletions': 0}:-
+L05 finished done 3/3 proven U1,U2,U3 claimed - units U1:VERIFIED:d361cd6:{'files': 1, 'insertions': 1, 'deletions': 0}:- U2:VERIFIED:cec4424:{'files': 1, 'insertions': 1, 'deletions': 0}:- U3:VERIFIED:872e3fd:{'files': 1, 'insertions': 1, 'deletions': 0}:-
+L06 running done 2/3 proven U1 claimed U3 units U1:VERIFIED:6208f03:{'files': 1, 'insertions': 1, 'deletions': 0}:- U3:CLAIMED:-:-:the tick names no commit
+L07 claimed done 2/3 proven - claimed U1,U2 units U1:CLAIMED:bea8a65a:-:bea8a65a is not a commit of this run U2:CLAIMED:0123abcd:-:0123abcd is not a commit of this run
+L08 running done 0/3 proven - claimed - units 
+L09 finished done 2/3 proven U1,U2 claimed - units U1:VERIFIED:ac37ed8:{'files': 1, 'insertions': 1, 'deletions': 0}:- U2:VERIFIED:9d92b58:{'files': 1, 'insertions': 1, 'deletions': 0}:-
+L10 finished done 3/3 proven U1,U2,U3 claimed - units U1:VERIFIED:7954bed:{'files': 1, 'insertions': 1, 'deletions': 0}:- U2:VERIFIED:ec5ab38:{'files': 1, 'insertions': 1, 'deletions': 0}:- U3:VERIFIED:1c178cb:{'files': 1, 'insertions': 1, 'deletions': 0}:-
+L11 running done 2/3 proven U1 claimed U3 units U1:VERIFIED:7fcec0b:{'files': 1, 'insertions': 1, 'deletions': 0}:- U3:CLAIMED:-:-:the tick names no commit
+L12 claimed done 2/3 proven - claimed U1,U2 units U1:CLAIMED:ee82879c:-:ee82879c is not a commit of this run U2:CLAIMED:0123abcd:-:0123abcd is not a commit of this run
+L13 running done 0/3 proven - claimed - units 
+L14 finished done 2/3 proven U1,U2 claimed - units U1:VERIFIED:6602b1f:{'files': 1, 'insertions': 1, 'deletions': 0}:- U2:VERIFIED:7816bcb:{'files': 1, 'insertions': 1, 'deletions': 0}:-
+L15 finished done 3/3 proven U1,U2,U3 claimed - units U1:VERIFIED:dc74632:{'files': 1, 'insertions': 1, 'deletions': 0}:- U2:VERIFIED:d44cfad:{'files': 1, 'insertions': 1, 'deletions': 0}:- U3:VERIFIED:90f3a61:{'files': 1, 'insertions': 1, 'deletions': 0}:-
+L16 running done 2/3 proven U1 claimed U3 units U1:VERIFIED:3711ff0:{'files': 1, 'insertions': 1, 'deletions': 0}:- U3:CLAIMED:-:-:the tick names no commit
+L17 claimed done 2/3 proven - claimed U1,U2 units U1:CLAIMED:5516b8ff:-:5516b8ff is not a commit of this run U2:CLAIMED:0123abcd:-:0123abcd is not a commit of this run
+L18 running done 0/3 proven - claimed - units 
+L19 finished done 2/3 proven U1,U2 claimed - units U1:VERIFIED:23a68d3:{'files': 1, 'insertions': 1, 'deletions': 0}:- U2:VERIFIED:31d0afa:{'files': 1, 'insertions': 1, 'deletions': 0}:-

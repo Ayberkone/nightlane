@@ -1,4 +1,6 @@
 """v3 U9c: `nightlane doctor` — each check's ok / warn / fail with a fix hint, read-only, exit code, CLI + JSON."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, shutil, subprocess, sys, tempfile, time, unittest
 from datetime import datetime, timedelta
 from unittest import mock
@@ -262,6 +264,8 @@ class Whole(Base):
         self.assertIn('fix: run `nightlane init', text)
         self.assertEqual(snapshot(self.tmp), before)
         self.wire()
+        with open(os.path.join(self.home, '.claude.json'), 'w') as f:  # fix-first-run U2: doctor checks the login
+            json.dump({'oauthAccount': {'emailAddress': 'a@b'}}, f)
         out = io.StringIO()
         os.environ['NIGHTLANE_NO_NOTIFY'] = '1'
         with mock.patch.object(doctor.shutil, 'which', self.which('git', 'claude', 'nightlane')):
@@ -269,7 +273,7 @@ class Whole(Base):
         self.assertEqual(rc, 0, out.getvalue())
         data = json.loads(out.getvalue())
         self.assertEqual({r['name'] for r in data} >= {'python', 'git', 'agent', 'backend', 'config', 'state',
-                                                        'hooks', 'notifier', 'supervisor', 'headless'}, True)
+                                                        'hooks', 'notifier', 'login', 'lanes'}, True)  # no lane yet: one `lanes` line
 
     def test_crashing_check_is_contained(self):
         with mock.patch.object(doctor, 'c_config', side_effect=RuntimeError('boom')):
@@ -284,7 +288,7 @@ class Whole(Base):
         m.assert_called_once_with(['--json'])
         buf = io.StringIO()
         with mock.patch('sys.stdout', buf):
-            apcli.main(['--help'])
+            apcli.main(['help', 'all'])
         self.assertIn('doctor [dir]', buf.getvalue())
 
 

@@ -1,0 +1,170 @@
+{
+ "active": null,
+ "caller": null,
+ "windows": [
+  {
+   "active": true,
+   "current": true,
+   "id": "E3E3DDCF-6EFC-4D95-B0CA-2971BE37DB23",
+   "index": 0,
+   "key": false,
+   "ref": "window:1000040000",
+   "selected_workspace_id": "8A114FAB-BA28-4CA1-865A-4E863F9F7317",
+   "selected_workspace_ref": "workspace:1000040007",
+   "visible": true,
+   "workspace_count": 1,
+   "workspaces": [
+    {
+     "active": true,
+     "description": null,
+     "id": "8A114FAB-BA28-4CA1-865A-4E863F9F7317",
+     "index": 0,
+     "layout": {
+      "children": [
+       {
+        "pane": {
+         "id": "463C54AF-540E-42E3-B17A-32B159A5EC05",
+         "ref": "pane:1000040031"
+        }
+       },
+       {
+        "children": [
+         {
+          "pane": {
+           "id": "9A90D691-099E-4B54-955E-681AB85C97B3",
+           "ref": "pane:1000040056"
+          }
+         },
+         {
+          "pane": {
+           "id": "E2EFF1EB-DF65-42F2-B68E-7C205E1DCDD6",
+           "ref": "pane:1000040129"
+          }
+         }
+        ],
+        "direction": "horizontal",
+        "split": 0.5
+       }
+      ],
+      "direction": "horizontal",
+      "split": 0.5
+     },
+     "panes": [
+      {
+       "active": false,
+       "focused": false,
+       "id": "463C54AF-540E-42E3-B17A-32B159A5EC05",
+       "index": 0,
+       "ref": "pane:1000040031",
+       "selected_surface_id": "B4D83028-C6DB-4687-807F-C4D1D5B4401F",
+       "selected_surface_ref": "surface:1000040031",
+       "surface_count": 1,
+       "surface_ids": [
+        "B4D83028-C6DB-4687-807F-C4D1D5B4401F"
+       ],
+       "surface_refs": [
+        "surface:1000040031"
+       ],
+       "surfaces": [
+        {
+         "active": false,
+         "focused": false,
+         "here": false,
+         "id": "B4D83028-C6DB-4687-807F-C4D1D5B4401F",
+         "index": 0,
+         "index_in_pane": 0,
+         "pane_id": "463C54AF-540E-42E3-B17A-32B159A5EC05",
+         "pane_ref": "pane:1000040031",
+         "ref": "surface:1000040031",
+         "render_health": "rendering",
+         "selected": true,
+         "selected_in_pane": true,
+         "title": "redacted",
+         "tty": null,
+         "type": "terminal",
+         "url": null
+        }
+       ]
+      },
+      {
+       "active": true,
+       "focused": true,
+       "id": "9A90D691-099E-4B54-955E-681AB85C97B3",
+       "index": 1,
+       "ref": "pane:1000040056",
+       "selected_surface_id": "85D4E172-D627-4213-A478-B0DD4015D1A4",
+       "selected_surface_ref": "surface:1000040011",
+       "surface_count": 1,
+       "surface_ids": [
+        "85D4E172-D627-4213-A478-B0DD4015D1A4"
+       ],
+       "surface_refs": [
+        "surface:1000040011"
+       ],
+       "surfaces": [
+        {
+         "active": true,
+         "focused": true,
+         "here": false,
+         "id": "85D4E172-D627-4213-A478-B0DD4015D1A4",
+         "index": 1,
+         "index_in_pane": 0,
+         "pane_id": "9A90D691-099E-4B54-955E-681AB85C97B3",
+         "pane_ref": "pane:1000040056",
+         "ref": "surface:1000040011",
+         "render_health": "rendering",
+         "selected": true,
+         "selected_in_pane": true,
+         "title": "redacted",
+         "tty": null,
+         "type": "terminal",
+         "url": null
+        }
+       ]
+      },
+      {
+       "active": false,
+       "focused": false,
+       "id": "E2EFF1EB-DF65-42F2-B68E-7C205E1DCDD6",
+       "index": 2,
+       "ref": "pane:1000040129",
+       "selected_surface_id": "F70F45FB-6A8E-477A-95F2-977843D7A896",
+       "selected_surface_ref": "surface:1000040144",
+       "surface_count": 1,
+       "surface_ids": [
+        "F70F45FB-6A8E-477A-95F2-977843D7A896"
+       ],
+       "surface_refs": [
+        "surface:1000040144"
+       ],
+       "surfaces": [
+        {
+         "active": false,
+         "focused": false,
+         "here": false,
+         "id": "F70F45FB-6A8E-477A-95F2-977843D7A896",
+         "index": 2,
+         "index_in_pane": 0,
+         "pane_id": "E2EFF1EB-DF65-42F2-B68E-7C205E1DCDD6",
+         "pane_ref": "pane:1000040129",
+         "ref": "surface:1000040144",
+         "render_health": "rendering",
+         "selected": true,
+         "selected_in_pane": true,
+         "title": "redacted",
+         "tty": null,
+         "type": "terminal",
+         "url": null
+        }
+       ]
+      }
+     ],
+     "pinned": true,
+     "ref": "workspace:1000040007",
+     "selected": true,
+     "title": "redacted"
+    }
+   ]
+  }
+ ]
+}

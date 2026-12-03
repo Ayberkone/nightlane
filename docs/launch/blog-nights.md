@@ -1,68 +1,74 @@
 <!-- DRAFT for the owner. Nothing posted. Numbers: `python3 docs/launch/night_stats.py --state-dir <your state dir>`
-     (it reads a temp copy and prints counts only). Re-run it right before posting and replace the table. -->
+     (it reads a temp copy and prints counts only). Re-run it right before posting and update facts.md, then this table. -->
+<!-- facts: docs/launch/facts.md -->
 
 # 3 nights of unattended agents: what broke
 
-*Draft, nothing posted. All numbers are aggregates from one machine's nightlane state dir. No goal names, repos or paths.*
+*Draft, nothing posted. All numbers are aggregates from the nightlane state dirs on one machine, taken on the date in [`facts.md`](facts.md). No goal names, repos or paths.*
 
-For five days I let Claude Code sessions work through goal files on their own, mostly at night, on a production monorepo and on nightlane itself. Each lane got a goal file with numbered units, a deadline, a cycle budget, and one rule: a unit only counts when git can see it. Here is what the state dir says happened.
+nightlane checks what any agent did: a ticked unit counts only when git can see the commit. It also runs Claude Code sessions through goal files on their own, mostly at night, and that is where these numbers come from: a work project and nightlane itself, each lane with a goal file of small units, a deadline and a cycle budget.
 
 | What | Count |
 |---|---:|
-| Nights with a lane running between 00:00 and 06:00 | 3 |
-| Calendar days from first start to last finish | 5 |
-| Lanes (one goal file each) | 25 |
-| Lane-hours of unattended run | 47.5 |
-| Cycles (one /clear + resume each) | 237 |
-| Cycles with a per-cycle record (newer lanes) | 28 |
-| …of which git HEAD moved | 28 |
-| Unit ticks the agent claimed (recorded cycles) | 28 |
-| …of which landed in a cycle with a new commit | 28 |
+| Nights with a lane running between 00:00 and 06:00 (at least) | 3 |
+| Calendar days from first start to last finish (at least) | 5 |
+| Lanes (one goal file each) | 80 |
+| Lane-hours of unattended run | 105.9 |
+| Cycles (one /clear + resume each) | 458 |
+| Cycles with a per-cycle record | 452 |
+| …of which git HEAD moved | 447 |
+| Unit ticks the agent claimed (recorded cycles) | 352 |
+| …of which landed in a cycle with a new commit | 352 |
 | Usage limits hit and waited out | 0 |
-| Stalls (resume prompt never reached the session) | 6 |
-| …recovered without the owner | 6 |
+| Stalls (resume prompt never reached the session) | 38 |
+| …recovered without the owner | 23 |
 | Quarantines | 0 |
-| Lanes that stopped to ask the owner | 1 |
-| Resumes by command (owner or supervisor) | 13 |
-| Terminal-backend errors survived | 5 |
-| Lanes the supervisor started from a queue | 12 |
-| Supervisor hand-offs to a manager lane | 15 |
-| Machine sleeps detected | 1 |
-| Output tokens (recorded cycles) | 383,711 |
-| How lanes ended | done 18, stopped by command 5 |
+| Resumes by command (owner or supervisor) | 30 |
+| Supervisor hand-offs to a manager lane | 65 |
+| Machine sleeps detected | 26 |
+| Output tokens (recorded cycles) | 7,119,268 |
+| How lanes ended | done 64, stopped by command 3, cycle budget 2, deadline 2, blocked on owner 1, other 3 (5 still running) |
 
-(Two lanes were still running when the numbers were taken.)
+Counts are summed across two state dirs. Nights and days overlap between them, so those two rows are a lower bound.
 
 ## What broke
 
-**The prompt that never arrived (6 stalls).** The most common failure wasn't the model at all. Nightlane clears the session and types the resume prompt into the terminal tab. Six times the prompt didn't land: the tab was asleep, a half-typed draft was sitting in the input, or a dialog had focus. The session just sat there. Nightlane now checks that a new cycle actually started after it sends the prompt, and if not, retries with a longer wait. All 6 recovered without me. Before that check existed, a stuck tab meant a lost night.
+**The prompt that never arrived (38 stalls, 23 recovered on their own).** The most common failure wasn't the model at all. nightlane clears the session and types the resume prompt into the terminal tab. Sometimes the prompt didn't land: the tab was asleep, a half-typed draft sat in the input, or a dialog had focus. The session just sat there. nightlane now checks that a new cycle actually started after it sends the prompt and retries if not; a supervisor with no model calls resumes a quiet lane and never types into a busy tab. The rest needed a resume by hand or by the supervisor (30 resumes by command in all). Before that check existed, a stuck tab meant a lost night.
 
-**Double endings that looked like stalls.** Another Stop hook blocked a reply, so the old session ended its cycle a second time, after the next resume prompt was already queued. Nightlane started the next cycle twice, and the second start looked like a resume that never arrived. Another night, three endings in 4 seconds burned three cycles. The fix was boring: a session that already ended its cycle can't end it again, so the extra endings are no-ops.
+**Sleep (26 times).** Laptops sleep. The supervisor notices a long gap between its ticks, shifts its quiet timers to now and sends no resumes that tick, so a wake-up doesn't look like a row of stalled lanes. A live lane also keeps the machine awake.
 
-**The terminal backend is not reliable (5 errors).** "Socket closed before reply", "Command timed out", "Request timed out after 7 seconds". The multiplexer's API fails now and then, at night too. Every backend call is failure-tolerant and hooks always exit 0, so a failed call doesn't kill the lane.
+**Double endings that looked like stalls.** Another Stop hook blocked a reply, so the old session ended its cycle a second time, after the next resume prompt was already queued. nightlane started the next cycle twice, and the second start looked like a resume that never arrived. The fix was boring: a session that already ended its cycle can't end it again.
 
-**Auth expiring mid-run (1 lane asked the owner).** One lane hit "Not logged in · Please run /login". Typing into that session would have done nothing useful, so the lane marked itself BLOCKED, sent one alert, and waited. Some things need a human, and the honest move is to stop and say so.
+**The terminal backend is not reliable.** "Socket closed before reply", "Command timed out". The multiplexer's API fails now and then, at night too. Every backend call is failure-tolerant and hooks always exit cleanly, so a failed call doesn't kill the lane.
 
-**Tests that expired inside their own run.** A test had a hardcoded deadline of the same morning the lane was running. It passed in the evening and failed after 08:00. Rule since then: no absolute dates in tests, only `now ± delta` or an injected clock.
+**Some things need a human (1 lane blocked on the owner).** When a lane can't go on without a decision, it says so and waits instead of guessing. A common case is an agent CLI that is not logged in: typing into that session does nothing useful. nightlane now checks the login before a lane starts and stops with one fix line (`nightlane doctor` shows the same check).
 
-**Stops I never typed (5 of 23 finished lanes).** Five lanes ended on an `nightlane stop` command, and none of them came from me. Three stopped in the same second, minutes after one of them hit `Not logged in`: an agent or the manager lane cleaned up on its own. That's fine as a decision, but the log only said "stopped by command", with no word on who sent it. The other 18 ended with the model reporting DONE.
+**Tests that expired inside their own run.** A test had a hardcoded deadline of the same morning the lane was running. It passed in the evening and failed the next morning. Rule since then: no absolute dates in tests, only an injected clock.
 
 ## What didn't break (this time)
 
-- **Usage limits: 0 in this window.** Nightlane waits out a usage limit (with jitter) and resumes after the reset. In these five days no lane hit one, so this table can't show that part working, and I won't claim it from these numbers.
-- **Quarantines: 0.** The supervisor quarantines a lane after more than 4 resumes or restarts in 2 hours. Nothing came close.
-- **Sleep.** The supervisor noticed the machine had slept once (its ticks were far apart). It shifted its quiet timers to now and sent no resumes that tick, so a wake-up didn't look like six stalled lanes.
+- **Usage limits: 0 in this window.** nightlane waits out a usage limit and resumes after the reset. No lane hit one here, so this table can't show that part working, and I won't claim it from these numbers.
+- **Quarantines: 0.** The supervisor quarantines a lane that keeps restarting. Nothing came close.
 
 ## CLAIMED vs VERIFIED
 
-This is the part I care about. In the 28 cycles with a per-cycle record, the agent claimed 28 unit ticks, and all 28 landed in a cycle where git HEAD moved. Zero ticks without a commit.
+This is the part I care about. In the 452 cycles with a per-cycle record, the agent claimed 352 unit ticks, and all 352 landed in a cycle where git HEAD moved.
 
-Two caveats, because that number looks too clean:
+That number looks too clean, so two caveats:
 
-1. "HEAD moved" is the weak check. The strong one is `nightlane verify <goal.md>`: every ticked unit needs `done: <sha>` that git can resolve, and its `verify:` command has to pass. The table only counts the weak one, because older lanes didn't record more.
-2. Only 28 of 237 cycles have a per-cycle record. The older lanes ran before that existed. The 237 is real, but the claimed-vs-verified split only covers the newer lanes.
+1. These lanes ran with nightlane's own checks on: a tick whose tests fail is rejected and goes back to the agent. So the number says the checks held, not that agents never over-claim.
+2. "HEAD moved in the same cycle" is the weak check. The strong one is `nightlane verify <goal.md>`: every ticked unit needs a commit git can find, and it flags an empty commit, one sha on two units, or a commit not on the branch.
 
-Agents can claim work they didn't do, and that is why nightlane exists. In this window the discipline held. The morning report says VERIFIED or CLAIMED next to each unit, so you don't have to trust the agent or me.
+What an over-claim looks like, in a small test repo anyone can rebuild: both units ticked; U1 has only an empty commit, U2 none.
+
+```
+✗ 1/2 ticks proven by git, 1 only claimed
+✓ VERIFIED U1  c1b5db2 feat: U1 add a --dry-run flag  (matched by commit subject)
+    ! suspicious: empty commit (touches no files)
+✗ CLAIMED  U2  (no sha on the line; add `done: <sha>`)
+```
+
+The morning report says VERIFIED or CLAIMED next to each unit, and the GitHub Action does the same on every PR, so you don't have to trust the agent or me.
 
 ## Reproduce the numbers
 
@@ -75,4 +81,4 @@ It copies the state dir to a temp dir and reads only the copy, so you can point 
 
 ---
 
-*nightlane is a personal project, on PyPI, Claude Code first. It works with herdr, tmux, cmux or no multiplexer at all. Link: https://github.com/Ayberkone/nightlane*
+*nightlane is a personal project, on PyPI, Claude Code first. Python 3.9+, MIT. It works with herdr, tmux, cmux or no terminal at all. Link: https://github.com/Ayberkone/nightlane*

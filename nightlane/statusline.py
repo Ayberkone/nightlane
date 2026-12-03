@@ -22,6 +22,7 @@ except Exception:  # pragma: no cover  never fail a status line
     STATE_DIR = os.path.expanduser(os.environ.get('NIGHTLANE_STATE_DIR') or '~/.nightlane/state')
 FILE = 'ratelimits.json'
 FRESH_SECS = 15 * 60
+WEEKLY_FRESH_SECS = 30 * 60  # W104: an older 7d number never blocks a lane
 
 
 def num(v):
@@ -84,6 +85,13 @@ def load_ratelimits(state_dir=None, max_age=FRESH_SECS, at=None):
         return snap
     except (OSError, ValueError, TypeError):
         return None
+
+
+def weekly_used(state_dir=None, at=None):
+    """W104: `seven_day.used_percentage` from a snapshot younger than 30 min, else None (unknown → never block)."""
+    snap = load_ratelimits(state_dir, max_age=WEEKLY_FRESH_SECS, at=at)
+    w = snap.get('seven_day') if snap else None
+    return num(w.get('used_percentage')) if isinstance(w, dict) else None
 
 
 def main():

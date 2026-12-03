@@ -1,22 +1,28 @@
 # r/ClaudeAI draft
 
+<!-- facts: docs/launch/facts.md -->
+Draft for the owner, nothing posted. Every number is from [`facts.md`](facts.md) (dated there).
+
 **Flair:** Built with Claude / Productivity (check the sub's current flair list)
 
-**Title:** I made Claude Code prove its overnight work: ticks only count if git has the commit
+**Title:** Claude ticked 2 of 2 tasks and said "done". Git could prove 1, and it was an empty commit. So I built a checker.
 
 **Body:**
 
-If you've left Claude Code running on a long task overnight, you've probably woken up to "All units complete ✅" and found that one of them was never committed.
+That was a small test repo I set up on purpose, but if you've left Claude Code on a long task you've probably seen the real thing: "All units complete", and one of them was never committed.
 
-I built **nightlane** to make unattended runs accountable:
+I built **nightlane**. It checks what any agent did:
 
-- **Goal file → one unit per cycle.** Each cycle starts with a fresh context (`/clear`, or a fresh `claude -p` headless). The goal and progress files carry the state.
-- **VERIFIED vs CLAIMED.** A tick counts only when its `done: <sha>` is a real commit. The morning report shows both columns side by side.
-- **Survives the night.** It waits out usage limits (reset time parsed, plus jitter), resumes stalled tabs, stops loops, and handles laptop sleep.
-- **Needs-you inbox.** `BLOCKED(owner): <question>` units are collected for you instead of being guessed.
-- **Claude Code plugin.** It ships hooks plus `/nightlane:start`, `/nightlane:status`, `/nightlane:report` and `/nightlane:verify`. `nightlane init` keeps your existing hooks (it was tested next to a LifeOS/PAI-style setup).
+- **`nightlane verify GOAL.md`** reads your task list and git. Each ticked task is **VERIFIED** (a commit git can find) or only **CLAIMED**. Empty commits, a commit reused for two tasks, or one that only edits the task list get flagged.
+- **The GitHub Action** runs the same check on every PR, no install step.
+- **Any agent, any branch.** It reads git, not the chat, so it works on runs nightlane didn't start.
+- **The Claude Code plugin** adds `/nightlane:verify`, `/nightlane:start`, `/nightlane:status` and `/nightlane:report`.
 
-Try it without an API key (about 12 s, fake agent, throwaway repo):
+It can also run Claude Code for you overnight, one unit per cycle with a fresh context. A tick whose tests fail is rejected and goes back to Claude. Usage limits, a stuck terminal tab or a sleeping laptop don't end the night, and questions wait for you (`nightlane ask`) instead of being guessed.
+
+My own use so far: 80 lanes, 458 cycles, 105.9 hours unattended. Most of what broke wasn't Claude: 38 times the resume prompt never reached the terminal (23 recovered on their own), and the laptop slept 26 times.
+
+Try it without an API key (about 10 s: a fake agent runs three lanes through a night on a throwaway repo, and one tick whose test fails is rejected):
 
 ```
 pipx install nightlane
@@ -25,6 +31,6 @@ nightlane demo
 
 [GIF: docs/assets/demo.gif]
 
-It runs in herdr, tmux, cmux, or headless. It's Python stdlib only and MIT licensed. Repo: https://github.com/Ayberkone/nightlane
+Python 3.9+, no runtime dependencies, MIT. Repo: https://github.com/Ayberkone/nightlane
 
-It's a personal project (MIT), and I'm especially interested in how you structure goal files for overnight runs.
+It's a personal project. How do you check what Claude actually did on a long run?

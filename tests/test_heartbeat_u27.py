@@ -1,6 +1,8 @@
 """v3 U27: watchdog/heartbeat hardening — the headless runner beats while it waits out a usage limit (and while it
 is paused, retrying, or running an agent), and a live pid only counts as a live runner with a fresh beat: a stale
 beat on a pid that is not an nightlane runner is pid reuse after a reboot, so the watchdog restarts the lane."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, os, subprocess, sys, time, unittest
 from unittest import mock
 

@@ -22,6 +22,70 @@ def _wj(path, obj, **kw):
         json.dump(obj, f, **kw)
 
 
+# --- a clean environment ---------------------------------------------------------------------------------------
+# Run inside a lane (a headless lane's agent has NIGHTLANE_LANE and NIGHTLANE_HEADLESS set), the tests would act on
+# that lane instead of their own temp state. Clear every NIGHTLANE_* variable on import, except the suite's own
+# NIGHTLANE_TEST_* settings; a test that needs one sets it itself. Discovery imports every module before any test
+# runs, so this covers the whole suite, and a module run on its own is covered when it imports this file.
+import os as _os
+
+for _k in [k for k in _os.environ if k.startswith('NIGHTLANE_') and not k.startswith('NIGHTLANE_TEST_')]:
+    del _os.environ[_k]
+
+# The terminal the suite runs in must not matter either (30 Nov: run from a cmux tab, `run --dry-run` printed "This
+# tab would become the manager" because $CMUX_SURFACE_ID was set, and two test_guard tests failed only there; the
+# lane that wrote it ran headless). Clear the variables nightlane reads to find its tab; a test that needs one sets it.
+TERMINAL_VARS = ('CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'CMUX_PANEL_ID', 'CMUX_TAB_ID', 'CMUX_SOCKET_PATH',
+                 'TMUX', 'TMUX_PANE', 'HERDR_ENV', 'HERDR_PANE_ID', 'HERDR_SOCKET', 'HERDR_SOCKET_PATH')
+for _k in TERMINAL_VARS:
+    _os.environ.pop(_k, None)
+# W143 starts every lane tab with prompt suggestions off; the recorded launch env must not depend on the tab the
+# suite runs in (3 Dec: two test_recover_u1 tests failed only inside a lane tab).
+_os.environ.pop('CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION', None)
+# ... and a fixed terminal size: the gate's Verify-all inherits a tiled lane pane's narrow COLUMNS, so the report
+# wrapped owner questions at ~25 columns and 8 report tests failed only there (1 Dec, U2 rejected). A test that needs
+# another width sets COLUMNS itself.
+_os.environ['COLUMNS'], _os.environ['LINES'] = '100', '24'
+
+# ... and never fall back to the owner's real ~/.nightlane: a test that sets no folder of its own (a supervisor
+# `tick`, a page render) used to read the real config, scan the real lanes and rewrite the real dashboard while lanes
+# ran the suite (30 Nov: the old page came back every few minutes). One throwaway home for the whole run; a test
+# that needs another folder sets it itself.
+import tempfile as _tempfile
+
+SANDBOX = _tempfile.mkdtemp(prefix='nightlane-tests-')
+_os.environ['NIGHTLANE_STATE_DIR'] = _os.path.join(SANDBOX, 'state')
+_os.environ['NIGHTLANE_DASHBOARD_DIR'] = _os.path.join(SANDBOX, 'dashboard')
+_os.environ['NIGHTLANE_CONFIG'] = _os.path.join(SANDBOX, 'config.toml')
+SANDBOX_VARS = ('NIGHTLANE_STATE_DIR', 'NIGHTLANE_DASHBOARD_DIR', 'NIGHTLANE_CONFIG')
+# W46: a test lane's state may name a cmux surface; the suite runs inside a real cmux tab, so posting would reach
+# the owner's real sidebar. Off for the whole run; tests/test_cmux_notify.py turns it on with a fake cmux.
+_os.environ['NIGHTLANE_NOTIFY_CMUX'] = 'off'
+# W43: a lane start would run the goal's Verify-all in a background process; off for the whole run, so no test leaves
+# a test run behind. tests/test_baseline_u1.py turns it on.
+_os.environ['NIGHTLANE_BASELINE'] = 'off'
+# W53: a lane whose units are all ticked would run one more agent turn (the fresh review) before it is done; off for
+# the whole run, so older tests keep their cycle counts. tests/test_review_u4.py turns it on.
+_os.environ['NIGHTLANE_LANE_REVIEW'] = 'off'
+# W90: a dashboard build would read the real `cmux tree` for its "can close" tabs; off for the whole run.
+# tests/test_dashboard_can_close_w90.py turns it on with a fake tree.
+_os.environ['NIGHTLANE_DASH_TABS'] = 'off'
+# W93: `nightlane start` now ensures the supervisor; a test start must not leave a detached supervisor behind (in a
+# lane's worktree it would even start the installed copy). Off for the whole run; the ensure tests clear it themselves.
+_os.environ['NIGHTLANE_SUP_NO_DAEMON'] = '1'
+# the supervisor loop never starts a real loopback inbox server from a test (one leaked on :8765, 2 Dec)
+_os.environ['NIGHTLANE_INBOX_SERVER'] = '0'
+# W95/W97: a supervisor tick names and describes the registered manager's real cmux workspace; test queues register
+# a manager, so off for the whole run. tests/test_tile_u6.py turns it on with a fake cmux.
+_os.environ['NIGHTLANE_CMUX_HOME'] = 'off'
+# fix-first-run U5: `plan` asks a logged-in claude by default; the suite never starts a real one.
+# tests/test_first_run_u5.py turns it on with a fake agent.
+_os.environ['NIGHTLANE_PLAN_AGENT'] = 'off'
+SUITE_VARS = SANDBOX_VARS + ('NIGHTLANE_NOTIFY_CMUX', 'NIGHTLANE_BASELINE', 'NIGHTLANE_LANE_REVIEW', 'NIGHTLANE_DASH_TABS',
+                             'NIGHTLANE_SUP_NO_DAEMON', 'NIGHTLANE_CMUX_HOME', 'NIGHTLANE_PLAN_AGENT',
+                             'NIGHTLANE_INBOX_SERVER')
+
+
 # --- v3 U40: suite speed guard -------------------------------------------------------------------------------
 # A test over NIGHTLANE_TEST_TIME_LIMIT seconds (default 60; 0 = off, for slow machines) fails with its name, so a
 # real-clock wait (the 45-minute limit fallback that hid as "machine load" for a week, U39) can't pass silently.

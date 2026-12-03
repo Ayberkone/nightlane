@@ -12,10 +12,13 @@ Protocol (see `Backend`):
     is_busy(target, workspace=None) -> bool | None  readiness() folded to a yes/no
     has_draft(target) -> bool | None                text sits unsent in the prompt (None = cannot tell)
     tab_exists(target) -> bool | None
+    agent_state(target) -> 'agent' | 'shell' | 'gone' | None   what runs in the tab (W116: never type into a shell)
     new_tab(cwd=None, command=None, name=None) -> str | None   the new tab's id
-    set_status(workspace, text, icon=None, color=None, progress=None, label=None) -> bool   the lane's pill
-    clear_status(workspace) -> bool
-    log_line(workspace, text, level='info') -> bool
+    close_tab(target, workspace=None) -> bool       close a finished lane's tab (its agent process is killed)
+    set_status(workspace, text, icon=None, color=None, progress=None, label=None, target=None) -> bool   the pill
+    clear_status(workspace, target=None) -> bool
+    log_line(workspace, text, level='info', target=None) -> bool
+        (`target` = the lane's tab: cmux gives lanes that share a workspace their own pill, W40 U5)
 
 Selection: `get(name)` → explicit name, else `NIGHTLANE_BACKEND` (env / config.toml `backend = …`), else
 auto-detect (`$CMUX_SURFACE_ID` → cmux, `$HERDR_ENV`+`$HERDR_PANE_ID` → herdr, `$TMUX` → tmux), else cmux (the v2
@@ -27,13 +30,90 @@ import os
 import re
 import time
 
-BUSY_RE = re.compile(r'esc to interrupt|…\s*\((\d+h\s*)?(\d+m\s*)?\d+s')  # Claude Code's "working" footer
+# Claude Code's "working" footer, plus (fix-long-turn U1) its `Waiting for background work… (2h 10m)` line: a reply
+# that waits on a background shell — that timer shows no seconds once it passes an hour, so it needs its own words
+BACKGROUND_RE = re.compile(r'Waiting for background work')
+BUSY_RE = re.compile(r'esc to interrupt|Waiting for background work|…\s*\((\d+h\s*)?(\d+m\s*)?\d+s')
 
+
+def screen_busy(screen):
+    """fix-long-turn U1: what a screen says about the reply → 'background' (waiting on a background shell), 'busy'
+    (the working footer) or None (no reply running: a prompt, a dialog, an empty screen)."""
+    tail = '\n'.join((screen or '').splitlines()[-25:])
+    if BACKGROUND_RE.search(tail):
+        return 'background'
+    return 'busy' if BUSY_RE.search(tail) else None
+# W25: what a terminal program prints when it is not there at all (vs. a refusal, e.g. a draft in the prompt)
+DOWN_RE = re.compile(r'connection refused|failed to connect|could not connect|cannot connect|no server running|'
+                     r'error connecting to', re.I)
+
+
+def down_reason(proc, missing=False):
+    """W25: why the backend program did not answer, or None when it answered (even with "no").
+    `missing` = the binary could not be run at all."""
+    if missing:
+        return 'not found'
+    if not proc.returncode:
+        return None
+    text = f'{proc.stderr or ""}\n{proc.stdout or ""}'
+    if not DOWN_RE.search(text):
+        return None
+    low = text.lower()  # the most telling words win ("Failed to connect …: Connection refused")
+    return next((w for w in ('Connection refused', 'no server running') if w.lower() in low), 'cannot connect')
+
+
+# W116: what may sit in front of a tab. An agent (or the interpreter running one) → 'agent'; nothing but a login shell
+# → 'shell' (the agent died: a crash of the terminal app brings tabs back like this); anything else → cannot tell.
+AGENT_NAMES = ('claude', 'codex', 'gemini')
+SHELL_NAMES = ('zsh', 'bash', 'sh', 'fish', 'dash', 'ksh', 'tcsh', 'csh', 'nu', 'login')
+RUNNERS = ('node', 'bun', 'deno', 'python', 'python3')
+
+
+def _word(w):
+    return os.path.basename(w).lstrip('-')
+
+
+def program_kind(words):
+    """'agent' | 'shell' | None for one process's argv words (or a bare command name)."""
+    words = [w for w in words if w]
+    if not words:
+        return None
+    first = _word(words[0])
+    if first in AGENT_NAMES:
+        return 'agent'
+    if first in RUNNERS and len(words) > 1 and _word(words[1]) in AGENT_NAMES:
+        return 'agent'
+    if first == 'login' and any(_word(w) in AGENT_NAMES for w in words[1:]):
+        return 'agent'  # `login -pfl <user> claude …`: the tab was opened with the agent as its command
+    return 'shell' if first in SHELL_NAMES else None
+
+
+def classify_foreground(ps_out):
+    """W116: `ps -t <tty> -o pid=,pgid=,tpgid=,args=` → 'agent' (an agent is in the foreground process group),
+    'shell' (only shells / login there), or None (something else runs in front, or nothing could be read)."""
+    kinds = []
+    for line in (ps_out or '').splitlines():
+        parts = line.split()
+        if len(parts) < 4 or not all(p.lstrip('-').isdigit() for p in parts[:3]):
+            continue
+        if parts[1] != parts[2] or parts[2].startswith('-'):
+            continue  # not in the terminal's foreground process group
+        kinds.append(program_kind(parts[3:]))
+    if not kinds:
+        return None
+    if 'agent' in kinds:
+        return 'agent'
+    return 'shell' if all(k == 'shell' for k in kinds) else None
 
 class Backend:
     """Base class: generic screen heuristics on top of read_screen(); subclasses override what they know better."""
     name = 'base'
+    down = None  # W25: why the last call found the backend program not answering (None = it answered)
     snap_wait = 8  # seconds between the two screenshots of the "unchanged screen = idle" heuristic
+
+    def ping(self):
+        """W25/U3: a cheap read-only "are you there?" → None when the backend program answers, else why not."""
+        return None
 
     def send_text(self, target, text, submit=False):
         return False
@@ -52,12 +132,18 @@ class Backend:
         a = self.read_screen(target)
         if a is None:
             return None
-        if BUSY_RE.search('\n'.join(a.splitlines()[-25:])):
+        if screen_busy(a):
             return False
         if self.snap_wait:
             time.sleep(self.snap_wait)
         b = self.read_screen(target)
         return None if b is None else b == a
+
+    def turn_state(self, target):
+        """fix-long-turn U1: one screen read → screen_busy() of it; False when the screen says no reply is running,
+        None when it cannot be read. Never the workspace signals: they called a background wait idle."""
+        a = self.read_screen(target)
+        return None if a is None else (screen_busy(a) or False)
 
     def readiness(self, target, workspace=None):
         return {True: 'idle', False: 'busy', None: None}[self.screen_idle(target)]
@@ -72,16 +158,23 @@ class Backend:
     def tab_exists(self, target):
         return None
 
-    def new_tab(self, cwd=None, command=None, name=None):
+    def agent_state(self, target):
+        """W116: 'agent' | 'shell' (only a bare shell in the tab) | 'gone' (no such tab) | None (cannot tell)."""
         return None
 
-    def set_status(self, workspace, text, icon=None, color=None, progress=None, label=None):
+    def new_tab(self, cwd=None, command=None, name=None, description=None):
+        return None
+
+    def close_tab(self, target, workspace=None):
         return False
 
-    def clear_status(self, workspace):
+    def set_status(self, workspace, text, icon=None, color=None, progress=None, label=None, target=None):
         return False
 
-    def log_line(self, workspace, text, level='info'):
+    def clear_status(self, workspace, target=None):
+        return False
+
+    def log_line(self, workspace, text, level='info', target=None):
         return False
 
     def wait_state(self, target, until=('idle', 'done', 'blocked'), timeout=None):
@@ -94,7 +187,7 @@ _cache = {}
 
 
 def names():
-    return ('cmux', 'tmux', 'herdr')
+    return ('cmux', 'tmux', 'herdr', 'claude-bg')  # claude-bg: experimental, never auto-detected
 
 
 def detect(env=None):
@@ -131,6 +224,9 @@ def _make(name, socket=None):
     if name == 'tmux':
         from nightlane.backends.tmux import TmuxBackend, socket_from_env
         return TmuxBackend(socket=socket or socket_from_env())
+    if name == 'claude-bg':
+        from nightlane.backends.claude_bg import ClaudeBgBackend
+        return ClaudeBgBackend()
     if name == 'herdr':
         from nightlane.backends.herdr import HerdrBackend
         return HerdrBackend(socket=socket)  # None → $HERDR_SOCKET_PATH / $HERDR_SESSION / default, per call

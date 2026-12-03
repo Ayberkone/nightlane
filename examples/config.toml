@@ -6,6 +6,8 @@
 # dashboard_dir = "~/.nightlane/dashboard"
 # goal_dir = ".claude/plans/active"   # where the overnight nudge says to write goals
 # cmux_sidebar = true                 # status pill and progress bar in the cmux sidebar
+# cmux_layout = "split"               # split: lanes open beside the cmux tab they start from; workspace: own sidebar item
+# cmux_group = "auto"                 # auto: a lane workspace joins its project's cmux group; off: loose tabs
 # backend = "tmux"                    # NIGHTLANE_BACKEND: cmux | herdr | tmux (default: auto-detect, cmux first)
 # tmux_socket = "/tmp/tmux-501/default"  # NIGHTLANE_TMUX_SOCKET (-S); or tmux_server = "name" (-L)
 # herdr_socket = "~/.config/herdr/herdr.sock"  # NIGHTLANE_HERDR_SOCKET ($HERDR_SOCKET_PATH wins inside herdr)

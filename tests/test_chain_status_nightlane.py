@@ -158,9 +158,10 @@ class NightlaneSection(unittest.TestCase):
             page = csp.render_all()
         finally:
             os.environ.pop('NIGHTLANE_STATE_DIR')
-        self.assertIn('<h1>Nightlane</h1>', page)
-        # v2 U11: the attention-first page — needs-you inbox above the lanes deck, the lane card keyed by surface
-        self.assertLess(page.index('id="needs"'), page.index('id="lanes"'))
+        self.assertIn('<span class="brand"><i></i>Nightlane</span>', page)
+        # Wave 6: one project at a time; a running lane sits under "Running now", keyed by its lane id
+        self.assertLess(page.index('id="tabs"'), page.index('id="projects"'))
+        self.assertIn('<section class="s-now">', page)
         self.assertIn('data-key="R"', page)
 
 

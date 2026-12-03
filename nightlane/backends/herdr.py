@@ -19,6 +19,8 @@ caller can block until an agent settles or asks for input instead of polling.
 Mirrors cmux/tmux: typing refuses while the owner's draft sits in the prompt, and also while herdr reports `blocked`
 (an approval dialog is up: typed text would answer it). The pill: `pane.report_metadata` with source `nightlane`
 sets the pane title and an `nightlane` token. `log_line` has nowhere to go → False. Nothing raises.
+W29: like cmux/tmux (W25), every request sets `self.down` to why herdr's socket did not answer (None = it answered),
+so `type` exits 3 and the lane waits for herdr instead of calling it a draft/dialog and spending stall retries.
 """
 import json
 import os
@@ -67,6 +69,18 @@ def socket_from_env(env=None):
     return None
 
 
+def _down(err):
+    """W29: why herdr's socket did not answer (like backends.down_reason for cmux/tmux), or None when it may just be
+    slow (a timeout) or the request itself was bad."""
+    if isinstance(err, FileNotFoundError):
+        return 'its socket is gone'
+    if isinstance(err, ConnectionRefusedError):
+        return 'Connection refused'
+    if isinstance(err, (ConnectionResetError, BrokenPipeError)):
+        return 'connection lost'
+    return None
+
+
 class HerdrError(Exception):
     def __init__(self, code, message=''):
         super().__init__(f'{code}: {message}')
@@ -107,7 +121,9 @@ class HerdrBackend(Backend):
             finally:
                 s.close()
         except (OSError, ValueError) as e:
-            raise HerdrError('unreachable', str(e))
+            self.down = _down(e)  # W29/W25: a dead herdr is named, never taken for a draft or a dialog
+            raise HerdrError('unreachable', self.down or str(e))
+        self.down = None  # any reply, even an error or garbage, means herdr answers
         try:
             reply = json.loads(buf.decode('utf-8', 'replace').splitlines()[0])
         except (ValueError, IndexError):
@@ -126,6 +142,15 @@ class HerdrBackend(Backend):
             return self.request(method, params, timeout)
         except HerdrError:
             return None
+
+    def ping(self):
+        """Any reply (even "unknown method") means herdr answers; only a dead socket or garbage is a no."""
+        try:
+            self.request('ping', timeout=5)
+        except HerdrError as e:
+            if e.code in ('unreachable', 'bad_reply'):
+                return self.down or str(e).split(': ', 1)[-1] or e.code
+        return None
 
     # ---- reading
     def pane(self, target):
@@ -268,7 +293,7 @@ class HerdrBackend(Backend):
         return self.call('pane.send_keys', {'pane_id': target, 'keys': [k]}) is not None
 
     # ---- tabs
-    def new_tab(self, cwd=None, command=None, name=None):
+    def new_tab(self, cwd=None, command=None, name=None, description=None):
         params = {'focus': False}
         if cwd:
             params['cwd'] = cwd
@@ -286,13 +311,13 @@ class HerdrBackend(Backend):
         return pid
 
     # ---- the pill: pane title + an `nightlane` token, owned by source "nightlane"
-    def set_status(self, workspace, text, icon=None, color=None, progress=None, label=None):
+    def set_status(self, workspace, text, icon=None, color=None, progress=None, label=None, target=None):
         value = text
         if progress is not None:
             value += f' {int(round(progress * 100))}%'
         return self.call('pane.report_metadata', {'pane_id': workspace, 'source': SOURCE, 'title': value,
                                                   'tokens': {SOURCE: value}}) is not None
 
-    def clear_status(self, workspace):
+    def clear_status(self, workspace, target=None):
         return self.call('pane.report_metadata', {'pane_id': workspace, 'source': SOURCE, 'clear_title': True,
                                                   'tokens': {SOURCE: None}}) is not None

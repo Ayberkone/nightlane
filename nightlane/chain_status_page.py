@@ -432,9 +432,10 @@ def _dash():
     return dashboard_data, dashboard_page
 
 
-def render_all(model=None):
+def render_all(model=None, mode='', write_token=''):
     """v2 U11: the attention-first dashboard (dashboard_page) over the U10 model; legacy run-chain.sh sections are
-    appended below it only when NIGHTLANE_CHAINS_ROOT is set. Falls back to the v1 page if the new modules fail."""
+    appended below it only when NIGHTLANE_CHAINS_ROOT is set. Falls back to the v1 page if the new modules fail.
+    mode / write_token: how the served page answers (dashboard_page.page); '' for the static file."""
     secs = []
     for chain_dir, state in all_chains():
         if not os.path.isdir(state):
@@ -443,7 +444,7 @@ def render_all(model=None):
     secs.sort(key=lambda x: (not x[1], -x[2]))  # running first, then most recent activity
     try:
         dd, dp = _dash()
-        return dp.page(model or dd.build(ap_state_dir()), ''.join(s[0] for s in secs))
+        return dp.page(model or dd.build(ap_state_dir()), ''.join(s[0] for s in secs), mode, write_token)
     except Exception as e:  # pragma: no cover - never lose the page
         print(f'dashboard page: {e!r}', file=sys.stderr)
     ap_body, ap_live, ap_last = nightlane_section()
@@ -485,6 +486,12 @@ def main():
                 model = _dash()[0].build(ap_state_dir())  # one model for index.html and status.js
             except Exception as e:  # pragma: no cover
                 print(f'dashboard model: {e!r}', file=sys.stderr)
+            if model is not None:
+                try:  # the static file hands off to the loopback server, where the buttons send
+                    from nightlane import dashboard_serve
+                    model['live_url'] = dashboard_serve.live_url()
+                except Exception as e:  # pragma: no cover
+                    print(f'dashboard live url: {e!r}', file=sys.stderr)
             open(out + '.tmp', 'w').write(render_all(model))
             os.replace(out + '.tmp', out)
             write_data(out_dir, model)

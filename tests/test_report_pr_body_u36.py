@@ -1,4 +1,6 @@
 """v3 U36: `nightlane report --pr-body` — the morning report as a GitHub PR description, plus the scheduled-lane docs."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import os, re, subprocess, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,16 +29,16 @@ class PrBody(base.ReportModel):
         r = self.build()['G']
         units = r['claimed']['units']
         self.assertEqual([(u['id'], u['status']) for u in units], [('U1', 'VERIFIED'), ('U2', 'CLAIMED'), ('U3', 'CLAIMED')])
-        self.assertEqual(units[0]['commit'], {'sha': sha1, 'subject': 'U1'})
+        self.assertEqual(units[0]['commit'], {'sha': sha1, 'subject': 'first change'})
         self.assertIsNone(units[2]['commit'])
         self.assertEqual(len(r['commits']), 2)
         md = report.render_pr_body([r], at=self.now)
         self.assertIn('## nightlane: G.md — ', md)
         self.assertIn('Branch `nightlane/night-1` · 2 commit(s) · 2 files +3/-0 · units 3/4 ticked', md)
         self.assertIn(':warning: **1/3 unit(s) ticked in this run are proven by git.**', md)
-        self.assertIn(f'| :white_check_mark: | U1 add \\| pipes | VERIFIED | `{sha1[:7]}` U1 |', md)
-        self.assertIn('| :x: | U2 b | CLAIMED | no `done: <sha>` |', md)
-        self.assertIn('| :x: | U3 c | CLAIMED | `deadbeef` (not a commit of this lane) |', md)
+        self.assertIn(f'| :white_check_mark: | U1 add \\| pipes | VERIFIED | `{sha1[:7]}` first change | +2/-0, 1 file |', md)
+        self.assertIn('| :x: | U2 b | CLAIMED | no `done: <sha>` | |', md)
+        self.assertIn('| :x: | U3 c | CLAIMED | `deadbeef` (not a commit of this lane) | |', md)
         self.assertIn('- Question: U4: which db?', md)
         self.assertIn('- Check the claimed unit(s) before merging: U2, U3', md)
         self.assertIn('**Next:** U4 — the last bit', md)
@@ -44,7 +46,7 @@ class PrBody(base.ReportModel):
         self.assertIn('</details>', md)
         # every table row has the same number of unescaped pipes
         rows = [ln for ln in md.splitlines() if ln.startswith('| ')]
-        self.assertEqual({len(re.findall(r'(?<!\\)\|', ln)) for ln in rows}, {5})
+        self.assertEqual({len(re.findall(r'(?<!\\)\|', ln)) for ln in rows}, {6})
 
     def test_all_proven_needs_nothing(self):
         repo, start, sha1 = self.mkrepo()

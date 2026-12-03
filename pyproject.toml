@@ -1,13 +1,14 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "nightlane"
 dynamic = ["version"]
-description = "Run coding agents unattended overnight through bounded cycles, and wake up to progress git can prove."
+description = "Checks what any coding agent did: a ticked unit counts only when git has its commit and its tests pass. Can also run Claude Code overnight."
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Ayberk Baytok" }]
 urls = { Homepage = "https://github.com/Ayberkone/nightlane", Issues = "https://github.com/Ayberkone/nightlane/issues", Changelog = "https://github.com/Ayberkone/nightlane/blob/main/CHANGELOG.md" }
 requires-python = ">=3.9"
@@ -17,7 +18,6 @@ classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",
   "Intended Audience :: Developers",
-  "License :: OSI Approved :: MIT License",
   "Operating System :: MacOS",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
@@ -29,10 +29,10 @@ classifiers = [
 nightlane = "nightlane.cli:main"
 
 [tool.setuptools]
-packages = ["nightlane", "nightlane.backends"]
+packages = ["nightlane", "nightlane.backends", "nightlane.templates"]
 
 [tool.setuptools.package-data]
-nightlane = ["templates/*.md"]
+"nightlane.templates" = ["*.md"]
 
 [tool.setuptools.dynamic]
 version = { attr = "nightlane.__version__" }

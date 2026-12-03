@@ -1,10 +1,12 @@
 """v3 U9a: `nightlane init` merges hooks next to existing ones, idempotently, with a backup."""
-import glob, json, os, subprocess, sys, tempfile, unittest
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
+import glob, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
-from nightlane import init  # noqa: E402
+from nightlane import init, plan  # noqa: E402
 
 PAI = os.path.join(HERE, 'fixtures', 'settings-pai-style.json')
 SUBS = [h[2] for h in init.HOOKS]
@@ -79,7 +81,7 @@ class Cli(unittest.TestCase):
                         NIGHTLANE_STATE_DIR=os.path.join(self.tmp, 'state'), NIGHTLANE_NO_NOTIFY='1')
         self.env.pop('NIGHTLANE_GOAL_DIR', None)
         os.makedirs(self.env['HOME'])
-        self.settings = os.path.join(self.proj, '.claude', 'settings.json')
+        self.settings = os.path.join(self.proj, '.claude', 'settings.local.json')  # W59: the default
 
     def run_(self, *args):
         return subprocess.run([sys.executable, '-m', 'nightlane', 'init', *args], capture_output=True, text=True,
@@ -97,9 +99,11 @@ class Cli(unittest.TestCase):
         self.assertTrue(all(init.wired(s).values()))
         self.assertEqual(glob.glob(self.settings + '.nightlane-bak-*'), [])  # nothing to back up
         goal = os.path.join(self.proj, '.claude', 'plans', 'active', 'NIGHTLANE-main.md')
-        self.assertEqual(read(goal), read(init.TEMPLATE))
+        self.assertEqual(read(goal), plan.for_lanes(init.fill_known(read(init.TEMPLATE), self.proj, goal), False))  # U3, U6
+        self.assertNotIn('<repo>', read(goal))
         self.assertTrue(read(goal[:-3] + '-PROGRESS.md').startswith('# Nightlane progress'))
-        self.assertIn(init.BACKUP_GLOB, read(os.path.join(self.proj, '.gitignore')).splitlines())
+        self.assertFalse(os.path.exists(os.path.join(self.proj, '.gitignore')))  # W59: never edited
+        self.assertFalse(os.path.exists(os.path.join(self.proj, '.claude', 'settings.json')))
         self.assertIn('nightlane run .claude/plans/active/NIGHTLANE-main.md', r.stdout)  # U12: matches the README
 
     def test_pai_project_twice_backs_up_once_and_keeps_everything(self):
@@ -121,15 +125,14 @@ class Cli(unittest.TestCase):
         for ev, groups in old['hooks'].items():
             self.assertEqual(new['hooks'][ev][:len(groups)], groups)
         self.assertEqual(read(goal), 'my goal\n')  # never overwritten
-        self.assertIn('exists, kept', r.stdout)
+        self.assertIn('no starter written', r.stdout)
+        self.assertEqual(os.listdir(os.path.dirname(goal)), ['NIGHTLANE-main.md'])  # no PROGRESS starter either
         r2 = self.run_('--command', 'nightlane')
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertIn('already wired', r2.stdout)
         self.assertEqual(read(self.settings), first)
         self.assertEqual(len(glob.glob(self.settings + '.nightlane-bak-*')), 1)
-        gi = read(os.path.join(self.proj, '.gitignore'))
-        self.assertTrue(gi.startswith('node_modules/\n'))
-        self.assertEqual(gi.count(init.BACKUP_GLOB), 1)
+        self.assertEqual(read(os.path.join(self.proj, '.gitignore')), 'node_modules/')  # W59: untouched
 
     def test_invalid_json_is_refused_untouched(self):
         self.put('{ "hooks": { // a comment\n }')
@@ -171,6 +174,77 @@ class Cli(unittest.TestCase):
         self.assertEqual(read(init.TEMPLATE),
                          read(os.path.join(ROOT, 'examples', 'goal-template.md')))
 
+
+
+class W59LocalByDefault(unittest.TestCase):
+    """W59: hooks hold the home path → the local settings file by default, kept out of git without editing .gitignore;
+    no starter goal when the project already has goal files."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.proj = os.path.join(self.tmp, 'proj')
+        os.makedirs(self.proj)
+        self.env = dict(os.environ, HOME=os.path.join(self.tmp, 'home'), PYTHONPATH=ROOT,
+                        NIGHTLANE_STATE_DIR=os.path.join(self.tmp, 'state'), NIGHTLANE_NO_NOTIFY='1',
+                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+        self.env.pop('NIGHTLANE_GOAL_DIR', None)
+        os.makedirs(self.env['HOME'])
+        self.git('init', '-q')
+        with open(os.path.join(self.proj, '.gitignore'), 'w') as f:
+            f.write('build/\n')
+        self.git('add', '-A')
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init')
+
+    def git(self, *args):
+        return subprocess.run(['git', '-C', self.proj, *args], capture_output=True, text=True, env=self.env,
+                              check=True).stdout
+
+    def run_(self, *args):
+        return subprocess.run([sys.executable, '-m', 'nightlane', 'init', '--command', 'nightlane', *args],
+                              capture_output=True, text=True, env=self.env, cwd=self.proj, timeout=60)
+
+    def test_local_file_is_excluded_not_gitignored(self):
+        r = self.run_('--no-goal')
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn('hooks in .claude/settings.local.json', r.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.proj, '.claude', 'settings.json')))
+        self.assertEqual(read(os.path.join(self.proj, '.gitignore')), 'build/\n')
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertIn('/.claude/settings.local.json', read(os.path.join(self.proj, '.git', 'info', 'exclude')))
+        r2 = self.run_('--no-goal', '--no-allow')  # a second change: the backup is excluded too
+        self.assertEqual(r2.returncode, 0, r2.stderr + r2.stdout)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+
+    def test_already_ignored_adds_nothing(self):
+        with open(os.path.join(self.proj, '.gitignore'), 'a') as f:
+            f.write('.claude/settings.local.json*\n')
+        r = self.run_('--no-goal')
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn('info/exclude', r.stdout)
+        self.assertNotIn('settings.local', read(os.path.join(self.proj, '.git', 'info', 'exclude')))
+
+    def test_shared_writes_settings_json_on_purpose(self):
+        r = self.run_('--shared', '--no-goal')
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertTrue(all(init.wired(json.loads(read(os.path.join(self.proj, '.claude', 'settings.json'))))
+                            .values()))
+        self.assertFalse(os.path.exists(os.path.join(self.proj, '.claude', 'settings.local.json')))
+        self.assertIn('home folder', r.stdout)
+        self.assertIn('?? .claude/', self.git('status', '--porcelain'))  # meant to be committed: not excluded
+
+    def test_shared_and_global_together_is_refused(self):
+        self.assertEqual(self.run_('--shared', '--global').returncode, 2)
+
+    def test_no_starter_when_goal_files_exist(self):
+        with open(os.path.join(self.proj, 'NIGHTLANE-wave1.md'), 'w') as f:
+            f.write('# mine\n')
+        r = self.run_()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn('no starter written', r.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.proj, '.claude', 'plans')))
+        r2 = self.run_('--name', 'extra')  # asked for by name: written
+        self.assertTrue(os.path.isfile(os.path.join(self.proj, '.claude', 'plans', 'active', 'NIGHTLANE-extra.md')))
 
 if __name__ == '__main__':
     unittest.main()

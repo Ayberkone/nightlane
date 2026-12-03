@@ -29,6 +29,10 @@ try:
     from nightlane import config
 except Exception:  # pragma: no cover  a lone copy: env vars only
     config = None
+try:
+    from nightlane.cli import DOCS_URL
+except Exception:  # pragma: no cover  a lone copy
+    DOCS_URL = 'https://github.com/Ayberkone/nightlane/blob/main/'
 
 TITLE = 'nightlane'
 NTFY_SERVER = 'https://ntfy.sh'
@@ -188,19 +192,38 @@ def _spawn_http(chs, text):
     _children.append(p)
 
 
-def send(text, sync=False):
-    """Send `text` to every configured channel. Returns [{kind, target, ok, detail}] (redacted targets)."""
+def _cmux(lane):
+    """W46: post on the lane's own cmux tab → a result row, or None when `lane` is None."""
+    if not lane:
+        return None
+    try:
+        from nightlane.backends import cmux_notify
+        ok, detail = cmux_notify.post(lane, desktop=desktop_enabled())
+    except Exception as e:
+        ok, detail = False, f'{type(e).__name__}: {e}'[:200]
+    return {'kind': 'cmux', 'target': lane.get('surface', ''), 'ok': ok, 'detail': detail}
+
+
+def send(text, sync=False, lane=None):
+    """Send `text` to every configured channel. Returns [{kind, target, ok, detail}] (redacted targets).
+    `lane` (cmux_notify.lane_message) also posts on that lane's cmux tab; when that worked the desktop banner is
+    skipped, because cmux shows its own."""
     if os.environ.get('NIGHTLANE_NO_NOTIFY'):
         return []
     results, http = [], []
+    on_tab = _cmux(lane)
+    if on_tab:
+        results.append(on_tab)
     try:
         chs = channels()
     except Exception as e:
-        return [{'kind': 'config', 'target': '', 'ok': False, 'detail': str(e)[:200]}]
+        return results + [{'kind': 'config', 'target': '', 'ok': False, 'detail': str(e)[:200]}]
     for ch in chs:
         ok, detail = True, ''
         try:
-            if ch['kind'] == 'telegram':
+            if ch['kind'] == 'desktop' and on_tab and on_tab['ok']:
+                detail = 'shown by cmux on the lane tab'
+            elif ch['kind'] == 'telegram':
                 ok, detail = _telegram(ch['target'], text, sync)
             elif ch['kind'] == 'desktop':
                 ok, detail = _desktop(text, sync)
@@ -236,7 +259,7 @@ def cli(argv):
     if not res:
         print('no notifier configured. Add a [notify] section to ~/.nightlane/config.toml, e.g.\n'
               '  [notify]\n  ntfy = "a-long-random-topic"\n  desktop = true\n'
-              'see docs/reference/configuration.md#notifications')
+              f'see {DOCS_URL}docs/reference/configuration.md#notifications')
         return 1
     for r in res:
         print(f"{'ok  ' if r['ok'] else 'FAIL'} {r['kind']:8} {r['target']}  {r['detail']}")

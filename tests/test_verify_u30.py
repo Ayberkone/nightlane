@@ -1,5 +1,7 @@
 """v3 U30 (Wave-3 audit): a goal file committed after the work must not turn honest ticks into CLAIMED, the cheat
 (an old commit ticked after the goal was committed) stays CLAIMED, and plan/run tell you to commit the goal first."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, os, subprocess, sys, unittest
 from unittest import mock
 
@@ -122,10 +124,16 @@ class Reminders(Repo):
         self.assertIn('git add', text)
 
     def test_run_is_quiet_for_a_committed_goal_and_on_dry_run(self):
+        # a committed goal gets no "not committed" note, on a real run or a dry run
+        self.assertNotIn('not committed', self.run_out(self.goal)[1])
+        self.assertNotIn('not committed', self.run_out(self.goal, '--dry-run')[1])
+
+    def test_run_is_quiet_for_a_committed_goal_and_says_it_on_dry_run(self):
         self.assertNotIn('not committed', self.run_out(self.goal)[1])
         loose = os.path.join(self.repo, 'plans', 'NIGHTLANE-x.md')
         write(loose, '- [ ] U1 a\n')
-        self.assertNotIn('not committed', self.run_out(loose, '--dry-run')[1])
+        # fix-first-run U3: --dry-run prints every warning a real run would; it only skips the actions
+        self.assertIn('not committed', self.run_out(loose, '--dry-run')[1])
 
 
 if __name__ == '__main__':

@@ -1,5 +1,7 @@
 """v3 U34: `verify --run-verify --at-commit` (each verify in a temp worktree at the unit's commit, removed
 afterwards even on a timeout) and `--unit-age` (a tick older than the commit that added its unit line)."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, sys, tempfile, time, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -91,7 +93,7 @@ class AtCommit(Repo):
             rc = verify.cli([self.goal, '--run-verify', '--at-commit'])
         self.assertEqual(rc, 1)  # U3 is claimed
         self.assertIn(f'verify passed at {self.u1[:7]}: grep -q one flag.txt', out.getvalue())
-        self.assertIn('2 verify command(s) run at their commits', out.getvalue())
+        self.assertIn('2 verify commands run at their commits', out.getvalue())
         md = verify.render_markdown(self.audit(run_verify_cmds=True, at_commit=True))
         self.assertIn(f'verify passed at {self.u1[:7]}', md)
         self.assertIn("at each unit's own commit (temp worktrees)", md)
@@ -121,7 +123,7 @@ class UnitAge(Repo):
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(verify.cli([self.goal, '--unit-age']), 1)
-        self.assertIn('2 tick(s) dated by their unit line', out.getvalue())
+        self.assertIn('2 ticks dated by their unit line', out.getvalue())
 
     def test_ambiguous_or_unknown_births_are_skipped(self):
         early = self.commit('early', {'e.py': 'x\n'})

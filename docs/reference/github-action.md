@@ -25,7 +25,15 @@ jobs:
       - uses: Ayberkone/nightlane@v3  # replace Ayberkone/nightlane with the published repo
         with:
           goal: docs/GOAL.md
+          # re-run each unit's `verify:` at its own commit; off for PRs from forks (their commands are untrusted)
+          run-verify: ${{ github.event.pull_request.head.repo.fork != true }}
+          at-commit: ${{ github.event.pull_request.head.repo.fork != true }}
 ```
+
+**What this proves.** Without `run-verify`, VERIFIED only means the tick points at a real commit that is not older
+than the goal file; it does not prove the code is right. With `run-verify` and `at-commit`, each unit's `verify:`
+command is run again at that unit's own commit, and a unit whose command fails there is CLAIMED. Drop those two
+lines if your `verify:` commands need secrets or a long build.
 
 **`fetch-depth: 0` is required.** `actions/checkout` fetches one commit by default. In that shallow clone,
 every older `done: <sha>` looks unknown and is reported CLAIMED. The action detects a shallow clone, says so in
@@ -187,7 +195,7 @@ The action is a thin wrapper, and the same check works in any CI:
 
 ```sh
 pipx install nightlane      # or from a checkout: pipx install . (or uninstalled: python3 -m nightlane …)
-nightlane verify docs/GOAL.md --markdown >> "$GITHUB_STEP_SUMMARY"   # exit 1 if anything is only claimed
+nightlane verify docs/GOAL.md --run-verify --at-commit --markdown >> "$GITHUB_STEP_SUMMARY"   # exit 1 if anything is only claimed
 nightlane verify docs/GOAL.md --json > verify.json
 ```
 

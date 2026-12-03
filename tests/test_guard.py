@@ -1,5 +1,7 @@
 """v3 U19a: the never-push guard (`guard.pushes`, the `hook-bash` PreToolUse hook, `--allow-push`), its wiring in
 `nightlane init` / the plugin, `run`'s permission-mode warning, and doctor's safety check."""
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, shlex, shutil, subprocess, sys, tempfile, unittest
 from datetime import datetime, timedelta
 from unittest import mock
@@ -142,7 +144,7 @@ class RunFlags(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.goal = os.path.join(self.tmp, 'NIGHTLANE-r.md')
         with open(self.goal, 'w') as f:
-            f.write('# goal\n')
+            f.write('# goal\n- [ ] U1 x\n')
         p = mock.patch.dict(os.environ, NIGHTLANE_CONFIG=os.devnull, NIGHTLANE_STATE_DIR=self.tmp)
         p.start(); self.addCleanup(p.stop)
         for k in ('NIGHTLANE_BACKEND', 'NIGHTLANE_AGENT_CMD'):
@@ -154,15 +156,15 @@ class RunFlags(unittest.TestCase):
 
     def test_tab_dry_run_carries_allow_push_and_mode(self):
         rc, out = self.cli(self.goal, '--backend', 'tmux', '--permission-mode', 'acceptEdits', '--allow-push',
-                           '--cwd', self.tmp, '--dry-run')
+                           '--cwd', self.tmp, '--dry-run', '--verbose')
         self.assertEqual(rc, 0, out)
         words = shlex.split(out.split('command: ', 1)[1])
         self.assertIn('NIGHTLANE_RUN=1', words)
         self.assertIn('NIGHTLANE_PERMISSION_MODE=acceptEdits', words)
-        self.assertIn('--backend tmux --allow-push .', words[-1])
+        self.assertIn('--backend tmux --allow-push`', words[-1])
 
     def test_headless_dry_run_carries_allow_push(self):
-        rc, out = self.cli(self.goal, '--backend', 'headless', '--allow-push', '--cwd', self.tmp, '--dry-run')
+        rc, out = self.cli(self.goal, '--backend', 'headless', '--allow-push', '--cwd', self.tmp, '--dry-run', '--verbose')
         self.assertEqual(rc, 0, out)
         self.assertTrue(out.strip().endswith('--allow-push'), out)
         self.assertNotIn('NIGHTLANE_PERMISSION_MODE', run.tab_command(
@@ -208,7 +210,7 @@ class Doctor(unittest.TestCase):
         self.assertIn('headless-bad', rs[0]['detail'])
         self.assertIn('surf-run', rs[0]['detail'])
         self.assertNotIn('surf-hand', rs[0]['detail'])
-        self.assertIn('--permission-mode acceptEdits', rs[0]['fix'])
+        self.assertIn('--permission-mode auto', rs[0]['fix'])
         self.assertIn('surf-run', rs[1]['detail'])
         self.assertIn('safety', [r['name'] for r in doctor.diagnose(self.state)])
 
