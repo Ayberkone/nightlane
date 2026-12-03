@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.1.0 — 2026-12-03
 
 - **The demo night reads as a story.** `nightlane demo` shows each lane's cycles, the tick nightlane rejects and the finish, without the runner lines that only matter for real lanes (how to control a lane from another shell, the background baseline).
