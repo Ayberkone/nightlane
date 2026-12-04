@@ -3,9 +3,9 @@
 Draft for the owner, nothing posted. Every claim in the posts is checked here against `nightlane==3.1.0` from PyPI
 (what `pip install nightlane` gives a stranger on 2026-12-03), not against the development branch.
 
-## Posting checklist (LinkedIn, evening of 4 Dec)
+## Posting checklist (LinkedIn, an evening after the easy-verify release)
 
-1. The Action tag: `git ls-remote --tags https://github.com/Ayberkone/nightlane 'v3*'` must show `v3` on the same commit as `v3.1.0` (`d5e5b7f…`; today `v3` is `a6bee59…`, the v3.0.1 commit); until it does, the Action misses the post's empty commit (see U2), so don't post.
+1. The release and the Action tag: post only after the release with easy-verify (`nightlane verify` with no argument, plain checklists) is on PyPI, and `git ls-remote --tags https://github.com/Ayberkone/nightlane 'v3*'` shows `v3` on that release's commit (since 4 Dec `v3` = `v3.1.1`, `6f172e8…`); the post asks people to try verify on their own agent's last run, which 3.1.1 reads only when the items have `U<n>` ids.
 2. The numbers: if you have newer data, re-run `night_stats.py`, update [`facts.md`](facts.md), then both halves of [`linkedin.md`](linkedin.md); else post them as they are (dated 2026-12-03).
 3. Attach `docs/assets/demo.gif` (1.29 MB, 1200×900) as the post's media; `docs/assets/dashboard.png` if the upload refuses it.
 4. Paste the English post from [`linkedin.md`](linkedin.md) as is (plain text, no link in it); the Turkish half is the same post if you put that up too.
@@ -161,6 +161,7 @@ rewritten. The Turkish half follows the English one sentence for sentence.
 | I never hit a usage limit. | facts.md: usage limits hit and waited out 0 | new, shown |
 | With autonomous agents, the hard part isn't intelligence. | opinion, reads as one | kept |
 | It's accountability. | opinion, reads as one | kept |
+| Try nightlane verify on your agent's last run and tell me what it caught, or what it got wrong. | a request, not a claim; added 4 Dec for the month's goal (outside users and their reports). Post after easy-verify lands, so a plain checklist without U ids is read too | new, shown |
 | Python 3.9+, no dependencies, MIT licensed. | U1 install row: `Requires-Python: >=3.9`, no `Requires-Dist`, `License-Expression: MIT`; ran on 3.9.6 | shown |
 | Link in the first comment. | linkedin.md first comment (U3) | shown |
 

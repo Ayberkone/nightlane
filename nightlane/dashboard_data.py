@@ -174,7 +174,20 @@ def long_turn(d, s, st, at):
     if not (isinstance(mark, dict) and mark.get('cycle') == str(st.get('cycle'))
             and isinstance(mark.get('since'), (int, float)) and mark['since'] == st.get('cycle_started')):
         return None
-    return {'since': mark['since'], 'kind': mark.get('kind'), 'min': max(0, int((at - mark['since']) // 60))}
+    cmd = mark.get('cmd') if mark.get('kind') == 'tests' and mark.get('cmd') else None
+    return {'since': mark['since'], 'kind': mark.get('kind'), 'min': max(0, int((at - mark['since']) // 60)),
+            'cmd': cmd,  # fix-long-turn-tests U2: a command in the reply still uses CPU ('tests', 'make', …)
+            'alert': not cmd or isinstance(mark.get('told'), (int, float))}  # running tests: no alert before the cap
+
+
+def long_turn_words(lt, lang_=None):
+    """fix-long-turn-tests U2: what to call a long-turn mark — `running tests for N min` / `running <cmd> for N min`
+    while a command in the reply still uses CPU, else `stuck in one reply · N min`."""
+    if lt.get('cmd') == 'tests':
+        return t('lane.running_tests', lang_, min=lt['min'])
+    if lt.get('cmd'):
+        return t('lane.running_cmd', lang_, cmd=lt['cmd'], min=lt['min'])
+    return t('lane.long_turn', lang_, min=lt['min'])
 
 
 def lane_state(st, at, claimed=()):
@@ -470,8 +483,8 @@ def attention_items(lane, at):
         add('stalled', lane['last_activity'], f"cycle {lane['cycle']}: the resume prompt did not land",
             cmd(s, 'resume'))
     lt = lane.get('long_turn')
-    if lt:  # fix-long-turn U2: nothing is typed into it; the owner looks at the tab or presses Esc there
-        add('long_turn', lt['since'], t('lane.long_turn', min=lt['min']), 'open the tab, or press Esc there to end the turn',
+    if lt and lt.get('alert', True):  # fix-long-turn U2: nothing is typed into it; the owner looks at the tab or Esc
+        add('long_turn', lt['since'], long_turn_words(lt), 'open the tab, or press Esc there to end the turn',
             lt['since'])
     lim = st.get('limit') or {}
     if live and lim and not (a and str(a.get('kind', '')).startswith('limit')):
@@ -586,7 +599,9 @@ def build(state_dir=None, at=None):
     cache = {'verify': vcache if isinstance(vcache, dict) else {}}
     for s, st, last in lane_files(d):
         live = st.get('status') in LIVE + ('blocked', 'quarantined')
-        if not live and at - (_epoch(st.get('finished_at')) or last) > RECENT:
+        # an open `nightlane ask` question keeps a finished lane on the page whatever its age: hiding the lane
+        # would hide the question from Needs you, and nobody would answer it
+        if not live and not asked_questions(st)[0] and at - (_epoch(st.get('finished_at')) or last) > RECENT:
             hidden += 1
             continue
         shown.append((s, st, last))

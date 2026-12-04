@@ -8,7 +8,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def first_screen(n=45):
+def first_screen(n=60):  # 4 Dec: the verify example and the Action snippet come first now
     with open(os.path.join(ROOT, 'README.md'), encoding='utf-8') as f:
         return ''.join(f.readlines()[:n])
 

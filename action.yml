@@ -9,8 +9,9 @@ branding:
   color: green
 inputs:
   goal:
-    description: Path to the goal file (Markdown checklist), relative to the workspace.
-    required: true
+    description: "Path to the goal file (Markdown checklist), relative to the workspace. Empty: the action finds the plan like a goal-less `nightlane verify` (PLAN.md, TODO.md, … in the root or docs/)."
+    required: false
+    default: ''
   repo:
     description: The git repo to audit. Default is the repo that holds the goal file.
     required: false

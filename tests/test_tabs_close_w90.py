@@ -62,7 +62,7 @@ class Close(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def run_cli(self, *argv, answer=None):
+    def run_cli(self, *argv, answer=None, tty=True):
         out = io.StringIO()
         asked = []
 
@@ -71,7 +71,9 @@ class Close(unittest.TestCase):
             if answer is None:
                 raise AssertionError('asked unexpectedly: ' + prompt)
             return answer
-        with mock.patch('builtins.input', fake_input), redirect_stdout(out):
+        stdin = mock.Mock(isatty=lambda: tty)
+        with mock.patch('builtins.input', fake_input), mock.patch.object(tabs.sys, 'stdin', stdin), \
+                redirect_stdout(out):
             code = tabs.cli(['close'] + list(argv), state_dir=self.sd)
         return code, out.getvalue(), asked
 
@@ -109,6 +111,14 @@ class Close(unittest.TestCase):
             self.assertNotIn('UUID-RUN8', c)
             self.assertFalse(c[0] == 'ok' and 'workspace' in c[1:2], c)
         self.assertIn(('close_tab', 'S-FIN5', 'workspace:5'), FakeBackend.calls)
+
+    def test_no_terminal_never_waits_and_closes_nothing(self):
+        # s5: a scripted call hung on the y/N prompt; with no tty it lists, points at --yes and returns
+        code, out, asked = self.run_cli(tty=False)
+        self.assertEqual((code, asked, FakeBackend.calls), (0, [], []))
+        self.assertIn('nightlane tabs close --yes', out)
+        code, out, asked = self.run_cli('--yes', tty=False)
+        self.assertEqual(sorted(self.closed()), CAN)
 
     def test_nothing_to_close_does_not_ask(self):
         for s in CAN:

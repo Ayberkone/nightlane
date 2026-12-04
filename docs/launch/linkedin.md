@@ -29,6 +29,8 @@ My own use so far: 80 lanes, 458 cycles, 105.9 hours unattended. The failures I 
 
 With autonomous agents, the hard part isn't intelligence. It's accountability.
 
+Try nightlane verify on your agent's last run and tell me what it caught, or what it got wrong.
+
 Python 3.9+, no dependencies, MIT licensed. Link in the first comment.
 
 #AI #ClaudeCode #DeveloperTools #OpenSource #AIAgents
@@ -48,9 +50,11 @@ Bu küçük bir test reposuydu ama sorunu tek satırda anlatıyor. Ben de nightl
 
 Claude Code'u gece sizin yerinize de çalıştırabiliyor, her döngüde tek küçük görev. Testi geçmeyen bir işaret reddediliyor ve ajana geri gidiyor.
 
-Şimdiye kadarki kendi kullanımım: 80 hat, 458 döngü, 105.9 saat gözetimsiz çalışma. Saydığım arızalar yapay zekadan değildi: 38 kez devam komutu terminale hiç ulaşmadı (23'ü kendi kendine toparlandı), laptop 26 kez uykuya geçti. Hiç kullanım limitine takılmadım.
+Kendi kullanımım: 80 hat, 458 döngü, 105.9 saat gözetimsiz çalışma. Saydığım arızalar yapay zekadan değildi: 38 kez devam komutu terminale hiç ulaşmadı (23'ü kendi kendine toparlandı), laptop 26 kez uykuya geçti. Hiç kullanım limitine takılmadım.
 
 Otonom ajanlarda zor olan zeka değil, hesap verebilirlik.
+
+nightlane verify'ı ajanınızın son işinde deneyin; neyi yakaladı, nerede yanıldı, yazın.
 
 Python 3.9+, bağımlılık yok, MIT lisanslı. Link ilk yorumda.
 

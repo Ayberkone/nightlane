@@ -3,7 +3,7 @@
 `action.yml` at the repo root runs `python3 -m nightlane.gha` from the checked-out action (no install step).
 Inputs come in as `AP_*` environment variables (mapped in the action, never interpolated into the shell):
 
-    AP_GOAL              the goal file (required)
+    AP_GOAL              the goal file; empty: found like a goal-less `nightlane verify` (easy-verify U4)
     AP_REPO              the repo to audit (default: the repo that holds the goal file)
     AP_RUN_VERIFY        'true' re-runs each ticked unit's `verify:` command on this checkout (default false)
     AP_FAIL_ON_CLAIMED   'true' (default) fails the step when any tick is only claimed
@@ -73,8 +73,6 @@ def main(env=None, out=sys.stdout):
     env = os.environ if env is None else env
     goal = env.get('AP_GOAL', '').strip()
     try:
-        if not goal:
-            raise ValueError('the `goal` input is required (a path to the goal file, e.g. docs/GOAL.md)')
         run_v = _bool(env, 'AP_RUN_VERIFY', False)
         fail = _bool(env, 'AP_FAIL_ON_CLAIMED', True)
         at_c = _bool(env, 'AP_AT_COMMIT', False)
@@ -91,10 +89,25 @@ def main(env=None, out=sys.stdout):
         print(f'::error title=nightlane verify::{_esc_data(e)}', file=out)
         return 2
     ws = env.get('GITHUB_WORKSPACE') or os.getcwd()
-    goal_path = goal if os.path.isabs(goal) else os.path.join(ws, goal)
     repo = env.get('AP_REPO', '').strip() or None
     if repo and not os.path.isabs(repo):
         repo = os.path.join(ws, repo)
+    if goal:
+        goal_path = goal if os.path.isabs(goal) else os.path.join(ws, goal)
+    else:  # easy-verify U4: an empty `goal:` finds the plan the way `nightlane verify` does with no argument
+        from nightlane import i18n
+        root = verify._search_root(repo or ws)
+        found = verify.find_plans(root)
+        if len(found) != 1:
+            if found:
+                names = ', '.join(os.path.relpath(f, root) for f in found[:3]) + (' …' if len(found) > 3 else '')
+                why = i18n.t('gha.found_several', n=len(found), names=names)
+            else:
+                why = verify.no_plan_line(root)
+            print(f'::error title=nightlane verify::{_esc_data(why)}', file=out)
+            return 2
+        goal_path = found[0]
+        print(i18n.t('gha.found_one', path=os.path.relpath(goal_path, root)), file=out)  # U6: no CLI advice in CI
     res = verify.audit(goal_path, repo, run_v, timeout, at_commit=at_c, unit_age=u_age)
     md = verify.render_markdown(res)
     tmp = env.get('RUNNER_TEMP') or tempfile.gettempdir()
@@ -120,6 +133,8 @@ def main(env=None, out=sys.stdout):
         for k, v in outputs.items():
             write_output(env['GITHUB_OUTPUT'], k, v)
     rel = os.path.relpath(res['goal'], os.path.abspath(ws))
+    if rel.startswith('..'):  # U6: a found plan is a real path; the workspace may sit behind a symlink (/var → /private/var)
+        rel = os.path.relpath(os.path.realpath(res['goal']), os.path.realpath(ws))
     if rel.startswith('..'):
         rel = res['goal']
     if res.get('shallow'):

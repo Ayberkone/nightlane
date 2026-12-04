@@ -268,7 +268,9 @@ def now_card(model, l, at):
     if state == 'stalled':
         words += f' · {LK("dash.v3.stalled_for")} {rel(l.get("last_activity") or at, at, "dur")}'
     if l.get('long_turn'):  # fix-long-turn U2
-        words += f' · <span class="why">{LK("lane.long_turn", min=l["long_turn"]["min"])}</span>'
+        from nightlane.dashboard_data import long_turn_words
+        lt = l['long_turn']  # fix-long-turn-tests U2: `running tests for N min` while its tests still use CPU
+        words += f' · <span class="why">{L(long_turn_words(lt, "tr"), long_turn_words(lt, "en"))}</span>'
     elif state in ('needs-you', 'blocked', 'quarantined', 'limit') and l.get('reason'):
         words += f' · <span class="why">{ESC(str(l["reason"])[:200])}</span>'
     watch = copy_cmd(l['bg_watch'], LK('dash.v3.bg_watch')) if l.get('bg_watch') else ''  # fix-claude-bg U4

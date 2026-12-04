@@ -146,6 +146,10 @@ STRINGS = {
                             '(deploy or CI poll)',
         'sup.long_turn_busy': 'the screen shows it still working',
         'lane.long_turn': 'stuck in one reply · {min} min',
+        # fix-long-turn-tests U2: a long reply whose command (tests, a build) still uses CPU is not stuck
+        'lane.running_tests': 'running tests for {min} min',
+        'lane.running_cmd': 'running {cmd} for {min} min',
+        'sup.long_turn_cmd': '{cmd} in it has kept using CPU past the {cap} min cap, so it may be hung',
         'lane.bg_watch': 'watch: {cmd}  (this cycle is the Claude Code background session {sid})',
         'report.r_needs_stuck': 'needs you: stuck in one reply · {min} min (look at the tab, or press Esc there)',
         'sup.resume_failed': '{name}: cycle {cycle} did not resume after {n} tries.',
@@ -474,6 +478,7 @@ STRINGS = {
         'tabs.close_ask': 'Close these {n} tabs? [y/N] ',
         'tabs.close_nothing': 'Nothing to close: no tab is marked "can close".',
         'tabs.close_none_closed': 'Nothing was closed.',
+        'tabs.close_no_tty': 'Nothing was closed: no terminal to answer y/N in. To close them from a script: nightlane tabs close --yes',
         'tabs.closed': 'closed {tab}',
         'tabs.close_failed': 'could not close {tab} (cmux refused); close it in cmux',
         'tabs.close_refused': 'not closing {name}: it is a {role} tab ({action}); only "can close" tabs close here',
@@ -626,6 +631,10 @@ STRINGS = {
                             '(deploy ya da CI bekleme)',
         'sup.long_turn_busy': 'ekran hâlâ çalıştığını gösteriyor',
         'lane.long_turn': 'tek bir yanıtta takılı · {min} dk',
+        # fix-long-turn-tests U2
+        'lane.running_tests': '{min} dakikadır testler çalışıyor',
+        'lane.running_cmd': '{min} dakikadır {cmd} çalışıyor',
+        'sup.long_turn_cmd': 'içindeki {cmd} {cap} dakikalık sınırı geçti ve hâlâ CPU kullanıyor; takılmış olabilir',
         'lane.bg_watch': 'izle: {cmd}  (bu döngü, Claude Code arka plan oturumu {sid})',
         'report.r_needs_stuck': 'sana ihtiyaç var: tek bir yanıtta takılı · {min} dk (sekmeye bak ya da orada Esc tuşuna bas)',
         'sup.resume_failed': '{name}: döngü {cycle} {n} denemede devam etmedi.',
@@ -953,6 +962,7 @@ STRINGS = {
         'tabs.close_ask': 'Bu {n} sekme kapatılsın mı? [y/N] ',
         'tabs.close_nothing': 'Kapatılacak bir şey yok: "can close" işaretli sekme yok.',
         'tabs.close_none_closed': 'Hiçbir şey kapatılmadı.',
+        'tabs.close_no_tty': 'Hiçbir şey kapatılmadı: y/N yanıtlanacak bir terminal yok. Betikten kapatmak için: nightlane tabs close --yes',
         'tabs.closed': '{tab} kapatıldı',
         'tabs.close_failed': '{tab} kapatılamadı (cmux kabul etmedi); cmux içinde kapatın',
         'tabs.close_refused': '{name} kapatılmıyor: bu bir {role} sekmesi ({action}); burada yalnız "can close" sekmeler kapanır',
@@ -1200,4 +1210,45 @@ STRINGS['en'].update({  # fix-land-queue U3 (W142)
 STRINGS['tr'].update({  # fix-land-queue U3 (W142)
     'sup.doctor_dead_chain': '{tab} sekmesinden sonra sıraya alınan zincir hiç başlayamaz: {why}',
     'sup.doctor_dead_chain_fix': 'gözcü bir sonraki turda onu siler; ya da şimdi sil: {cmd}',
+})
+
+# easy-verify U1: `nightlane verify` with no goal argument finds the plan itself (i18n.py takes added lines only)
+STRINGS['en'].update({
+    'verify.found_one': 'checking {path} (found it; pass a file to choose another)',
+    'verify.found_many': 'checking {n} goal files in {folder} (found them; pass a file to choose another)',
+    'verify.found_none': 'nightlane verify: no plan found in {where} (looked for {names} in the root and the docs folder); '
+                         'run nightlane verify <file.md>',
+})
+STRINGS['tr'].update({
+    'verify.found_one': '{path} kontrol ediliyor (bulundu; başka bir dosya için onu ver)',
+    'verify.found_many': '{folder} içinde {n} hedef dosyası kontrol ediliyor (bulundu; başka bir dosya için onu ver)',
+    'verify.found_none': 'nightlane verify: {where} içinde plan bulunamadı (kökte ve docs klasöründe {names} arandı); '
+                         'nightlane verify <file.md> çalıştır',
+})
+
+# easy-verify U4: `nightlane init --action` writes the GitHub Action workflow (i18n.py takes added lines only)
+STRINGS['en'].update({
+    'init.action_wrote': 'wrote {path} (it checks {goal} on every push and pull request)',
+    'init.action_wrote_nogoal': 'wrote {path} (no plan found yet: the action looks for PLAN.md, TODO.md and the '
+                                'like on every push and pull request)',
+    'init.action_several': 'note: {n} goal files here; it checks {goal} (change `goal:` in the file to pick another)',
+    'init.action_exists': '{path} already exists; nothing changed (delete it first to write a fresh one)',
+    'init.action_dry': 'dry run, nothing written: nightlane init --action would write {path}:',
+    'init.action_next': 'next: commit it',
+    'init.action_nogit': 'note: {root} is not a git repository yet; first: git init && git add -A && git commit -m start',
+    'gha.found_several': '{n} goal files found ({names}): set `goal:` to one of them',
+    'gha.found_one': 'checking {path} (found it; set `goal:` in the workflow to choose another)',
+})
+STRINGS['tr'].update({
+    'init.action_wrote': '{path} yazıldı (her push ve pull request\'te {goal} dosyasını kontrol eder)',
+    'init.action_wrote_nogoal': '{path} yazıldı (henüz plan yok: action her push ve pull request\'te PLAN.md, '
+                                'TODO.md gibi dosyaları arar)',
+    'init.action_several': 'not: burada {n} hedef dosyası var; {goal} kontrol edilir (başkası için dosyadaki '
+                           '`goal:` satırını değiştir)',
+    'init.action_exists': '{path} zaten var; hiçbir şey değişmedi (yenisini yazmak için önce onu sil)',
+    'init.action_dry': 'deneme, hiçbir şey yazılmadı: nightlane init --action {path} dosyasını şöyle yazardı:',
+    'init.action_next': 'sonra: commit et',
+    'init.action_nogit': 'not: {root} henüz bir git deposu değil; önce: git init && git add -A && git commit -m start',
+    'gha.found_several': '{n} hedef dosyası bulundu ({names}): `goal:` girdisini bunlardan birine ayarla',
+    'gha.found_one': '{path} kontrol ediliyor (bulundu; başka bir dosya için iş akışındaki `goal:` girdisini ayarla)',
 })

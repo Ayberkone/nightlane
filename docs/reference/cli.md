@@ -70,9 +70,13 @@ nightlane run <goal.md> [--for 8h | --until HH:MM] [--max-cycles N] [--max-agent
 ## Verify
 
 ```sh
-nightlane verify <goal.md>... [--repo DIR] [--json | --markdown] [--run-verify [--at-commit]] [--unit-age]
+nightlane verify [<goal.md>...] [--repo DIR] [--json | --markdown] [--run-verify [--at-commit]] [--unit-age]
                  [--timeout SECONDS] [--strict]
 ```
+
+**No file needed.** `nightlane verify` on its own finds the plan in the repo (the one you are in, or `--repo`): in the root, then in `docs/`, it looks for `.claude/plans/active/NIGHTLANE-*.md` (all of them, as if you named each), then `PLAN.md`, `TODO.md`, `TASKS.md`, `ROADMAP.md` (any case), then any `*plan*.md` with at least one checkbox. The first line says which it took: `checking PLAN.md (found it; pass a file to choose another)` (on stderr with `--json` / `--markdown`, so their output stays clean). Nothing found: one line naming what it looked for and `nightlane verify <file.md>`, exit 2. To run the same check in CI on every push and pull request, `nightlane init --action` writes `.github/workflows/nightlane-verify.yml` with that plan as its `goal:` (nothing else; an existing file is never overwritten, exit 1); see [GitHub Action](github-action.md).
+
+**Plain checklists.** A ticked item with no `U<n>` id and no sha (`- [x] Add a --json flag`) is matched by its text: when exactly one commit after the plan's first commit has the same subject, after ignoring case, backticks, a conventional-commit `type(scope):` prefix (`feat`, `fix`, `docs`, `chore`, `refactor`, `test`, … ; never `Revert:` or `WIP:`, which stay part of the subject), surrounding punctuation and a trailing period, the tick is VERIFIED (`matched by commit subject`). Anything weaker never proves it: a subject that contains the text or is contained in it (12+ characters) shows as `maybe: <sha> <subject>`, and two commits with that subject say `2 commits have this subject: …`; both stay CLAIMED. When a claimed tick has no commit at all, one line after the rows says what would prove it: `To prove a tick: put its commit on the line (done: <sha>) or commit with the item's text as the subject.` The next step then names the item, not an id: `nightlane accept PLAN.md "Add a --json flag" --sha <sha>`. `accept` and `reject` take an item's text, or a unique prefix of it, wherever they take a unit id.
 
 The standalone proof auditor. It needs only a git repo and a goal file in the [goal-file format](goal-file.md), so it works on lanes nightlane didn't run. The repo defaults to the one that holds the goal file, else the current directory.
 
@@ -98,7 +102,7 @@ Flags (shown as `! suspicious:`, they don't change the status, so a flagged tick
 - Exit codes: `0` every tick is proven, `1` at least one tick is only claimed (with `--strict`: or flagged suspicious; a line on stderr says how many), `2` usage error, unreadable goal file or not a git repo. Without `--strict` a flagged tick keeps exit `0`, so existing CI keeps passing; the headline still says `N suspicious — see the flags below`.
 - `--markdown` prints a VERIFIED/CLAIMED table for a CI job summary or a PR comment. The [GitHub Action](github-action.md) uses it.
 - A shallow clone (`git clone --depth 1`, or `actions/checkout`'s default) makes older shas look unknown. verify warns about it, and `--json` has `shallow: true`.
-- `--json` prints `{goal, repo, goal_added, shallow, units: [{id, title, sha, sha_from, status, reason, flags, commit, verify, verify_result, unit_added}], summary}`. `verify_result.at` is the commit a `--at-commit` run used; `summary` has `verify_at_commit`, `unit_age` and `unit_dated`.
+- `--json` prints `{goal, repo, goal_added, shallow, units: [{id, title, sha, sha_from, status, reason, flags, commit, verify, verify_result, unit_added, match, maybe}], summary}`. `match` says how the tick found its commit: `"sha"` (on the line, in any notation), `"id-subject"` (a commit subject starting with the unit's id), `"text"` (a commit subject equal to a plain item's text), or `null` (nothing matched). `maybe` lists near matches for a plain item that nothing proved (`[{sha, subject}]`, up to 3). `verify_result.at` is the commit a `--at-commit` run used; `summary` has `verify_at_commit`, `unit_age` and `unit_dated`.
 
 ## Settle a claimed unit
 

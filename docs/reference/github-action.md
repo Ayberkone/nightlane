@@ -9,6 +9,20 @@ answers one question on every push or PR: **which ticked units are proven by git
 
 ## Quick start
 
+In your repo, run:
+
+```sh
+nightlane init --action
+git add .github/workflows/nightlane-verify.yml
+git commit -m "Add the nightlane verify workflow"
+```
+
+`nightlane init --action` writes `.github/workflows/nightlane-verify.yml` and nothing else (no hooks, no goal file).
+Its `goal:` is the plan `nightlane verify` finds on its own (`PLAN.md`, `TODO.md`, … in the root or `docs/`); with
+no plan yet it stays empty, and the action then looks for one on every run. It never overwrites a workflow that is
+already there (it says so and exits 1); `--dry-run` prints the file instead. Re-running each item's `verify:`
+command is off; the file has the two commented lines that turn it on. The file it writes is close to this one:
+
 ```yaml
 # .github/workflows/verify.yml
 name: verify
@@ -47,7 +61,7 @@ it), those ticks can't be dated, and the report notes that next to each one.
 
 | Input | Default | Meaning |
 |---|---|---|
-| `goal` | (required) | The goal file, relative to the workspace. Any Markdown checklist works (ids and `done:` optional; see [verify](cli.md#verify)). |
+| `goal` | `''` | The goal file, relative to the workspace. Empty: the plan is found the way a goal-less `nightlane verify` finds it (exactly one, or the step fails with exit 2 and names what it found). Any Markdown checklist works (ids and `done:` optional; see [verify](cli.md#verify)). |
 | `repo` | the repo that holds the goal | The git repo to audit, if it's a different one. |
 | `run-verify` | `'false'` | `'true'` also runs each ticked unit's `verify:` line with bash in the repo root, on this checkout. These are shell commands from the goal file, so turn this on only for goal files you trust. That excludes PRs from forks. |
 | `at-commit` | `'false'` | With `run-verify: 'true'`, run each `verify:` line at the unit's own commit in a temp git worktree, not on this checkout (see [`--at-commit`](cli.md#verify)). Needs `fetch-depth: 0`. `'true'` without `run-verify` is an input error. |

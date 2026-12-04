@@ -9,6 +9,7 @@ import glob
 import json
 import os
 import subprocess
+import sys
 
 from nightlane.backends import cmux_group
 from nightlane.i18n import t
@@ -397,6 +398,9 @@ def close(b, which, names=(), ask=None, dry_run=False, yes=False):
             print(f"  {i}. {(r['title'] or r['surface']):<{w}}  {r['why']}")
         if dry_run:
             print(t('tabs.dry_run'))
+            return 0
+        if not yes and ask is None and not sys.stdin.isatty():  # s5: a script has no one to answer y/N; never wait
+            print(t('tabs.close_no_tty'))
             return 0
         try:
             ans = 'y' if yes else (ask or input)(t('tabs.close_ask', n=len(rows)))

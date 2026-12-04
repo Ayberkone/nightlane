@@ -2438,11 +2438,11 @@ def status_line(st):
 
 
 def long_turn_text(s, st):
-    """fix-long-turn U2: `stuck in one reply · 45 min` while the supervisor marks this lane's current reply as a long
+    """fix-long-turn U2: `stuck in one reply · 45 min` (or `running tests for 45 min`) while the supervisor marks this lane's current reply as a long
     turn (dashboard_data.long_turn); '' otherwise."""
     from nightlane import dashboard_data
     lt = dashboard_data.long_turn(STATE_DIR, s, st, time.time())
-    return t('lane.long_turn', min=lt['min']) if lt else ''
+    return dashboard_data.long_turn_words(lt) if lt else ''  # fix-long-turn-tests U2: or `running tests for N min`
 
 
 def bg_watch(st):

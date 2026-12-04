@@ -222,7 +222,14 @@ class Cli(Repo):
         self.assertEqual(data['units'][0]['status'], 'VERIFIED')
 
     def test_usage_errors(self):
-        self.assertEqual(self.run_cli()[0], 2)
+        empty = os.path.join(self.tmp, 'empty')  # easy-verify U1: no argument finds a plan; nothing to find → 2
+        os.makedirs(empty)
+        here = os.getcwd()
+        os.chdir(empty)
+        try:
+            self.assertEqual(self.run_cli()[0], 2)
+        finally:
+            os.chdir(here)
         self.assertEqual(self.run_cli('--bogus')[0], 2)
         self.assertEqual(self.run_cli(os.path.join(self.tmp, 'missing.md'))[0], 2)
         nogit = os.path.join(self.tmp, 'plain')

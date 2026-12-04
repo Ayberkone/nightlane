@@ -96,7 +96,9 @@ class Base(unittest.TestCase):
             if answer is None:
                 raise AssertionError('asked unexpectedly: ' + prompt)
             return answer
-        with mock.patch('builtins.input', fake_input), redirect_stdout(out):
+        tty = mock.Mock(isatty=lambda: True)  # s5: with no terminal, close never asks
+        with mock.patch('builtins.input', fake_input), mock.patch.object(tabs.sys, 'stdin', tty), \
+                redirect_stdout(out):
             code = tabs.cli(['close'] + list(argv), state_dir=self.sd)
         return code, out.getvalue(), asked
 

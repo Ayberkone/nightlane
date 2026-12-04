@@ -24,27 +24,33 @@ def newest(text):
     return body.split('\n## ', 1)[0]
 
 
+def _has_release(text):
+    return re.search(r'^## v\d', text, re.M) is not None
+
+
 def current(text):
-    """What a lane's CHANGELOG test reads: `## Unreleased` before a cut; after a cut every released section, since a
-    later patch release puts its own section on top of the one that holds the lane's lines."""
+    """What a lane's CHANGELOG test reads: `## Unreleased` before the first cut; once a release exists, every section
+    (Unreleased and released), since a lane's lines may sit under Unreleased or in any release cut since."""
     text = _cut(text)
-    if not released(text):
+    if not _has_release(text):
         return newest(text)
     return text.split('\n## ', 1)[1]
 
 
 def released(text):
-    """True right after a release cut: the newest section is a version, not Unreleased."""
-    text = _cut(text)
-    return not text.split('\n## ', 1)[1].startswith('Unreleased')
+    """True once a release has been cut: a lane's lines may then sit in a version section with their ids stripped,
+    even when newer entries already fill `## Unreleased` above it."""
+    return _has_release(text)
 
 
 def has(text, needle):
     """`needle` is in the newest section; after a cut an id is gone, so `W130: finished …` looks for `Finished …`
     and a bare `W130` is not looked for. After a cut the entry may sit in any released section (a later patch
-    release puts its own section on top), so every section is searched."""
-    if not released(text):
-        return needle in newest(text)
+    release puts its own section on top, and new entries go under Unreleased above it), so every section is searched."""
+    if needle in newest(_cut(text)):
+        return True
+    if not _has_release(text):
+        return False
     section = current(text)
     if BARE_ID.match(needle):
         return True

@@ -1,24 +1,49 @@
 # nightlane
 
-**nightlane checks what any agent did. Wake up to commits, not claims.**
+**nightlane checks what any agent did.** Your coding agent says "done, all tests pass". nightlane reads git and runs
+the tests itself, and tells you which ticks are **proven** and which are only **claimed**.
 
-For developers who let a coding agent (Claude Code, Codex, Gemini CLI, any other) work on their repo while they are away, and want to know afterwards what was really done.
-
-You give the agent a plan as a Markdown checklist. Each item is a **unit** (`- [ ] U2 Add the --json flag`), and the agent **ticks** it when it says it is done (`- [x] U2 … done: <sha>`). Your agent says "done, all tests pass"; nightlane doesn't take its word for it: for every tick it looks for the commit in git and runs that unit's own test (its `verify:` line) itself. A tick that fails is rejected and goes back to the agent; the report separates what **git can prove** from what the agent only **claims**. Python 3.9+, no runtime dependencies.
-
-Try it in a minute, on any branch whatever agent did the work:
+For developers who let Claude Code, Codex, Cursor, Gemini CLI or any other agent work through a plan. The plan is a
+Markdown checklist: each item is a **unit**, and the agent **ticks** it when it says it is done. Python 3.9+, no
+dependencies, MIT licensed.
 
 ```sh
 pipx install nightlane
-nightlane demo                                      # 10 s, no API key: a fake agent's night, one bad tick rejected
-nightlane verify PLAN.md --run-verify --at-commit   # your plan: which ticks git proves; each verify: re-run at its own commit
+nightlane demo              # 10 s, no API key: a fake agent's night, one bad tick caught and rejected
+nightlane verify            # finds your agent's checklist (PLAN.md, TODO.md, …), any branch: is each tick in git?
+nightlane init --action     # optional: the same check on every pull request
 ```
 
-The same check runs in CI as a [GitHub Action](https://github.com/Ayberkone/nightlane/blob/main/docs/reference/github-action.md). Or let nightlane run the agent too: a **lane** is one Claude Code session working through one plan, unattended, in its own `git worktree` and branch, with every tick checked:
+`nightlane init --action` writes a workflow with this [GitHub Action](https://github.com/Ayberkone/nightlane/blob/main/docs/reference/github-action.md) step (no install step in CI):
+
+```yaml
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }
+- uses: Ayberkone/nightlane@v3
+  with: { goal: '' }         # empty: it finds the plan itself; strict: 'true' also fails on suspicious ticks
+```
+
+An agent ticked both units of a small plan and said "done". `nightlane verify` exits 1 and says:
+
+```text
+✗ 1/2 ticks proven by git, 1 only claimed, 1 suspicious
+✓ VERIFIED U1  20428aa feat: U1 add a --dry-run flag  (matched by commit subject)
+    ! suspicious: empty commit (touches no files)
+✗ CLAIMED  U2  (no sha on the line; add `done: <sha>`)
+```
+
+One tick has no commit at all; the other has one, but it is empty. Add `--run-verify --at-commit` and each unit's
+own test (its `verify:` line) runs again at that unit's own commit.
+
+![nightlane demo: three lanes of a fake agent work one night on a toy repo; nightlane rejected one tick whose test failed, the lane fixed it, and the morning shows 7 of 8 units VERIFIED by git, 2 lanes ready to land and 1 question for you](https://raw.githubusercontent.com/Ayberkone/nightlane/main/docs/assets/demo.gif)
+
+**Or let nightlane run the agent too.** A **lane** is one Claude Code session working through one plan, unattended,
+in its own `git worktree` and branch. Every tick is checked as it happens: a tick whose test fails is rejected and
+goes back to the agent.
 
 ```sh
 cd your-project
-nightlane "fix the flaky login test" --for 8h
+nightlane "fix the flaky login test" --for 8h   # plans it, shows the plan, starts on Enter
 # go to sleep
 nightlane report
 ```
@@ -27,21 +52,16 @@ A real morning report (nightlane working on itself, 1 Dec; trimmed):
 
 ```text
 ▶️ NIGHTLANE-wave6-realrepo.md — still running, cycle 5/25
-  ⎇ branch nightlane/wave6-realrepo
   VERIFIED (git): 24 commits · 42 files +2682/-100 · units proven by git: U1, U2, U3 · 401k tokens
-  spend: $5.91
-  tests: no new failures
   ✓ U1 VERIFIED 4890b25 feat: U1 fix the public-safety failure: the CHANGELOG and… · +3/-3, 2 files
       rules: U1 rejected — verify-all: Verify-all has a new failure: test_release_u29.Changelog.test_public_safe
       rules: U1 passed — commit ok, tests ok, kept-tests ok, lint ok, secrets ok, deps ok, verify ok, verify-all ok
   ✓ U2 VERIFIED b9ef81f feat: U2 dependencies in every checkout nightlane makes… · +577/-33, 10 files
-  ✓ U3 VERIFIED 8a7cce0 feat: U3 a tracked settings.local.json is never left… · +353/-7, 4 files
   → Next: U4 — plan quality on real repos
 ```
 
-The agent ticked U1 with a CHANGELOG line that named a private repo; nightlane ran the suite itself, a test caught it, the tick was rejected, and the agent fixed it in the next cycle (4890b25). A tick only counts when its commit is real and the checks pass. Nothing is pushed.
-
-![nightlane demo: three lanes of a fake agent work one night on a toy repo; nightlane rejected one tick whose test failed, the lane fixed it, and the morning shows 7 of 8 units VERIFIED by git, 2 lanes ready to land and 1 question for you](https://raw.githubusercontent.com/Ayberkone/nightlane/main/docs/assets/demo.gif)
+The agent ticked U1 with a CHANGELOG line that named a private repo. nightlane ran the tests itself, one caught it,
+the tick was rejected, and the agent fixed it in the next cycle. Nothing is pushed.
 
 ## 1. Install
 

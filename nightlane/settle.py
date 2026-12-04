@@ -19,6 +19,7 @@ from nightlane import goalfile, verify
 from nightlane.core import commit_size, git_out, repo_root
 
 ACCEPT_USAGE = """usage: nightlane accept <goal.md> U<n> --sha SHA [--repo DIR] [--force]
+       (an item with no id: its text, or a unique prefix of it, in quotes instead of U<n>)
 
 You checked a claimed unit and it is done: tick it and point its `done:` at that commit. Refused (exit 1, file
 unchanged) when git does not have the commit, or when the commit touches only the goal/progress files or no file
@@ -34,6 +35,7 @@ branch (nightlane/…) with no other change, the goal file is committed; otherwi
 exit: 0 accepted · 1 git has no such commit, or a goal/progress-only commit without --force · 2 usage error"""
 
 REJECT_USAGE = """usage: nightlane reject <goal.md> U<n> [--note TEXT]
+       (an item with no id: its text, or a unique prefix of it, in quotes instead of U<n>)
 
 A claimed unit is not done: untick it, drop its `done: <sha>`, and add `- rejected <date>: <note>` under it, so
 the next run does it again. Only that unit's lines change.
@@ -68,9 +70,42 @@ def _write(goal, lines):
         f.write(''.join(lines))
 
 
+def is_uid(key):
+    return bool(re.fullmatch(r'U\d+[a-z]?', key or ''))
+
+
+def _find_item(lines, text):
+    """easy-verify U2: the checkbox line of the item whose text is `text` (normalised like verify's text match), or
+    failing that the one item it is a prefix of. Raises ValueError when none or several are."""
+    want = verify.normalise_subject(text)
+    items = [(i, m.group(3).strip()) for i, ln in enumerate(lines)
+             for m in [goalfile.CHECK_RE.match(ln.rstrip('\r\n'))] if m]
+    keys = [(i, t, verify.normalise_subject(t)) for i, t in items]
+    hits = [k for k in keys if want and k[2] == want] or [k for k in keys if want and k[2].startswith(want)]
+    if not hits:
+        raise ValueError(f'no item starts with "{text}" in the goal file; nothing changed')
+    if len(hits) > 1:
+        names = '; '.join(f'"{verify._short(t, 50)}"' for _, t, _ in hits[:4])
+        raise ValueError(f'{len(hits)} items start with "{text}" ({names}): give more of the text; nothing changed')
+    return hits[0][0]
+
+
+def item_names(lines, start, uid):
+    """(label, arg): how messages name the unit and how a command line passes it. An id names itself; a plain item
+    (easy-verify U2) is "its text" in messages and verify.item_arg's quoted prefix on a command line."""
+    if is_uid(uid):
+        return uid, uid
+    title = goalfile.CHECK_RE.match(lines[start].rstrip('\r\n')).group(3).strip()
+    return f'"{verify._short(title, 60)}"', verify.item_arg(title)
+
+
 def find_unit(lines, uid):
     """(start, end) of the unit's lines: its checkbox line and the lines under it up to the next checkbox or
-    heading. Raises ValueError with a message the owner can act on."""
+    heading. `uid` is a unit id, or (easy-verify U2) an item's text or a unique prefix of it. Raises ValueError
+    with a message the owner can act on."""
+    if not is_uid(uid):
+        start = _find_item(lines, uid)
+        return start, _unit_end(lines, start)
     starts, ids = [], []
     for i, ln in enumerate(lines):
         m = goalfile.CHECK_RE.match(ln.rstrip('\r\n'))
@@ -85,14 +120,17 @@ def find_unit(lines, uid):
         raise ValueError(f'no unit {uid} in the goal file (its units: {known})')
     if len(starts) > 1:
         raise ValueError(f'{uid} appears {len(starts)} times in the goal file; give each unit its own id first')
-    start = starts[0]
+    return starts[0], _unit_end(lines, starts[0])
+
+
+def _unit_end(lines, start):
     end = start + 1
     while end < len(lines):
         body = lines[end].rstrip('\r\n')
         if goalfile.CHECK_RE.match(body) or goalfile.HEAD_RE.match(body):
             break
         end += 1
-    return start, end
+    return end
 
 
 def _load(goal, uid):
@@ -213,6 +251,8 @@ def accept(goal, uid, sha, repo=None, today=None, force=False):
     except ValueError as e:
         print(f'nightlane accept: {e}', file=sys.stderr)
         return 2
+    uid, arg = item_names(lines, start, uid)
+    text_item = not is_uid(arg)
     root, how = verify.repo_source(goal, repo)
     if how == 'cwd':
         print(f'nightlane accept: checking {_tilde(root)}, {verify.CWD_NOTE}', file=sys.stderr)
@@ -232,7 +272,7 @@ def accept(goal, uid, sha, repo=None, today=None, force=False):
     if hollow and not force:
         what = 'is an empty commit' if hollow.startswith('empty') else hollow
         print(f'nightlane accept: {short} ({ci["subject"][:60]}) {what}, so it does not do {uid}; '
-              f'nothing changed. Accept it anyway: nightlane accept {_tilde(os.path.abspath(goal))} {uid} '
+              f'nothing changed. Accept it anyway: nightlane accept {_tilde(os.path.abspath(goal))} {arg} '
               f'--sha {short} --force', file=sys.stderr)
         return 1
     new = list(lines)
@@ -258,7 +298,8 @@ def accept(goal, uid, sha, repo=None, today=None, force=False):
         n = size['files']
         sz = f" (+{size['insertions']}/-{size['deletions']}, {n} file{'' if n == 1 else 's'})"
     rows = verify.audit(goal, root).get('units') or []
-    row = next((r for r in rows if r['id'] == uid), None)
+    title = goalfile.CHECK_RE.match(new[start].rstrip('\r\n')).group(3).strip()[:120]
+    row = next((r for r in rows if (r['title'] == title if text_item else r['id'] == uid)), None)
     others = [r['id'] for r in rows if r['id'] and r['id'] != uid and ci['sha'].startswith((r.get('commit') or {}).get('sha') or '-')]
     vcmd = f'nightlane verify {_tilde(os.path.abspath(goal))}'
     if settled:  # W149: the checks' BLOCKED line is gone, so nothing says this unit needs you any more
@@ -272,7 +313,7 @@ def accept(goal, uid, sha, repo=None, today=None, force=False):
             print(f'    ! suspicious: {f}')
         if others:
             print(f'  note: {short} is also the commit for {", ".join(others)}; check it really does {uid} too.')
-        print(f'  next: check the commit, or pick another: nightlane accept {_tilde(os.path.abspath(goal))} {uid} '
+        print(f'  next: check the commit, or pick another: nightlane accept {_tilde(os.path.abspath(goal))} {arg} '
               f'--sha <sha>')
     elif row and row['status'] == 'VERIFIED':
         print(f'{uid} accepted: its tick now points at {short}{verify.where_text(ci)} {ci["subject"][:80]}{sz}. '
@@ -285,7 +326,7 @@ def accept(goal, uid, sha, repo=None, today=None, force=False):
         print(f'{uid} accepted (its tick now points at {short}), but nightlane verify still says CLAIMED: {why}.')
         for f in flags:
             print(f'    ! suspicious: {f}')
-        print(f'  next: {vcmd}, or pick a newer commit: nightlane accept {_tilde(os.path.abspath(goal))} {uid} '
+        print(f'  next: {vcmd}, or pick a newer commit: nightlane accept {_tilde(os.path.abspath(goal))} {arg} '
               f'--sha <sha>')
     note = commit_goal(goal, uid, short) if changed else None
     if note:
@@ -304,6 +345,7 @@ def reject(goal, uid, note=None, today=None):
     except ValueError as e:
         print(f'nightlane reject: {e}', file=sys.stderr)
         return 2
+    key, (uid, _arg) = uid, item_names(lines, start, uid)
     m = goalfile.CHECK_RE.match(lines[start].rstrip('\r\n'))
     if m.group(2) not in 'xX':
         print(f'nightlane reject: {uid} is not ticked, so there is nothing to reject; nothing changed.',
@@ -332,7 +374,8 @@ def reject(goal, uid, note=None, today=None):
             out.append(body + e)
     _write(goal, lines[:start] + out + lines[end:])
     g = goalfile.parse_goal(goal) or {'units': []}
-    u = next((x for x in g['units'] if x['id'] == uid), {})
+    title = m.group(3).strip()
+    u = next((x for x in g['units'] if (x['title'] == title and not x['id'] if not is_uid(key) else x['id'] == uid)), {})
     what = f'its sha {", ".join(dropped)} dropped, ' if dropped else ''
     print(f'{uid} rejected: unticked, {what}note added: "rejected {today}: {note}".')
     if u.get('ready'):
@@ -382,13 +425,16 @@ def cli(cmd, argv):
               file=sys.stderr)
         return 2
     goal, um = pos[0], re.fullmatch(r'[Uu](\d+)([A-Za-z]?)', pos[1])
-    if not um:
-        print(f'nightlane {cmd}: {pos[1]!r} is not a unit id (like U3)', file=sys.stderr)
+    if um:
+        uid = f'U{um.group(1)}{um.group(2).lower()}'
+    elif pos[1].strip():  # easy-verify U2: a plain checklist item, named by its text (a unique prefix is enough)
+        uid = pos[1].strip()
+    else:
+        print(f'nightlane {cmd}: {pos[1]!r} is not a unit id (like U3) or an item\'s text', file=sys.stderr)
         return 2
-    uid = f'U{um.group(1)}{um.group(2).lower()}'
     if cmd == 'accept':
         if not opts.get('--sha'):
-            print(f'nightlane accept: say which commit does {uid}: --sha <sha>\n\n{usage}', file=sys.stderr)
+            print(f'nightlane accept: say which commit does {uid if um else repr(uid)}: --sha <sha>\n\n{usage}', file=sys.stderr)
             return 2
         return accept(goal, uid, opts['--sha'].strip(), opts.get('--repo'), force=bool(opts.get('--force')))
     return reject(goal, uid, opts.get('--note'))

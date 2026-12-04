@@ -6,7 +6,9 @@ no lane, no state dir. For every ticked unit it asks git whether the claimed `do
     VERIFIED  the sha resolves to a commit in the repo (or in a git repo nested in it, dated by commit time since it
               shares no history with the root) that is not older than the goal file
               (a tick with no sha counts when exactly one commit newer than the goal file has a subject that
-              starts with the unit's id, e.g. `feat: U4 …`; the output says "matched by commit subject")
+              starts with the unit's id, e.g. `feat: U4 …`; the output says "matched by commit subject"; a plain
+              item with no id counts when exactly one such commit's subject IS the item's text, normalised —
+              a subject that only contains it is shown as `maybe: <sha> <subject>` and stays CLAIMED)
     CLAIMED   no sha (or two or more such commits), a sha git doesn't know, a sha that predates the goal file, or (with --run-verify)
               a `verify:` command that fails on the current checkout (or, with --at-commit, at the unit's own commit),
               or (with --unit-age) a sha older than the commit that added that unit's `- [ ] U<n>` line
@@ -41,12 +43,14 @@ ALT_SHA_RE = re.compile(r'(?:\b(?:commit|sha1?|rev|(?:fixed|landed|done|shipped)
                         r'|[(\[`](' + _HEX + r')[)\]`])', re.I)
 GIT_TIMEOUT = 15
 
-USAGE = """usage: nightlane verify <goal.md>... [--repo DIR] [--json | --markdown] [--run-verify [--at-commit]]
+USAGE = """usage: nightlane verify [<goal.md>...] [--repo DIR] [--json | --markdown] [--run-verify [--at-commit]]
                         [--unit-age] [--timeout SECONDS] [--strict]
 
 Audit a goal file against git: each ticked unit is VERIFIED (its `done: <sha>` is a real commit in the repo)
 or CLAIMED (no sha, an unknown sha, or one older than the goal file). Works on any repo, whoever ran the agent.
 Give several goal files to check each one (exit 0 only if every file is proven; --json then prints a list).
+No goal file: it finds the plan in the repo root, then docs/: .claude/plans/active/NIGHTLANE-*.md (all of
+them), PLAN.md, TODO.md, TASKS.md, ROADMAP.md, then any *plan*.md with a checkbox, and says which it checks.
 
   --repo DIR        the git repo to check (default: the repo that holds the goal file, else the current dir)
   --json            machine-readable output
@@ -244,6 +248,46 @@ def subject_match(uid, rows):
         return []
     pat = re.compile(r'^\s*(?:[A-Za-z]+(?:\([^)]*\))?!?:\s*)?' + re.escape(uid) + r'(?![0-9A-Za-z])')
     return [r['sha'] for r in rows or [] if pat.match(r.get('subject') or '')]
+
+
+# easy-verify R1: only these conventional-commit types are stripped before text matching. Any other `Word:` stays
+# part of the subject, so `Revert: Add a --json flag` or `WIP: …` never proves `Add a --json flag` (`revert` and
+# `wip` are left out on purpose: they say the opposite of done).
+CC_TYPES = ('feat', 'feature', 'fix', 'bugfix', 'hotfix', 'docs', 'doc', 'style', 'refactor', 'perf', 'test',
+            'tests', 'build', 'ci', 'chore')
+_PREFIX_RE = re.compile(r'^(?:' + '|'.join(CC_TYPES) + r')(?:\([^)]*\))?!?:\s+', re.I)
+_EDGE = ' \t`*_"\'.,;:!?()[]<>-–—'
+MAYBE_MIN = 12   # easy-verify U2: a subject that only contains the item's text (or the reverse) is a "maybe" from here
+
+
+def normalise_subject(text):
+    """easy-verify U2: an item's text or a commit subject, compared by: no `done:`/`commit <sha>` tag, no backticks,
+    no `type(scope)!:` prefix (a known type only, CC_TYPES), no surrounding punctuation or trailing
+    period, one space, lower case."""
+    t = goalfile.DONE_RE.sub('', text or '')
+    t = ALT_SHA_RE.sub('', t).replace('`', '')
+    t = ' '.join(t.split()).strip(_EDGE)
+    t = _PREFIX_RE.sub('', t)
+    return t.strip(_EDGE).lower()
+
+
+def text_match(title, rows):
+    """easy-verify U2: (exact, maybe) for a plain checklist item. exact = the rows whose normalised subject equals the
+    item's normalised text; maybe = when none does, the rows whose subject contains it or is contained in it, the
+    shorter side at least MAYBE_MIN characters. Only an exact single match proves a tick (never fooled)."""
+    want = normalise_subject(title)
+    if not want:
+        return [], []
+    exact, maybe = [], []
+    for r in rows or []:
+        got = normalise_subject(r.get('subject'))
+        if not got:
+            continue
+        if got == want:
+            exact.append(r)
+        elif min(len(got), len(want)) >= MAYBE_MIN and (want in got or got in want):
+            maybe.append(r)
+    return exact, [] if exact else maybe
 
 
 def commits_after(repo, added, tip='HEAD'):
@@ -467,16 +511,24 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
     newer = added_ts = None
     for u in ticked:
         u['sha_from'] = u['matched'] = u['ambiguous'] = None
+        u['maybe'], u['same_text'] = [], []
         if not u['sha']:
             m = ALT_SHA_RE.search(u['title'])
             if m:
                 u['sha'], u['sha_from'] = (m.group(1) or m.group(2)).lower(), m.group(0).strip()
-        if not u['sha'] and u['id'] and added:   # W18: no sha anywhere on the line; try the commit subjects
+        if not u['sha'] and added:   # W18: no sha anywhere on the line; try the commit subjects
             if newer is None:
                 newer = commits_after(root, added)
                 if landed_sha(lane):  # W145: a landed lane's commits are also the ones under its landing commit
                     seen = {r['sha'] for r in newer}
                     newer = newer + [r for r in commits_after(root, added, landed_sha(lane)) if r['sha'] not in seen]
+            if not u['id']:  # easy-verify U2: a plain checklist item, matched by its text
+                exact, u['maybe'] = text_match(u['title'], newer)
+                if len(exact) == 1:
+                    u['sha'], u['matched'] = exact[0]['sha'], 'text'
+                elif exact:
+                    u['same_text'] = exact
+                continue
             hits = subject_match(u['id'], newer)
             if len(hits) == 1:
                 u['sha'], u['matched'] = hits[0], 'subject'
@@ -498,9 +550,19 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
         name = u['id'] or _short(u['title'])
         row = {'id': u['id'], 'title': u['title'][:120], 'sha': u['sha'][:12] if u['matched'] else u['sha'], 'sha_from': u['sha_from'],
                'status': 'VERIFIED', 'reason': None, 'note': None, 'matched': u['matched'],
-               'flags': [], 'commit': None, 'verify': u['verify'], 'verify_result': None, 'unit_added': None}
+               'flags': [], 'commit': None, 'verify': u['verify'], 'verify_result': None, 'unit_added': None,
+               'maybe': [{'sha': r['sha'][:12], 'subject': r['subject'][:120]} for r in u['maybe'][:3]]}
         ci = infos.get(u['sha']) if u['sha'] else None
-        if not u['sha'] and u['ambiguous']:
+        if not u['sha'] and u['same_text']:
+            shas = ', '.join(r['sha'][:7] for r in u['same_text'][:5])
+            row.update(status='CLAIMED', reason=f'{len(u["same_text"])} commits have this subject: {shas} '
+                                                '(ambiguous); add `done: <sha>`')
+        elif not u['sha'] and u['maybe']:
+            m0 = u['maybe'][0]
+            more = f' (+{len(u["maybe"]) - 1} more)' if len(u['maybe']) > 1 else ''
+            row.update(status='CLAIMED', reason=f'no sha on the line; maybe: {m0["sha"][:7]} '
+                                                f'{clip(m0["subject"], 60)}{more}')
+        elif not u['sha'] and u['ambiguous']:
             row.update(status='CLAIMED', reason=f'no sha on the line and {u["ambiguous"]} commit subjects start '
                                                 f'with {u["id"]} (ambiguous); add `done: <sha>`')
         elif not u['sha']:
@@ -570,6 +632,9 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
                 why = timed_out(res) if res['timeout'] else f'exit {res["rc"]}'
                 row.update(status='CLAIMED', reason=f'verify command failed ({why})')
         row['suspicious'] = bool(row['flags'])
+        # easy-verify U3: how the tick found its commit, for --json readers
+        row['match'] = ({'text': 'text', 'subject': 'id-subject'}.get(u['matched']) if u['matched']
+                        else 'sha' if u['sha'] else None)
         rows.append(row)
 
     verified = [r for r in rows if r['status'] == 'VERIFIED']
@@ -634,6 +699,16 @@ def _run_hint(g, res):
     return run.run_hint(g, res.get('repo'))
 
 
+def item_arg(title, n=40):
+    """easy-verify U2: a plain item's text as accept/reject take it: a word-boundary prefix of at most n chars
+    (a unique prefix is enough), in double quotes when that is safe for the shell, else shell-quoted."""
+    t = ' '.join(ALT_SHA_RE.sub('', goalfile.DONE_RE.sub('', title)).replace('`', '').split()).strip(_EDGE) or title
+    if len(t) > n:
+        cut = t[:n]
+        t = (cut[:cut.rfind(' ')] if ' ' in cut else cut).rstrip(' ,;:-')
+    return f'"{t}"' if re.fullmatch(r'[\w .,:;/+=@%^~#-]*', t) else shlex.quote(t)
+
+
 def headline(res):
     """W9: the first line answers "is it proven, and what now"."""
     s, g = res['summary'], short_arg(res['goal'])
@@ -645,15 +720,43 @@ def headline(res):
     proven = f'{s["verified"]}/{s["ticked"]} ticks proven by git'
     sus = s.get('suspicious', 0)
     if s['claimed']:
-        u = next((r['id'] for r in res['units'] if r['status'] != 'VERIFIED' and r['id']), 'U<n>')
+        claimed = [r for r in res['units'] if r['status'] != 'VERIFIED']
+        r0 = next((r for r in claimed if r['id']), None)
+        sha = '<sha>'
+        if r0:
+            u = r0['id']
+        elif any(r['id'] for r in res['units']):
+            u = 'U<n>'
+        else:  # easy-verify U2: a plain checklist has no ids, so name the item by its text, never `U<n>`
+            r0 = claimed[0]
+            u = item_arg(r0['title'])
+            if r0.get('maybe'):
+                sha = r0['maybe'][0]['sha'][:7]
         return (f'✗ {proven}, {s["claimed"]} only claimed' + (f', {sus} suspicious' if sus else '')
-                + f' — next: check {u}, then nightlane accept {g} {u} --sha <sha>, or nightlane reject {g} {u}')
+                + f' — next: check {u}, then nightlane accept {g} {u} --sha {sha}, or nightlane reject {g} {u}')
     if sus:  # fix-verify-flags U1: a flagged tick is never a clean pass, so no ✓ and no "every unit is done"
         line = f'! {s["verified"]}/{s["ticked"]} ticks found in git, {sus} suspicious — see the flags below'
         return line + (f'; {plural(s["open"], "unit")} still open — next: {_run_hint(g, res)}' if s['open'] else '')
     if s['open']:
         return f'✓ {proven}; {plural(s["open"], "unit")} still open — next: {_run_hint(g, res)}'
     return f'✓ {proven}; every unit is done'
+
+
+def prove_hint(res, md=False):
+    """easy-verify U3: one sentence per run on what would prove a tick that has no commit at all, or None. md: the
+    commands in backticks (a bare `<sha>` is an HTML tag to GitHub and would vanish)."""
+    q = (lambda t: f'`{t}`') if md else (lambda t: t)
+    bare = [r for r in res['units'] if r['status'] != 'VERIFIED' and not r['sha']]
+    if not bare:
+        return None
+    head = f'To prove a tick: put its commit on the line ({q("done: <sha>")}) or '
+    ids = [r['id'] for r in bare if r['id']]
+    if len(ids) == len(bare):
+        return head + f'start the commit subject with its id ({q(f"feat: {ids[0]} …")}).'
+    if ids:
+        return head + (f'commit with the item\'s text as the subject (for a unit with an id, start the subject with '
+                       f'the id: {q(f"feat: {ids[0]} …")}).')
+    return head + 'commit with the item\'s text as the subject.'
 
 
 def render(res):
@@ -699,6 +802,9 @@ def render(res):
             out.append('    no `verify:` line, so nothing was run for this unit')
     if not res['units']:
         out.append('(no ticked units)')
+    hint = prove_hint(res)
+    if hint:
+        out += ['', hint]
     if s.get('undated'):
         out.append('')
         out.append(f'note: {plural(s["undated"], "tick")} {"was" if s["undated"] == 1 else "were"} already in the goal file when it was first committed, so '
@@ -769,6 +875,9 @@ def render_markdown(res, heading='nightlane verify'):
             out.append(f'| {mark} | {_md(name)} | {r["status"]} | {commit} | {_md("; ".join(notes))} |')
     else:
         out.append('_No ticked units._')
+    hint = prove_hint(res, md=True)
+    if hint:
+        out += ['', _md(hint)]
     alt = sum(bool(r.get('sha_from')) for r in res['units'])
     if alt:
         out += ['', f'{plural(alt, "sha")} read from another notation (e.g. `commit <sha>`); '
@@ -784,11 +893,82 @@ def render_markdown(res, heading='nightlane verify'):
     return '\n'.join(out)
 
 
+PLAN_NAMES = ('PLAN.md', 'TODO.md', 'TASKS.md', 'ROADMAP.md')
+ACTIVE_DIR = os.path.join('.claude', 'plans', 'active')
+_BOX_RE = re.compile(r'^\s*[-*+]\s+\[[ xX]\]\s', re.M)
+
+
+def _listdir(path):
+    try:
+        return sorted(os.listdir(path))
+    except OSError:
+        return []
+
+
+def _has_box(path):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            return bool(_BOX_RE.search(f.read(1 << 20)))
+    except OSError:
+        return False
+
+
+def find_plans(root):
+    """easy-verify U1: the plan(s) `nightlane verify` checks when no goal file is given. Each kind is looked for in
+    the root, then in docs/: every .claude/plans/active/NIGHTLANE-*.md (not -PROGRESS.md), then PLAN.md, TODO.md,
+    TASKS.md, ROADMAP.md (any case), then any *plan*.md with at least one checkbox. [] when none is there."""
+    dirs = [root, os.path.join(root, 'docs')]
+    for d in dirs:
+        active = os.path.join(d, ACTIVE_DIR)
+        hits = [os.path.join(active, n) for n in _listdir(active)
+                if n.startswith('NIGHTLANE-') and n.endswith('.md') and not n.endswith('-PROGRESS.md')
+                and os.path.isfile(os.path.join(active, n))]
+        if hits:
+            return hits
+    for name in PLAN_NAMES:
+        for d in dirs:
+            for n in _listdir(d):
+                if n.lower() == name.lower() and os.path.isfile(os.path.join(d, n)):
+                    return [os.path.join(d, n)]
+    for d in dirs:
+        for n in _listdir(d):
+            low = n.lower()
+            if 'plan' in low and low.endswith('.md') and os.path.isfile(os.path.join(d, n)) \
+                    and _has_box(os.path.join(d, n)):
+                return [os.path.join(d, n)]
+    return []
+
+
+def _found_line(root, found):
+    from nightlane import i18n
+
+    def rel(p):  # as it sits in the repo: `PLAN.md`, `docs/ROADMAP.md`, wherever this ran from
+        return os.path.relpath(p, root)
+    if len(found) == 1:
+        return i18n.t('verify.found_one', path=rel(found[0]))
+    return i18n.t('verify.found_many', n=len(found), folder=rel(os.path.dirname(found[0])))
+
+
+def no_plan_line(root):
+    """The one line a goal-less verify (or the Action with an empty `goal:`) says when no plan is found."""
+    from nightlane import i18n
+    names = ', '.join((os.path.join(ACTIVE_DIR, 'NIGHTLANE-*.md'),) + PLAN_NAMES + ('*plan*.md',))
+    home = os.path.expanduser('~')
+    where = '~' + root[len(home):] if home != '/' and root.startswith(home + os.sep) else root
+    return i18n.t('verify.found_none', where=where, names=names)
+
+
+def _search_root(repo):
+    """Where a goal-less `nightlane verify` looks: the repo of --repo or of the current folder, else that folder."""
+    start = repo or os.getcwd()
+    return _git(start, 'rev-parse', '--show-toplevel') or os.path.abspath(start)
+
+
 def cli(argv):
     args = list(argv)
-    if not args or args[0] in ('-h', '--help'):
+    if args and args[0] in ('-h', '--help'):
         print(USAGE)
-        return 0 if args else 2
+        return 0
     goals, repo, as_json, run_v, timeout, as_md = [], None, False, False, VERIFY_TIMEOUT, False
     at_c, u_age, strict = False, False, False
     i = 0
@@ -822,9 +1002,14 @@ def cli(argv):
         elif a not in goals:  # the same file twice is checked once
             goals.append(a)
         i += 1
-    if not goals:
-        print(USAGE, file=sys.stderr)
-        return 2
+    found_line = None
+    if not goals:  # easy-verify U1: no argument → find the plan the way a newcomer would name it
+        root = _search_root(repo)
+        goals = find_plans(root)
+        if not goals:
+            print(no_plan_line(root), file=sys.stderr)
+            return 2
+        found_line = _found_line(root, goals)
     for goal in goals:
         if goal.endswith('-PROGRESS.md'):  # an easy slip: the two files sit side by side
             sib = goal[:-len('-PROGRESS.md')] + '.md'
@@ -839,6 +1024,8 @@ def cli(argv):
               file=sys.stderr)
         return 2
     results = [audit(g, repo, run_v, timeout, at_commit=at_c, unit_age=u_age) for g in goals]
+    if found_line:  # stdout stays pure JSON / Markdown: the line goes to stderr there
+        print(found_line, file=sys.stderr if (as_json or as_md) else sys.stdout)
     if as_json:
         print(json.dumps(results if len(results) > 1 else results[0], indent=2, ensure_ascii=False))
     elif as_md:

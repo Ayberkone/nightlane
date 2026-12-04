@@ -47,6 +47,7 @@ from nightlane.i18n import t  # noqa: E402  (v3 U5b)
 from nightlane import backends  # noqa: E402  (v3 U6 terminal backends)
 from nightlane.backends.tmux import screen_draft  # noqa: E402  (W90: is the prompt empty)
 from nightlane import handoff  # noqa: E402  (W39 the finished lane's hand-off for the manager)
+from nightlane import proctree  # noqa: E402  (fix-long-turn-tests U1: busy commands in a lane's session)
 from nightlane import config  # noqa: E402  (W130 close_finished_tabs)
 from nightlane import __version__ as VERSION  # noqa: E402  (W41 U1: the package version, not a hand-kept tag)
 
@@ -723,6 +724,55 @@ def long_turn_secs():
     return max(1.0, _num('NIGHTLANE_LONG_TURN_MIN', 30)) * 60
 
 
+LONG_TURN_PRIME = 300  # fix-long-turn-tests U1: the process table is first read this long before the limit
+
+
+def long_turn_cap_secs():
+    """fix-long-turn-tests U1: past this (NIGHTLANE_LONG_TURN_CAP_MIN, config `long_turn_cap_min`, minutes, default
+    3× long_turn_min) a long reply is alerted even while a command in it is still busy: a hung test still surfaces."""
+    return max(long_turn_secs(), _num('NIGHTLANE_LONG_TURN_CAP_MIN', 3 * long_turn_secs() / 60) * 60)
+
+
+def lane_roots(s, st, rows):
+    """fix-long-turn-tests U1: the pids the lane's session runs under — a headless runner's pid, a claude-bg session's
+    pid, or the top of the tab's terminal (its tty in the cmux tree) — or [] when none can be found."""
+    pid = st.get('runner_pid')
+    if isinstance(pid, int) and pid > 0:
+        return [pid]
+    b = bk(s)
+    if getattr(b, 'name', None) == 'claude-bg':
+        from nightlane.backends import claude_bg
+        row = claude_bg.find(s, claude_bg.list_sessions(st.get('cwd') or getattr(b, 'cwd', None)))
+        pid = (row or {}).get('pid')
+        return [pid] if isinstance(pid, int) and pid > 0 else []
+    from nightlane import recover as rc
+    mine = next((x for x in rc.tree(b) or () if s in (x.get('id'), x.get('ref'))), None)
+    return proctree.tty_roots(rows, mine['tty']) if mine else []
+
+
+def busy_command(s, st, m, at, table=None):
+    """fix-long-turn-tests U1: the short name of a command the lane's session runs that gained CPU time since the
+    last read ('tests' for a test runner, else e.g. 'make'), or None (nothing busy, or the process table / the
+    lane's pid cannot be read: then the long-turn alert works as before). The last read is kept in
+    mem['long_turn_cpu'] = {'at', 'since', 'cpu': {pid: seconds}, 'cmd'}; reads closer than proctree.MIN_GAP reuse it."""
+    last = m.get('long_turn_cpu') if isinstance(m.get('long_turn_cpu'), dict) else {}
+    if last.get('since') != st.get('cycle_started'):
+        last = {}  # a read from an earlier reply says nothing about this one
+    if isinstance(last.get('at'), (int, float)) and 0 <= at - last['at'] < proctree.MIN_GAP:
+        return last.get('cmd')
+    if not (isinstance(st.get('runner_pid'), int) or getattr(bk(s), 'name', None) in ('cmux', 'claude-bg')):
+        return None  # no way to find the lane's pids: do not read the process table at all
+    rows = (table or proctree.table)()
+    roots = lane_roots(s, st, rows) if rows else []
+    if not roots:
+        m.pop('long_turn_cpu', None)
+        return None
+    row, now = proctree.busy(rows, roots, last.get('cpu') if last else None)
+    cmd = proctree.short_name(row['cmd']) if row else None
+    m['long_turn_cpu'] = {'at': at, 'since': st.get('cycle_started'), 'cpu': now, 'cmd': cmd}
+    return cmd
+
+
 def long_turn(s, st, m, at):
     """fix-long-turn U1: the lane's current reply has run longer than long_turn_secs() and its screen still shows a
     reply running (the working footer, or `Waiting for background work`) → mem['long_turn'] = {'cycle', 'since',
@@ -732,9 +782,12 @@ def long_turn(s, st, m, at):
     mark, key, since = m.get('long_turn'), str(st.get('cycle')), st.get('cycle_started')
     if mark and (mark.get('cycle') != key or mark.get('since') != since):
         m.pop('long_turn')
+        m.pop('long_turn_cpu', None)
         slog(f"LONG TURN over: {os.path.basename(st['goal'])} cycle {mark.get('cycle')}")
         mark = None
     if not isinstance(since, (int, float)) or at - since < long_turn_secs():
+        if isinstance(since, (int, float)) and at - since >= long_turn_secs() - LONG_TURN_PRIME:
+            busy_command(s, st, m, at)  # fix-long-turn-tests U1: a first CPU read, so the limit compares two
         return None
     kind = bk(s).turn_state(s)
     if kind is None:
@@ -744,11 +797,20 @@ def long_turn(s, st, m, at):
             m.pop('long_turn')
             slog(f"LONG TURN over: {os.path.basename(st['goal'])} cycle {key} (the tab shows no reply running)")
         return None
+    cmd = busy_command(s, st, m, at)
+    if cmd:
+        kind = 'tests'  # fix-long-turn-tests U1: a command in the reply is still using CPU — not a stuck reply
     if not mark:
         mark = m['long_turn'] = {'cycle': key, 'since': since, 'kind': kind}
         slog(f"LONG TURN {os.path.basename(st['goal'])} in {s}: cycle {key} has been inside one reply for "
-             f"{int((at - since) // 60)} min ({kind}) — not typed into")
+             f"{int((at - since) // 60)} min ({kind}{' ' + cmd if cmd else ''}) — not typed into")
     mark['kind'] = kind
+    if cmd:
+        mark['cmd'] = cmd
+        if at - since < long_turn_cap_secs():
+            return mark  # running tests / a build: no alert until it goes idle or the hard cap passes
+    else:
+        mark.pop('cmd', None)
     tell_long_turn(s, st, m, mark, at)
     return mark
 
@@ -764,11 +826,31 @@ def tell_long_turn(s, st, m, mark, at):
         return
     mark['told'] = at
     name, mins = os.path.basename(st['goal']), int((at - mark['since']) // 60)
-    screen = t('sup.long_turn_bg' if mark.get('kind') == 'background' else 'sup.long_turn_busy', lang_='en')
+
+    def screen(lang_=None):
+        if mark.get('kind') == 'tests' and mark.get('cmd'):  # fix-long-turn-tests U2: past the hard cap
+            return t('sup.long_turn_cmd', lang_, cmd=mark['cmd'], cap=int(long_turn_cap_secs() // 60))
+        return t('sup.long_turn_bg' if mark.get('kind') == 'background' else 'sup.long_turn_busy', lang_)
     alert(m, f"long:{name}:{mark['cycle']}:{mark['since']}:{int(at)}",
-          t('sup.long_turn', name=name, min=mins,
-            screen=t('sup.long_turn_bg' if mark.get('kind') == 'background' else 'sup.long_turn_busy')),
-          t('sup.long_turn', lang_='en', name=name, min=mins, screen=screen) + f' (tab {s})', st=st)
+          t('sup.long_turn', name=name, min=mins, screen=screen()),
+          t('sup.long_turn', lang_='en', name=name, min=mins, screen=screen('en')) + f' (tab {s})', st=st)
+
+
+def running_lines(mem=None, at=None):
+    """fix-long-turn-tests U2: `supervisor status` lists each lane whose long reply is a command still using CPU:
+    `  running tests for 42 min: NIGHTLANE-x.md (tab S)` — no alert for it until the command goes idle or the cap."""
+    from nightlane import dashboard_data
+    mem = jload(MEM, {}) if mem is None else mem
+    at, out = time.time() if at is None else at, []
+    for s, m in sorted((mem or {}).items()):
+        mark = m.get('long_turn') if isinstance(m, dict) else None
+        if not (isinstance(mark, dict) and mark.get('kind') == 'tests' and mark.get('cmd')):
+            continue
+        st = jload(os.path.join(ap.STATE_DIR, s + '.json'), None)
+        lt = dashboard_data.long_turn(ap.STATE_DIR, s, st, at) if isinstance(st, dict) and st.get('goal') else None
+        if lt and lt.get('cmd'):
+            out.append(f"  {dashboard_data.long_turn_words(lt)}: {os.path.basename(st['goal'])} (tab {s})")
+    return out
 
 
 def act(s, st, m, q, at, hold=None, woke=0):
@@ -796,6 +878,7 @@ def act(s, st, m, q, at, hold=None, woke=0):
     chained = s in q.get('chains', {})
     if status not in ('running', 'stalled'):
         m.pop('long_turn', None)  # fix-long-turn U1: the reply ended with the cycle
+        m.pop('long_turn_cpu', None)
     if status in ('running', 'stalled'):
         quiet = at - last_activity(s, st, woke)
         if at >= ts(st['deadline']):
@@ -2228,7 +2311,7 @@ def running_pid():
 
 def stop_old(pid, wait=10.0):
     """W41 U1: `ensure` stops a supervisor that runs older code than is installed, so a fresh one can start."""
-    slog(f'ensure: supervisor pid {pid} runs older code than is installed; stopping it to start the new code')
+    slog(f'ensure: supervisor pid {pid} runs older code than is installed; stopping it')
     with contextlib.suppress(OSError):
         os.kill(pid, signal.SIGTERM)
     end = time.time() + wait
@@ -2323,10 +2406,15 @@ def ensure():
     if os.environ.get('NIGHTLANE_SUP_NO_DAEMON'):
         return 0
     pid = running_pid()
+    replaced = False
     if pid and pid > 0 and old_code() and may_replace():
         stop_old(pid)
-        pid = running_pid()
-    if pid or not live():
+        pid, replaced = running_pid(), True
+    if pid:
+        return 0
+    if not live():
+        if replaced:  # s5: say so, or the log reads as if a new one started
+            slog('ensure: nothing to watch now; the next lane start or hook starts the new code')
         return 0
     argv, note = runner()
     if note:  # stderr: as a UserPromptSubmit hook, stdout would land in the agent's prompt
@@ -2703,6 +2791,8 @@ def cli(argv):
     for s, chain in (q.get('chains') or {}).items():
         print(chain_line(s, chain))
     for line in kept_lines():
+        print(line)
+    for line in running_lines():  # fix-long-turn-tests U2
         print(line)
     if os.path.exists(LOG):
         with open(LOG) as f:

@@ -317,7 +317,8 @@ def lane_report(s, st, state_dir=None):
     if st.get('status') in LIVE:  # fix-long-turn U2: the supervisor marked the current reply as too long
         from nightlane import dashboard_data
         lt = dashboard_data.long_turn(state_dir or ap.STATE_DIR, s, st, time.time())
-        out['stuck_min'] = lt['min'] if lt else None
+        out['stuck_min'] = lt['min'] if lt and lt.get('alert', True) else None
+        out['busy'] = lt if lt and not lt.get('alert', True) else None  # fix-long-turn-tests U2: tests still running
     one_result(out, s, st, state_dir, rows is not None)  # wave6-decide U4
     return out
 
@@ -447,6 +448,9 @@ def one_result(out, s, st, state_dir, git_ok):
 def outcome_text(r, lang=None):
     w = WORDS.get(lang or default_lang()) or WORDS['en']
     text = w[r['outcome']].format(**r['outcome_args'])
+    if r['outcome'] == 'r_running' and r.get('busy'):  # fix-long-turn-tests U2: `still running · running tests for N min`
+        from nightlane import dashboard_data
+        text += ' · ' + dashboard_data.long_turn_words(r['busy'], 'tr' if w is WORDS.get('tr') else 'en')
     return i18n.singular(text) if w is WORDS['en'] else text
 
 

@@ -277,6 +277,64 @@ def ensure_ignored(root, paths, dry_run=False):
             f.write(sep + '# nightlane init: local files, never committed\n' + ''.join(w + '\n' for w in new))
     return [f'+ .git/info/exclude: {w}' for w in new]
 
+ACTION_FILE = os.path.join('.github', 'workflows', 'nightlane-verify.yml')
+ACTION_USES = 'Ayberkone/nightlane@v3'
+
+ACTION_YML = """\
+# Written by `nightlane init --action`. On every push and pull request it checks which ticked items of the plan
+# are proven by a commit (VERIFIED) and which are only claimed (CLAIMED). Docs: docs/reference/github-action.md
+# in the nightlane repo.
+name: nightlane verify
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # required: a shallow clone hides the older commits, and their ticks look unproven
+      - uses: {uses}
+        with:
+          goal: {goal}  # empty: the action finds the plan itself, like `nightlane verify`
+          # To also re-run each item's `verify:` command at its own commit, uncomment the two lines below
+          # (they stay off for pull requests from forks, whose commands are not trusted):
+          # run-verify: ${{{{ github.event.pull_request.head.repo.fork != true }}}}
+          # at-commit: ${{{{ github.event.pull_request.head.repo.fork != true }}}}
+"""
+
+
+def _yaml_str(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+def init_action(root, dry_run=False):
+    """easy-verify U4: write .github/workflows/nightlane-verify.yml and nothing else. (rc, lines)."""
+    from nightlane import i18n, verify
+    path = os.path.join(root, ACTION_FILE)
+    if os.path.lexists(path):
+        return 1, [i18n.t('init.action_exists', path=ACTION_FILE)]
+    found = verify.find_plans(root)
+    goal = os.path.relpath(found[0], root).replace(os.sep, '/') if found else ''
+    text = ACTION_YML.format(uses=ACTION_USES, goal=_yaml_str(goal))
+    if goal:
+        head = i18n.t('init.action_wrote', path=ACTION_FILE, goal=goal)
+    else:
+        head = i18n.t('init.action_wrote_nogoal', path=ACTION_FILE)
+    lines = [head]
+    if len(found) > 1:
+        lines.append(i18n.t('init.action_several', n=len(found), goal=goal))
+    if dry_run:
+        return 0, [i18n.t('init.action_dry', path=ACTION_FILE), '', text.rstrip('\n')]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    _write(path, text)
+    lines += ['', i18n.t('init.action_next'), f'  git add {ACTION_FILE.replace(os.sep, "/")}',
+              '  git commit -m "Add the nightlane verify workflow"']
+    if not is_git_repo(root):
+        lines.append(i18n.t('init.action_nogit', root=os.path.relpath(root)))
+    return 0, lines
+
 
 def cli(argv):
     from nightlane import core
@@ -302,7 +360,21 @@ def cli(argv):
                    help='do not add permissions.allow rules (nightlane, local git, the test command)')
     p.add_argument('--command', help='how hooks call nightlane (default: the `nightlane` on PATH)')
     p.add_argument('--dry-run', action='store_true', help='print what would change, write nothing')
+    p.add_argument('--action', action='store_true',
+                   help='only write .github/workflows/nightlane-verify.yml: the GitHub Action that runs '
+                        'nightlane verify on every push and pull request (no hooks, no goal file)')
     a = p.parse_args(argv)
+    if a.action:  # easy-verify U4: the workflow goes in the repo root, also when run from a subfolder
+        from nightlane import verify
+        root = os.path.abspath(a.dir)
+        if os.path.isdir(root):
+            root = verify._search_root(root)
+        if not os.path.isdir(root):
+            print(f'no such directory: {root}')
+            return 2
+        rc, lines = init_action(root, a.dry_run)
+        print('\n'.join(lines))
+        return rc
     if a.name is not None and not re.fullmatch(r'[\w.-]+', a.name):
         print(f'--name wants letters, digits, - _ . (got {a.name!r})')
         return 2
