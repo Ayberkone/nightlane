@@ -1,4 +1,4 @@
-"""`nightlane <command>` — one entry point over the lane hook, the supervisor, the report and the dashboard (v3 U4).
+"""`nightlane <command>` — one entry point over the lane hook, the supervisor, the report and the dashboard.
 
 Every command forwards to the module that already implements it, so `nightlane start …` behaves exactly like the
 old `python3 hooks/nightlane.py start …`, and `nightlane supervisor tick` like `hooks/nightlane_supervisor.py tick`.
@@ -13,7 +13,7 @@ HOOKS = ('hook-stop', 'hook-prompt', 'hook-agent', 'hook-bash', 'hook-tool', 'ho
 # called back by the lane's own spawn script; forwarded so a lane started from the console script still works
 INTERNAL = ('current', 'acked', 'stalled', 'gaveup', 'clear-refused', 'type')
 
-# wave6 U1: `nightlane --help` is the seven commands a first-time user needs; `nightlane help all` has the rest.
+# `nightlane --help` is the seven commands a first-time user needs; `nightlane help all` has the rest.
 # HOOKS, INTERNAL and plugin-hook appear in neither (they are wired by `init`, not typed) but still work.
 EVERYDAY = ('demo', 'init', 'plan', 'run', 'status', 'report', 'verify')
 PUBLIC = EVERYDAY + ('do', 'accept', 'reject', 'land', 'doctor', 'notify', 'start', 'stop', 'pause', 'unpause', 'resume', 'headless',
@@ -21,7 +21,7 @@ PUBLIC = EVERYDAY + ('do', 'accept', 'reject', 'land', 'doctor', 'notify', 'star
 DISPATCHED = LANE + ('do', 'accept', 'reject', 'land', 'demo', 'init', 'plan', 'run', 'doctor', 'notify', 'verify', 'mcp', 'headless', 'supervisor',
                      'dashboard', 'statusline', 'tabs', 'go', 'recover', 'remind')
 
-# fix-first-run U8: pointers a pip user can open (they have no docs/ folder)
+# Pointers a pip user can open (they have no docs/ folder)
 DOCS_URL = 'https://github.com/Ayberkone/nightlane/blob/main/'
 
 SHORT_USAGE = f"""usage: nightlane "<task>" [--yes] [--dry-run]    plan the task, show the plan, run it unattended
@@ -143,7 +143,7 @@ settings: NIGHTLANE_* env vars, or ~/.nightlane/config.toml (example: {DOCS_URL}
 env wins
 
 Version {__version__}. Docs: https://github.com/Ayberkone/nightlane#readme"""
-# fix-demo-night U5 (cli.py takes added lines only): the demo is a night of three lanes now, measured at about 10 s
+# The demo is a night of three lanes now, measured at about 10 s
 SHORT_USAGE = SHORT_USAGE.replace('watch a whole night in about 12 s with a fake agent (no API key needed)',
                                   'watch three lanes work a night in about 10 s, fake agent (no API key needed)')
 USAGE = USAGE.replace('demo [--fast] [--no-open] [--keep] [--dir D]\n'
@@ -156,7 +156,7 @@ USAGE = USAGE.replace('demo [--fast] [--no-open] [--keep] [--dir D]\n'
                       '                       a tick the rules gate rejects, then one morning report across the lanes '
                       'and the dashboard\n'
                       '                       (--lanes 1: the single-lane demo, about 14 s)')
-# fix-inbox U1 (W126): `nightlane ask` — a lane's question for the owner, as data (cli.py takes added lines only)
+# `nightlane ask` — a lane's question for the owner, as data
 PUBLIC = PUBLIC + ('ask',)
 DISPATCHED = DISPATCHED + ('ask',)
 USAGE = USAGE.replace('  report [--since 12h]',
@@ -164,7 +164,7 @@ USAGE = USAGE.replace('  report [--since 12h]',
                       '                       a question for the owner, kept in the lane\'s state with its options (2-4,\n'
                       '                       one recommended; none = free text); prints its id; the lane carries on\n'
                       '  report [--since 12h]', 1)
-# fix-inbox U2 (W127): `nightlane answer` (added lines only)
+# `nightlane answer`
 PUBLIC = PUBLIC + ('answer',)
 DISPATCHED = DISPATCHED + ('answer',)
 USAGE = USAGE.replace('  report [--since 12h]',
@@ -172,7 +172,7 @@ USAGE = USAGE.replace('  report [--since 12h]',
                       '                       answer a lane\'s question (q3, or <lane>:U3 / <lane>:ask0): an idle agent has it\n'
                       '                       typed, a busy one gets it next cycle, a finished lane is resumed with it\n'
                       '  report [--since 12h]', 1)
-# fix-inbox U3 (W128): `nightlane suggest` (added lines only)
+# `nightlane suggest`
 PUBLIC = PUBLIC + ('suggest',)
 DISPATCHED = DISPATCHED + ('suggest',)
 USAGE = USAGE.replace('  report [--since 12h]',
@@ -180,7 +180,7 @@ USAGE = USAGE.replace('  report [--since 12h]',
                       '                       the manager\'s proposal, waiting for the owner\'s yes: approve runs its nightlane\n'
                       '                       command, or tells the manager tab "Owner approved: <text>"\n'
                       '  report [--since 12h]', 1)
-# fix-inbox U6: `nightlane inbox` (added lines only)
+# `nightlane inbox`
 PUBLIC = PUBLIC + ('inbox',)
 DISPATCHED = DISPATCHED + ('inbox',)
 USAGE = USAGE.replace('  report [--since 12h]',
@@ -188,7 +188,7 @@ USAGE = USAGE.replace('  report [--since 12h]',
                       '                       served on this Mac only, in the background, and opened in the browser\n'
                       '  report [--since 12h]', 1)
 
-# fix-first-run U9: every word a newcomer meets, one line each (README "## Words" lists the same terms)
+# Every word a newcomer meets, one line each (README "## Words" lists the same terms)
 WORDS = """the words nightlane uses
 
   lane            one agent working through one goal file on its own branch, until done, the deadline or the cycle cap
@@ -209,7 +209,7 @@ more: """ + DOCS_URL + "docs/how-it-works.md"
 HELP_TOPICS = ('all', 'words')
 
 
-# v3 U39: these never had a --help of their own (a lane command checks for a terminal tab first, `supervisor` ran
+# These never had a --help of their own (a lane command checks for a terminal tab first, `supervisor` ran
 # `status`, `dashboard` printed a legacy docstring), so `nightlane <cmd> --help` prints its block of USAGE
 OWN_HELP_MISSING = ('start', 'status', 'stop', 'pause', 'unpause', 'resume', 'supervisor', 'dashboard', 'statusline')
 
@@ -326,16 +326,16 @@ def main(argv=None):
     if cmd == 'remind':
         from nightlane import remind
         return remind.cli(rest)
-    if cmd == 'ask':  # fix-inbox U1
+    if cmd == 'ask':
         from nightlane import ask
         return ask.cli(rest)
-    if cmd == 'answer':  # fix-inbox U2
+    if cmd == 'answer':
         from nightlane import ask
         return ask.answer_cli(rest)
-    if cmd == 'suggest':  # fix-inbox U3
+    if cmd == 'suggest':
         from nightlane import ask
         return ask.suggest_cli(rest)
-    if cmd == 'inbox':  # fix-inbox U6
+    if cmd == 'inbox':
         from nightlane import dashboard_serve
         return dashboard_serve.inbox_cli(rest)
     if cmd == 'headless':
@@ -351,7 +351,7 @@ def main(argv=None):
             print(f'nightlane supervisor error: {e}', file=sys.stderr)
             return 0
     if cmd == 'dashboard':
-        if '--serve' in rest:  # v3 U25: over HTTP, re-rendered per request
+        if '--serve' in rest:  # over HTTP, re-rendered per request
             from nightlane import dashboard_serve
             return dashboard_serve.cli(rest)
         from nightlane import chain_status_page
@@ -370,7 +370,7 @@ def main(argv=None):
 
 
 def unknown(argv):
-    """wave6-oneshot U1: a word that is no command is a typo far more often than a task, so it never runs; the
+    """A word that is no command is a typo far more often than a task, so it never runs; the
     closest command and the task form are both one copy-paste away."""
     cmd = argv[0]
     close = difflib.get_close_matches(cmd, DISPATCHED + ('help',), n=1, cutoff=0.6)

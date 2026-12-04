@@ -1,4 +1,4 @@
-"""U3: hook-notify (attention), hook-stopfail (limit / blocked), reset-time parsing, clearing on the next move."""
+"""Hook-notify (attention), hook-stopfail (limit / blocked), reset-time parsing, clearing on the next move."""
 import datetime as dt, importlib.util, json, os, subprocess, sys, tempfile, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _r, _rj, _w, _wj  # noqa: E402

@@ -1,4 +1,4 @@
-"""U9: goal-file conventions — nightlane/goalfile.py parser, its use by nightlane.py counts and by the supervisor's
+"""Goal-file conventions — nightlane/goalfile.py parser, its use by nightlane.py counts and by the supervisor's
 restart / chain decision (BLOCKED units are not 'open work')."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane

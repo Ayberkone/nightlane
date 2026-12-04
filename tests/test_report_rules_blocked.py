@@ -1,4 +1,4 @@
-"""Manager fix after the wave6-rules merge: a unit nightlane's checks rejected twice is not "waiting on the owner"."""
+"""A unit nightlane's checks rejected twice is not "waiting on the owner"."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first
 import unittest  # noqa: E402

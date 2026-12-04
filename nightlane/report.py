@@ -26,7 +26,7 @@ LIVE = ('running', 'stalled', 'paused')
 HELD = ('blocked', 'quarantined')
 TG_MAX = 3900  # Telegram caps a message at 4096 chars
 
-# v3 U38: the words live in i18n.STRINGS ('report.*'); WORDS stays as the {lang: {word: template}} view of them.
+# The words live in i18n.STRINGS ('report.*'); WORDS stays as the {lang: {word: template}} view of them.
 WORDS = {lg: {k[len('report.'):]: v for k, v in table.items() if k.startswith('report.')}
          for lg, table in i18n.STRINGS.items()}
 ICON = {'goalmissing': '⚠️', 'rulesblocked': '⛔', 'done': '✅', 'owner': '❓', 'budget': '⌛', 'spendcap': '💸', 'weeklycap': '📅', 'stopped': '■', 'noprog': '⚠️', 'doneopen': '⚠️', 'openwork': '↺', 'doneunproven': '⚠️', 'running': '▶️',
@@ -64,7 +64,7 @@ def lane_files(d):
 
 
 def lane_key(st):
-    """W48: a lane is one (worktree, goal file, branch); every state file with the same three is a run of it."""
+    """A lane is one (worktree, goal file, branch); every state file with the same three is a run of it."""
     where = str(st.get('worktree') or st.get('cwd') or st.get('repo') or '')
     goal = str(st.get('goal') or '')
     return (os.path.realpath(where) if where else '', os.path.realpath(goal) if goal else '',
@@ -72,7 +72,7 @@ def lane_key(st):
 
 
 def fold_runs(files):
-    """W48: [(surface, state, mtime)] → [(surface, state, mtime, previous run ids)], one per lane. The newest run
+    """[(surface, state, mtime)] → [(surface, state, mtime, previous run ids)], one per lane. The newest run
     (by start) is the row; a running/held run is never hidden behind an ended one. Older runs fold into it."""
     groups = {}
     for f in files:
@@ -88,7 +88,7 @@ def fold_runs(files):
 
 def verdict(st, g):
     """(key, fmt args) — the one-line outcome of the lane."""
-    status, why = st.get('status'), decide.current_reason(st)  # W149: a settled "needs you" is not said again
+    status, why = st.get('status'), decide.current_reason(st)  # a settled "needs you" is not said again
     if status in LIVE:
         return status if status != 'running' else 'running', {'c': st.get('cycle'), 'm': st.get('max_cycles')}
     if status in HELD:
@@ -98,7 +98,7 @@ def verdict(st, g):
         if not g['owner_questions'] and g.get('rules_blocked'):  # rejected twice by nightlane's checks: not a question
             return 'rulesblocked', {'n': len(g['rules_blocked'])}
         return 'owner', {'n': len(g['owner_questions']) or g['blocked']}
-    if why == 'blocked: needs --allow-push' and g['open']:  # W136: said DONE, but stopped for want of a push
+    if why == 'blocked: needs --allow-push' and g['open']:  # said DONE, but stopped for want of a push
         return 'blocked', {'why': 'needs --allow-push'}
     if why.startswith('model reported DONE'):
         if not g['open']:
@@ -110,9 +110,9 @@ def verdict(st, g):
         return 'stopped', {}
     if why.startswith('no progress'):
         return 'noprog', {}
-    if why.startswith(ap.BUDGET_PREFIX):  # v3 U32: a spend cap, said as such even when every unit is closed
+    if why.startswith(ap.BUDGET_PREFIX):  # a spend cap, said as such even when every unit is closed
         return 'spendcap', {'why': why[len(ap.BUDGET_PREFIX):].lstrip(': ') or '?', 'n': g['open']}
-    if why.startswith(ap.WEEKLY_PREFIX):  # W104: the 7-day window passed the lane's cap
+    if why.startswith(ap.WEEKLY_PREFIX):  # the 7-day window passed the lane's cap
         m = re.search(r'(\d+) % of your week used \(cap (\d+) %\)', why)
         return 'weeklycap', {'used': m.group(1) if m else '?', 'cap': m.group(2) if m else '?', 'n': g['open']}
     if g['open']:
@@ -131,14 +131,14 @@ def tok_sum(t):
 
 
 def proof(st, g, rows):
-    """Which units of this run git proves (W1: one answer for the report, the dashboard and status).
+    """Which units of this run git proves (one answer for the report, the dashboard and status).
 
     rows = commits since the lane's start (None when git can't be read). A unit is proven when its `done: <sha>`
     is one of those commits. Units ticked this run are the last (done - start_units) ticked ones in goal order;
     the ones git does not prove are `unproven` (only claimed)."""
     shas = [r['sha'] for r in rows or []]
     ticked = [u for u in g['units'] if u['done']]
-    # W18: a tick with no `done: <sha>` is proven by exactly one commit of this run whose subject starts with its id
+    # A tick with no `done: <sha>` is proven by exactly one commit of this run whose subject starts with its id
     matched = {}
     for u in ticked:
         if not u['sha'] and u['id']:
@@ -173,7 +173,7 @@ def proof(st, g, rows):
 
 
 def repo_proven(st, claimed, cache=None):
-    """The ticks of `claimed` that `nightlane verify` proves in the lane's own repo (W133: core.lane_repo — the
+    """The ticks of `claimed` that `nightlane verify` proves in the lane's own repo (core.lane_repo — the
     worktree, else the repo it started from or landed into — never the folder the command runs from).
 
     The run-only check (proof) reads just this run's commits in the lane's own folder. It misses work that is
@@ -186,7 +186,7 @@ def repo_proven(st, claimed, cache=None):
         return set()
     cache = {} if cache is None else cache
     root = ap.lane_repo(st, goal)
-    if not root:  # W145: no repo is left (worktree removed after landing): the proof stands as it was at landing
+    if not root:  # no repo is left (worktree removed after landing): the proof stands as it was at landing
         g = goalfile.parse_goal(goal) or goalfile.parse_goal_text('')
         return verify.landed_proven(st, [u['id'] or u['title'][:40] for u in g['units'] if u['done']]) & set(claimed)
     try:
@@ -200,7 +200,7 @@ def repo_proven(st, claimed, cache=None):
     # a proven tick stays proven; ticks still unproven are checked again once the repo has new commits
     if not (isinstance(hit, dict) and (hit.get('head') == head or set(claimed) <= set(hit.get('proven') or ()))):
         try:
-            res = verify.audit(goal, root, st=st)  # W145: the lane's own answer, as status and verify give it
+            res = verify.audit(goal, root, st=st)  # the lane's own answer, as status and verify give it
         except Exception:
             res = {}
         g = goalfile.parse_goal(goal) or goalfile.parse_goal_text('')
@@ -214,7 +214,7 @@ def repo_proven(st, claimed, cache=None):
 
 
 def full_last(path):
-    """W34: the last progress entry's Result and the last **Next:** uncut (goalfile keeps 300 chars of each)."""
+    """The last progress entry's Result and the last **Next:** uncut (goalfile keeps 300 chars of each)."""
     text = goalfile.read_text(path) if path else None
     if not text:
         return None, None
@@ -225,7 +225,7 @@ def full_last(path):
 
 
 def tests_of(s, st, state_dir=None):
-    """W43 U2: (word key, args) for the lane's tests against its start baseline, or None without a baseline."""
+    """(word key, args) for the lane's tests against its start baseline, or None without a baseline."""
     from nightlane import baseline
     if not st.get('baseline'):
         return None
@@ -234,7 +234,7 @@ def tests_of(s, st, state_dir=None):
 
 
 def run_unit_rows(st, pf, rows, proven, in_repo):
-    """v3 U36: one row per unit ticked this run, for the PR body's table and the board (W140: the board passes
+    """One row per unit ticked this run, for the PR body's table and the board (the board passes
     the proof it already has, so a lane is proven once per build).
 
     pf = proof(st, g, rows); proven = pf['proven'] plus the ticks of `in_repo` (repo_proven of pf['unproven'])."""
@@ -264,7 +264,7 @@ def run_unit_rows(st, pf, rows, proven, in_repo):
 
 
 def lane_report(s, st, state_dir=None):
-    st = with_landed_copies(st, state_dir)  # W146: a landed lane whose goal left with its worktree
+    st = with_landed_copies(st, state_dir)  # a landed lane whose goal left with its worktree
     g = goalfile.parse_goal(st.get('goal')) or goalfile.parse_goal_text('')
     p = goalfile.parse_progress(st.get('progress')) or goalfile.parse_progress_text('')
     repo, start = st.get('repo'), st.get('start_sha')
@@ -276,7 +276,7 @@ def lane_report(s, st, state_dir=None):
             rows = diff = None
     pf = proof(st, g, rows)
     ticked, proven, n_ticked, run_ticked, unproven = pf['ticked'], pf['proven'], pf['n_ticked'], pf['run_ticked'], pf['unproven']
-    in_repo = repo_proven(st, unproven)  # W133: a tick git proves in the lane's own repo is not "claimed"
+    in_repo = repo_proven(st, unproven)  # a tick git proves in the lane's own repo is not "claimed"
     if in_repo:
         proven = proven + [u for u in unproven if u in in_repo]
         unproven = [u for u in unproven if u not in in_repo]
@@ -284,11 +284,11 @@ def lane_report(s, st, state_dir=None):
     if key == 'done' and rows is not None and unproven:  # a green tick over a claim git cannot see would be a lie
         key, args = 'doneunproven', {'n': len(unproven)}
     goal_missing = goal_gone(st.get('goal'))
-    if goal_missing:  # W36: with no goal file there are no units to count; "all 0 units closed" would be a lie
+    if goal_missing:  # with no goal file there are no units to count; "all 0 units closed" would be a lie
         key, args = 'goalmissing', {'p': verify.short_path(str(st.get('goal')))}
     questions = [f"{q['id'] or '?'}: {q['question']}" for q in g['owner_questions']] + list(p['asks'])
-    questions, manager_qs = goalfile.split_for_manager(questions, g, p, st.get('goal'))  # W44 U3
-    questions = [goalfile.ask_label(p, q, 'en') for q in questions]  # W44 U4: "(asked 4 times)"; render translates
+    questions, manager_qs = goalfile.split_for_manager(questions, g, p, st.get('goal'))
+    questions = [goalfile.ask_label(p, q, 'en') for q in questions]  # "(asked 4 times)"; render translates
     manager_qs = [goalfile.ask_label(p, q, 'en') for q in manager_qs]
     run_units = run_unit_rows(st, pf, rows, proven, in_repo)
     last = p['entries'][-1] if p['entries'] else {}
@@ -312,21 +312,21 @@ def lane_report(s, st, state_dir=None):
         'questions': questions, 'next': (g['ready'][0] if g['ready'] else None), 'next_text': full_next or p['next'],
         'tests': tests_of(s, st, state_dir),
         'manager_questions': manager_qs,
-        'decided': decide.decided(st.get('progress'), st.get('started')),  # wave6-decide U3
+        'decided': decide.decided(st.get('progress'), st.get('started')),
     }
-    if st.get('status') in LIVE:  # fix-long-turn U2: the supervisor marked the current reply as too long
+    if st.get('status') in LIVE:  # the supervisor marked the current reply as too long
         from nightlane import dashboard_data
         lt = dashboard_data.long_turn(state_dir or ap.STATE_DIR, s, st, time.time())
         out['stuck_min'] = lt['min'] if lt and lt.get('alert', True) else None
-        out['busy'] = lt if lt and not lt.get('alert', True) else None  # fix-long-turn-tests U2: tests still running
-    one_result(out, s, st, state_dir, rows is not None)  # wave6-decide U4
+        out['busy'] = lt if lt and not lt.get('alert', True) else None  # tests still running
+    one_result(out, s, st, state_dir, rows is not None)
     return out
 
 
-# ---------------------------------------------------------------- wave6-decide U4: one result per lane
+# ---------------------------------------------------------------- One result per lane
 UNIT_HEAD_RE = re.compile(r'^\s*((?:U|R)\d+[a-z]?)\b[:\s]')
 FILES_SHOWN = 10
-DOC_LAG_SHOWN = 3  # W108: 'docs?' hint lines before '+N more'
+DOC_LAG_SHOWN = 3  # 'docs?' hint lines before '+N more'
 
 
 def run_events(state_dir, s, started):
@@ -366,7 +366,7 @@ def outcome(r):
     """(key, args) of the verdict line: ready to merge / needs you: <why> / partial: N of M units / still running."""
     c = r['claimed']
     if r.get('status') in LIVE:
-        if r.get('stuck_min') is not None:  # fix-long-turn U2
+        if r.get('stuck_min') is not None:
             return 'r_needs_stuck', {'min': r['stuck_min']}
         return 'r_running', {}
     if r['questions']:
@@ -399,7 +399,7 @@ def throw_cmd(r):
 
 
 def verify_all_tests(rules):
-    """W79 + bug-bash U5: the tests line from nightlane's own Verify-all checks, counted per unit (a retried unit is
+    """The tests line from nightlane's own Verify-all checks, counted per unit (a retried unit is
     one unit), and a unit whose last check passed is not reported as failing. None when no check ran Verify-all."""
     last, ever = {}, set()
     for i, d in enumerate(rules):
@@ -425,17 +425,17 @@ def one_result(out, s, st, state_dir, git_ok):
     """Adds the U4 fields to a lane report: outcome, changed files, rules checks per unit, review, how to try it."""
     ev = run_events(state_dir, s, st.get('started'))
     rules = [str(e.get('detail') or '') for e in ev if e.get('kind') == 'rules']
-    drifts = [str(e.get('detail') or '') for e in ev if e.get('kind') == 'drift']  # W105
+    drifts = [str(e.get('detail') or '') for e in ev if e.get('kind') == 'drift']
     ids = {u['id'] for u in out['claimed']['units'] if u['id']}
     for u in out['claimed']['units']:
         u['rules'] = [d for d in rules + drifts if u['id'] and (UNIT_HEAD_RE.match(d) or [None, None])[1] == u['id']]
     out['rules_other'] = [d for d in rules if not (UNIT_HEAD_RE.match(d) and UNIT_HEAD_RE.match(d)[1] in ids)]
-    if out.get('tests') and out['tests'][0] == 'tests_notrun':  # W79: nightlane's own per-unit Verify-all counts
+    if out.get('tests') and out['tests'][0] == 'tests_notrun':  # nightlane's own per-unit Verify-all counts
         out['tests'] = verify_all_tests(rules) or out['tests']
     reviews = [str(e.get('detail') or '') for e in ev if e.get('kind') == 'review']
     out['review'] = reviews[-1] if reviews else None
     out['files'] = changed_files(out['repo'], out['start_sha']) if git_ok else None
-    out['doc_lag'] = _doc_lag(out['repo'], out['files'])  # W108
+    out['doc_lag'] = _doc_lag(out['repo'], out['files'])
     out['verify_all'] = goal_verify_all(out['goal'])
     out['try_dir'] = out.get('worktree') or out['repo']
     out['outcome'], out['outcome_args'] = outcome(out)
@@ -448,7 +448,7 @@ def one_result(out, s, st, state_dir, git_ok):
 def outcome_text(r, lang=None):
     w = WORDS.get(lang or default_lang()) or WORDS['en']
     text = w[r['outcome']].format(**r['outcome_args'])
-    if r['outcome'] == 'r_running' and r.get('busy'):  # fix-long-turn-tests U2: `still running · running tests for N min`
+    if r['outcome'] == 'r_running' and r.get('busy'):  # `still running · running tests for N min`
         from nightlane import dashboard_data
         text += ' · ' + dashboard_data.long_turn_words(r['busy'], 'tr' if w is WORDS.get('tr') else 'en')
     return i18n.singular(text) if w is WORDS['en'] else text
@@ -458,7 +458,7 @@ OUTCOME_ICON = {'r_ready': '✅', 'r_partial': '◐', 'r_running': '▶️'}
 
 
 def end_line(s, st, lang=None, state_dir=None):
-    """The lane-end notification's first line: '<goal>: ready to merge' (wave6-decide U4)."""
+    """The lane-end notification's first line: '<goal>: ready to merge'."""
     r = lane_report(s, st, state_dir)
     return f"{OUTCOME_ICON.get(r['outcome'], '❓')} {r['goal_name']}: {outcome_text(r, lang)}"
 
@@ -478,7 +478,7 @@ def doc_lag_text(c, docs, w):
 
 
 def doc_lag_lines(r, w, width):
-    """W108: 'docs? app/x.py changed; docs/x.md names it and did not' — a hint, never a verdict."""
+    """'docs? app/x.py changed; docs/x.md names it and did not' — a hint, never a verdict."""
     lag = r.get('doc_lag') or []
     out = []
     for c, docs in lag[:DOC_LAG_SHOWN]:
@@ -500,7 +500,7 @@ def result_tail(r, w, lang, width):
         out.append(f"    cd {r['try_dir']}")
         if r.get('verify_all'):
             out.append(f"    {r['verify_all']}")
-    if r.get('outcome') == 'r_ready':  # fix-first-run U7: never offer to land a blocked / partial lane
+    if r.get('outcome') == 'r_ready':  # never offer to land a blocked / partial lane
         out.append('  ' + w['r_land'].format(cmd=r['land']))
     if r.get('throw'):
         out.append('  ' + w['r_throw'].format(cmd=r['throw']))
@@ -510,12 +510,12 @@ def result_tail(r, w, lang, width):
 
 
 def goal_gone(goal):
-    """W36: the lane names a goal file that is no longer there (moved or deleted after it ran)."""
+    """The lane names a goal file that is no longer there (moved or deleted after it ran)."""
     return bool(goal) and not os.path.isfile(str(goal))
 
 
 def landed_copy(st, key='goal', state_dir=None):
-    """W146: the copy `nightlane land` archived of a landed lane's goal (or progress) file that is gone from its
+    """The copy `nightlane land` archived of a landed lane's goal (or progress) file that is gone from its
     repo: `<state>/landed/<repo name>/<file name>` (or the `land_archive` folder), for the repo it landed into, else
     the repo it ran in. None when the file is still there, the lane never landed, or no copy is found."""
     path = st.get(key) if isinstance(st, dict) else None
@@ -540,7 +540,7 @@ def landed_copy(st, key='goal', state_dir=None):
 
 
 def with_landed_copies(st, state_dir=None):
-    """W146: the lane's record with a gone goal/progress path read from its landed copy (the record on disk is not
+    """The lane's record with a gone goal/progress path read from its landed copy (the record on disk is not
     changed); `goal_copy` names the copy used. The record itself when there is nothing to swap."""
     swap = {k: landed_copy(st, k, state_dir) for k in ('goal', 'progress')}
     swap = {k: v for k, v in swap.items() if v}
@@ -557,7 +557,7 @@ def log_cmd(r):
 
 
 def commit_rows(r, w):
-    """W36: the lane's commits, at most ROWS_MAX, then '… and N more (git log <branch>)'."""
+    """The lane's commits, at most ROWS_MAX, then '… and N more (git log <branch>)'."""
     commits = r.get('commits') or []
     out = [f"  · {x['sha'][:7]} {verify.clip(x['subject'], 80)}" for x in commits[:ROWS_MAX]]
     if len(commits) > ROWS_MAX:
@@ -566,14 +566,14 @@ def commit_rows(r, w):
 
 
 def missing_text(sha, git=True):
-    """What a CLAIMED unit lacks, in plain words (W10)."""
+    """What a CLAIMED unit lacks, in plain words."""
     if not sha:
         return 'the tick names no commit'
     return f'{sha} is not a commit of this run' if git else f'git could not be read to check {sha}'
 
 
 def size_text(sz, w):
-    """'+12/-3, 2 files' (W10); '' when unknown."""
+    """'+12/-3, 2 files'; '' when unknown."""
     if not sz:
         return ''
     files = w['file' if sz['files'] == 1 else 'files'].format(n=sz['files'])
@@ -587,19 +587,19 @@ DRIFT_RE = re.compile(r'^\s*(?:U|R)\d+[a-z]?\s+drift:\s*(.*)$')
 
 
 def rules_line(d, w):
-    """One per-unit `rules` event as a report line; a W105 drift event reads `drift: …`."""
+    """One per-unit `rules` event as a report line; a drift event reads `drift: …`."""
     m = DRIFT_RE.match(d)
     return w['r_drift'].format(d=verify.clip(m.group(1), 160)) if m else w['r_rules'].format(d=verify.clip(d, 160))
 
 
 def unit_rows(r, w):
-    """One line per unit ticked this run, at most ROWS_MAX, then '… and N more (nightlane verify <goal>)' (W10)."""
+    """One line per unit ticked this run, at most ROWS_MAX, then '… and N more (nightlane verify <goal>)'."""
     units, cmd, out = r['claimed'].get('units') or [], verify_cmd(r), []
     ld = verify.landed_sha(r)
     for u in units[:ROWS_MAX]:
         name = u['id'] or u['title'][:40]
         if u['status'] == 'VERIFIED' and not u['commit']:
-            # W145: proven by `nightlane verify` in the lane's repo, or at landing: never a ✗ row under a ✓ count
+            # Proven by `nightlane verify` in the lane's repo, or at landing: never a ✗ row under a ✓ count
             bits = [f"  ✓ {name} VERIFIED" + (f" {u['sha'][:7]}" if u['sha'] else ''),
                     w['atlanding'].format(s=ld[:7]) if ld else '']
         elif u['status'] == 'VERIFIED' and u['commit']:
@@ -613,7 +613,7 @@ def unit_rows(r, w):
                    else w['nosha'] if not u['sha'] else u.get('missing') or '')
             bits = [f'  ✗ {name} CLAIMED', why, cmd]
         out.append(' · '.join(b for b in bits if b))
-        out += ['      ' + rules_line(d, w) for d in u.get('rules') or []]  # wave6-decide U4
+        out += ['      ' + rules_line(d, w) for d in u.get('rules') or []]
     if len(units) > ROWS_MAX:
         out.append('  ' + w['more'].format(n=len(units) - ROWS_MAX, cmd=cmd))
     return out
@@ -644,13 +644,13 @@ def build(state_dir=None, since=12 * 3600, at=None):
 
 
 def short_branch(branch):
-    """W35: 'nightlane/wave6-morning' → 'wave6-morning' (the prefix every lane branch shares says nothing)."""
+    """'nightlane/fix-morning' → 'fix-morning' (the prefix every lane branch shares says nothing)."""
     return re.sub(r'^nightlane/', '', str(branch or '').strip())
 
 
 def tell_apart(items):
-    """W35: headings for (name, branch, surface) rows. A name more than one row shares gets its branch added,
-    `NIGHTLANE-x.md (wave6-morning)`; when the branch is missing or shared too, the surface is added. A unique name
+    """Headings for (name, branch, surface) rows. A name more than one row shares gets its branch added,
+    `NIGHTLANE-x.md (fix-morning)`; when the branch is missing or shared too, the surface is added. A unique name
     stays as it is."""
     names = [n for n, _, _ in items]
     pairs = [(n, short_branch(b)) for n, b, _ in items]
@@ -667,12 +667,12 @@ def tell_apart(items):
 
 
 def lane_title(r):
-    """The lane's heading name: the goal file name, plus its branch when another lane shares the name (W35)."""
+    """The lane's heading name: the goal file name, plus its branch when another lane shares the name."""
     return r.get('title') or r['goal_name']
 
 
 def spend_text(sp):
-    """'1.2M / 2.0M tokens · $1.23 / $5.00' for a lane with a cap or a price; '' otherwise (v3 U32)."""
+    """'1.2M / 2.0M tokens · $1.23 / $5.00' for a lane with a cap or a price; '' otherwise."""
     if not isinstance(sp, dict):
         return ''
     bits = []
@@ -680,14 +680,14 @@ def spend_text(sp):
         bits.append(f"{ap.fmt_tokens(sp.get('tokens'))} / {ap.fmt_tokens(sp['max_tokens'])} tokens")
     if sp.get('cost_usd') or sp.get('max_cost_usd'):
         cost = f"${float(sp.get('cost_usd') or 0):.2f}"
-        n = sp.get('unpriced') or 0  # v3 U39: cycles on an agent without a price (codex, gemini)
+        n = sp.get('unpriced') or 0  # cycles on an agent without a price (codex, gemini)
         bits.append(cost + (f" / ${float(sp['max_cost_usd']):.2f}" if sp.get('max_cost_usd') else '')
                     + (f" (+{n} unpriced cycle{'' if n == 1 else 's'})" if n else ''))
     return ' · '.join(bits)
 
 
 def agents_of(st):
-    """[(agent, cycles, fallback?)] in first-seen order from the cycle facts (v3 U33); [] for a lane whose cycles
+    """[(agent, cycles, fallback?)] in first-seen order from the cycle facts; [] for a lane whose cycles
     do not say (a tab lane, an old state)."""
     seen = {}
     for c in st.get('cycles') or []:
@@ -713,7 +713,7 @@ def default_lang():
 
 
 def wrap(text, width, first='   - ', rest='     '):
-    """W34: an owner question whole, wrapped to `width`, continuation lines indented under it (never cut)."""
+    """An owner question whole, wrapped to `width`, continuation lines indented under it (never cut)."""
     return textwrap.wrap(text, width=max(width, len(first) + 20), initial_indent=first, subsequent_indent=rest,
                          break_long_words=False, break_on_hyphens=False) or [first.rstrip()]
 
@@ -731,14 +731,14 @@ def render(reports, lang=None, at=None, width=None):
         head = w[r['verdict']].format(**r['verdict_args'])
         head = i18n.singular(head) if w is WORDS['en'] else head  # '1 units open' → '1 unit open'
         lines.append(f"{ICON.get(r['verdict'], '•')} {lane_title(r)} — {head}")
-        if r.get('outcome'):  # wave6-decide U4: the one-line result first
+        if r.get('outcome'):  # the one-line result first
             lines.append(f"  ➜ {outcome_text(r, lang)}")
         ld = r.get('landed') if isinstance(r.get('landed'), dict) else None
-        if ld and ld.get('into'):  # W42: `nightlane land` took it into its base
+        if ld and ld.get('into'):  # `nightlane land` took it into its base
             lines.append('  ⤵ ' + w['landed'].format(b=ld['into'], s=str(ld.get('sha') or '?')[:7]))
-            if r.get('goal_copy'):  # W146
+            if r.get('goal_copy'):
                 lines.append('  ' + w['goalcopy'].format(p=verify.short_path(r['goal_copy'])))
-        elif r.get('worktree'):  # v3 U19b: the work sits on a lane branch, not in your checkout
+        elif r.get('worktree'):  # the work sits on a lane branch, not in your checkout
             lines.append(f"  ⎇ {w['branch']} {r.get('branch') or '?'} · {w['wt']} {r['worktree']}")
         if v['git']:
             bits = [w['commits'].format(n=v['commits'])]
@@ -760,10 +760,10 @@ def render(reports, lang=None, at=None, width=None):
         ag = agents_text(r.get('agents'), w)
         if ag:
             lines.append('  ' + w['agents'].format(a=ag))
-        if r.get('tests'):  # W43 U2: no new failures / new failures / not run since start
+        if r.get('tests'):  # no new failures / new failures / not run since start
             t = w[r['tests'][0]].format(**r['tests'][1])
             lines.append('  ' + (i18n.singular(t) if w is WORDS['en'] else t))
-        if r.get('goal_missing'):  # W36: no units to speak of; show what the lane did instead
+        if r.get('goal_missing'):  # no units to speak of; show what the lane did instead
             if c['result']:
                 lines.append(f"  {w['claimed']}: " + w['result'].format(r=verify.clip(c['result'], 160)))
             lines += commit_rows(r, w)
@@ -796,7 +796,7 @@ def render(reports, lang=None, at=None, width=None):
         nxt = r['next_text'] or r['next']
         if r['verdict'] in ('doneopen', 'openwork'):  # the agent said DONE, yet units are open: the next step is a run
             nxt = run_cmd(r)
-        if c['unproven'] and not any(verify_cmd(r) in x for x in rows):  # W1: checking comes first; said once
+        if c['unproven'] and not any(verify_cmd(r) in x for x in rows):  # checking comes first; said once
             lines.append('  → ' + w['check'].format(u=', '.join(c['unproven']), cmd=verify_cmd(r)))
         if nxt and r['verdict'] != 'done' and (c['done'] < c['total'] or not c['unproven']):  # units still open
             lines.append('  → ' + w['next'].format(n=verify.clip(nxt, 200)))
@@ -808,7 +808,7 @@ DECIDED_SHOWN = 8
 
 
 def decided_rows(r, w, lang, width):
-    """wave6-decide U3: the lane's `Decided:` lines of this run, each with its undo hint (none: no rows)."""
+    """The lane's `Decided:` lines of this run, each with its undo hint (none: no rows)."""
     ds = r.get('decided') or []
     if not ds:
         return []
@@ -827,11 +827,11 @@ NEEDS_YOU = ('goalmissing', 'owner', 'rulesblocked', 'noprog', 'doneopen', 'done
 def needs_you(r):
     """A lane the owner has to look at: an unproven tick, a question, or a run that ended badly."""
     return bool(r['claimed']['unproven'] or r.get('questions') or r['verdict'] in NEEDS_YOU
-                or r.get('stuck_min') is not None)  # fix-long-turn U2
+                or r.get('stuck_min') is not None)
 
 
 def summary(reports, w):
-    """W9: the header's verdict: how many lanes ran and which ones need the owner."""
+    """The header's verdict: how many lanes ran and which ones need the owner."""
     if not reports:
         return w['sum_none']
     n, you = len(reports), [lane_title(r) for r in reports if needs_you(r)]
@@ -842,7 +842,7 @@ def summary(reports, w):
 
 
 def proof_text(reports, w):
-    """fix-demo-night U4: a morning of several lanes says what git proves across them and how many lanes are
+    """A morning of several lanes says what git proves across them and how many lanes are
     ready to land (a lane already landed is not counted again)."""
     v = sum(len(r['verified'].get('units') or []) for r in reports if r['verified'].get('git'))
     m = sum(r['claimed'].get('total') or 0 for r in reports)
@@ -892,7 +892,7 @@ def pick(reports, lane):
 
 
 def render_pr_body(reports, at=None):
-    """The morning report as a GitHub PR description (v3 U36): per lane a headline, the lane's branch, a
+    """The morning report as a GitHub PR description: per lane a headline, the lane's branch, a
     VERIFIED/CLAIMED table of the units ticked in this run, what needs you, and the commits. English only (a PR is
     read by the whole team); GitHub-flavoured Markdown, no HTML beyond <details>."""
     at = at or time.time()
@@ -909,7 +909,7 @@ def render_pr_body(reports, at=None):
                 else PR_VERDICT.get(r['verdict'], r['verdict']))
         head = f"## nightlane: {_md(lane_title(r))} — {_md(word)}"
         out += [head, '']
-        if r.get('outcome'):  # wave6-decide U4: the verdict line first
+        if r.get('outcome'):  # the verdict line first
             out += [f"**Result: {_md(outcome_text(r, 'en'))}**", '']
         facts = []
         if r.get('branch'):
@@ -998,9 +998,9 @@ def render_pr_body(reports, at=None):
 
 
 def pr_result_tail(r):
-    """wave6-decide U4: review, Decided for you, how to try it, land / throw away — as Markdown."""
+    """Review, Decided for you, how to try it, land / throw away — as Markdown."""
     out = []
-    if r.get('doc_lag'):  # W108
+    if r.get('doc_lag'):
         w = WORDS['en']
         out += [f"- {_md(doc_lag_text(c, docs, w))}" for c, docs in r['doc_lag'][:DOC_LAG_SHOWN]]
         if len(r['doc_lag']) > DOC_LAG_SHOWN:
@@ -1018,7 +1018,7 @@ def pr_result_tail(r):
         out += ['### How to try it', '', '```sh'] + cmds + ['```', '']
     if r.get('outcome') == 'r_ready':
         out += ['### Land it or throw it away', '', f"- Land it: `{r['land']}`"]
-    else:  # fix-first-run U7: not ready to merge, so no land line
+    else:  # not ready to merge, so no land line
         out += ['### Throw it away or redo a unit', '']
     if r.get('throw'):
         out.append(f"- Throw it away: `{r['throw']}`")

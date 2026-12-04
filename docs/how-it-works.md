@@ -48,7 +48,7 @@ nightlane never trusts that last line on its own. After every cycle it asks git 
 A lane run with `--worktree` works on its own branch. When it is done, one command takes it into the branch it came from:
 
 ```sh
-nightlane land wave6-land            # or the goal file, or nightlane/wave6-land
+nightlane land fix-tabs             # or the goal file, or nightlane/fix-tabs
 nightlane land a b c --dry-run       # what it would do, for three lanes, in that order
 ```
 

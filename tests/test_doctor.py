@@ -1,4 +1,4 @@
-"""v3 U9c: `nightlane doctor` — each check's ok / warn / fail with a fix hint, read-only, exit code, CLI + JSON."""
+"""`nightlane doctor` — each check's ok / warn / fail with a fix hint, read-only, exit code, CLI + JSON."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, shutil, subprocess, sys, tempfile, time, unittest
@@ -264,7 +264,7 @@ class Whole(Base):
         self.assertIn('fix: run `nightlane init', text)
         self.assertEqual(snapshot(self.tmp), before)
         self.wire()
-        with open(os.path.join(self.home, '.claude.json'), 'w') as f:  # fix-first-run U2: doctor checks the login
+        with open(os.path.join(self.home, '.claude.json'), 'w') as f:  # doctor checks the login
             json.dump({'oauthAccount': {'emailAddress': 'a@b'}}, f)
         out = io.StringIO()
         os.environ['NIGHTLANE_NO_NOTIFY'] = '1'

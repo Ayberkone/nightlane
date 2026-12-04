@@ -3,7 +3,7 @@ __pycache__/
 .DS_Store
 .claude/settings.local.json
 
-# private ops docs (owner-only; never published)
+# private maintainer notes (never published)
 docs/private/
 
 # packaging build output

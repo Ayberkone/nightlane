@@ -1,4 +1,4 @@
-"""v3 U5b: user-facing strings are English by default; NIGHTLANE_LANG=tr gives the old Turkish text."""
+"""User-facing strings are English by default; NIGHTLANE_LANG=tr gives the old Turkish text."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import json, os, string, sys, tempfile, unittest

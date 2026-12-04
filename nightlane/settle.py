@@ -1,4 +1,4 @@
-"""`nightlane accept` / `nightlane reject` — settle a claimed unit in one step (wave 6 W11).
+"""`nightlane accept` / `nightlane reject` — settle a claimed unit in one step.
 
     nightlane accept <goal.md> U3 --sha <sha>    you checked it: the tick now points at that commit
     nightlane reject <goal.md> U3 [--note TEXT]  untick it and say why, so the next run does it again
@@ -75,7 +75,7 @@ def is_uid(key):
 
 
 def _find_item(lines, text):
-    """easy-verify U2: the checkbox line of the item whose text is `text` (normalised like verify's text match), or
+    """The checkbox line of the item whose text is `text` (normalised like verify's text match), or
     failing that the one item it is a prefix of. Raises ValueError when none or several are."""
     want = verify.normalise_subject(text)
     items = [(i, m.group(3).strip()) for i, ln in enumerate(lines)
@@ -92,7 +92,7 @@ def _find_item(lines, text):
 
 def item_names(lines, start, uid):
     """(label, arg): how messages name the unit and how a command line passes it. An id names itself; a plain item
-    (easy-verify U2) is "its text" in messages and verify.item_arg's quoted prefix on a command line."""
+    is "its text" in messages and verify.item_arg's quoted prefix on a command line."""
     if is_uid(uid):
         return uid, uid
     title = goalfile.CHECK_RE.match(lines[start].rstrip('\r\n')).group(3).strip()
@@ -101,7 +101,7 @@ def item_names(lines, start, uid):
 
 def find_unit(lines, uid):
     """(start, end) of the unit's lines: its checkbox line and the lines under it up to the next checkbox or
-    heading. `uid` is a unit id, or (easy-verify U2) an item's text or a unique prefix of it. Raises ValueError
+    heading. `uid` is a unit id, or an item's text or a unique prefix of it. Raises ValueError
     with a message the owner can act on."""
     if not is_uid(uid):
         start = _find_item(lines, uid)
@@ -160,7 +160,7 @@ def _title_end(lines, start, end):
 
 
 def _settle_rejections(lines, start, end, short, today):
-    """W149: the owner accepted a unit nightlane's checks rejected. Its `BLOCKED(nightlane)` line becomes
+    """The owner accepted a unit nightlane's checks rejected. Its `BLOCKED(nightlane)` line becomes
     `- ACCEPTED(owner) <sha>: …` (after the last rejection when there is no BLOCKED line); the REJECTED lines stay as
     history. → (lines, how many rejections it settled); unchanged when no rejection is open."""
     body = [goalfile._mask_code(x.strip()) for x in lines[start + 1:end]]
@@ -191,7 +191,7 @@ LANE_PREFIX = 'nightlane/'  # = worktree.PREFIX: a lane's branch
 
 
 def commit_goal(goal, uid, short):
-    """W149: after accept changed the goal file, commit it — only it — when it sits on a lane's branch
+    """After accept changed the goal file, commit it — only it — when it sits on a lane's branch
     (`nightlane/…`) whose tree has no other change. → one line saying what happened: the commit, or why not and the
     command that commits it. Never raises."""
     where = os.path.dirname(os.path.abspath(goal))
@@ -235,7 +235,7 @@ def commit_goal(goal, uid, short):
 
 
 def bookkeeping_only(goal, ci):
-    """fix-verify-flags U3: why a commit proves nothing on its own (verify's flag for it), or None. A commit that
+    """Why a commit proves nothing on its own (verify's flag for it), or None. A commit that
     touches no file, or only the goal file and progress files, ticks a box but does no unit."""
     if not ci['files']:
         return 'empty commit (touches no files)'
@@ -284,7 +284,7 @@ def accept(goal, uid, sha, repo=None, today=None, force=False):
         if m:
             new[i] = body[:m.start(1)] + short + body[m.end(1):] + e
             break
-    else:  # W149: `Title. done: <sha>` (the goal template's tick) — after the title's last wrapped line
+    else:  # `Title. done: <sha>` (the goal template's tick) — after the title's last wrapped line
         last = _title_end(new, start, end)
         body, e = _split_eol(new[last])
         new[last] = body.rstrip() + f' done: {short}' + e
@@ -302,11 +302,11 @@ def accept(goal, uid, sha, repo=None, today=None, force=False):
     row = next((r for r in rows if (r['title'] == title if text_item else r['id'] == uid)), None)
     others = [r['id'] for r in rows if r['id'] and r['id'] != uid and ci['sha'].startswith((r.get('commit') or {}).get('sha') or '-')]
     vcmd = f'nightlane verify {_tilde(os.path.abspath(goal))}'
-    if settled:  # W149: the checks' BLOCKED line is gone, so nothing says this unit needs you any more
+    if settled:  # the checks' BLOCKED line is gone, so nothing says this unit needs you any more
         print(f"{uid}: nightlane's {settled} rejection{'' if settled == 1 else 's'} kept as history, marked "
               f'ACCEPTED(owner) {short}; it is no longer blocked.')
     flags = (row or {}).get('flags') or []
-    if row and row['status'] == 'VERIFIED' and flags:  # U3: found in git but flagged is not a clean "proves it"
+    if row and row['status'] == 'VERIFIED' and flags:  # found in git but flagged is not a clean "proves it"
         print(f'{uid} accepted: its tick now points at {short}{verify.where_text(ci)} {ci["subject"][:80]}{sz}. '
               f'git has the commit, but nightlane verify flags it:')
         for f in flags:
@@ -335,7 +335,7 @@ def accept(goal, uid, sha, repo=None, today=None, force=False):
 
 
 def _run_hint(goal):
-    from nightlane import run  # U10: --worktree on a protected branch (lazy: run imports a lot)
+    from nightlane import run  # --worktree on a protected branch (lazy: run imports a lot)
     return run.run_hint(_tilde(os.path.abspath(goal)), os.path.dirname(os.path.abspath(goal)))
 
 
@@ -363,7 +363,7 @@ def reject(goal, uid, note=None, today=None):
         shas = [x.group(1) for x in goalfile.DONE_RE.finditer(body)]
         if shas:
             dropped += shas
-            body = goalfile.strip_done(body)  # W149: with its `, tests <sha>.` tail, no fragment left
+            body = goalfile.strip_done(body)  # with its `, tests <sha>.` tail, no fragment left
             if i != start and BARE_BULLET_RE.match(body):
                 continue
         if i == start:  # the note goes right under the unit line, so that line needs an end even at end of file
@@ -427,7 +427,7 @@ def cli(cmd, argv):
     goal, um = pos[0], re.fullmatch(r'[Uu](\d+)([A-Za-z]?)', pos[1])
     if um:
         uid = f'U{um.group(1)}{um.group(2).lower()}'
-    elif pos[1].strip():  # easy-verify U2: a plain checklist item, named by its text (a unique prefix is enough)
+    elif pos[1].strip():  # a plain checklist item, named by its text (a unique prefix is enough)
         uid = pos[1].strip()
     else:
         print(f'nightlane {cmd}: {pos[1]!r} is not a unit id (like U3) or an item\'s text', file=sys.stderr)

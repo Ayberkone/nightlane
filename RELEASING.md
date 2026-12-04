@@ -7,7 +7,7 @@ the maintainer makes, not a step a script or an agent takes.
 ## Rules
 
 - **One version, set at release time.** Between releases `main` carries the next version with `.dev0`
-  (`3.1.0.dev0`). The release commit drops `.dev0` and nothing else. `tests/test_release_u29.py` checks that
+  (`3.1.0.dev0`). The release commit drops `.dev0` and nothing else. `tests/test_release_version.py` checks that
   `nightlane/__init__.py`, the plugin manifests and the herdr manifest agree.
 - **Pick the number from what changed since the last release:**
   patch (`3.0.1` → `3.0.2`) for bug fixes only; minor (`3.0.x` → `3.1.0`) for new features that keep old goal files,

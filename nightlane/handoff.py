@@ -1,4 +1,4 @@
-"""W39: a finished lane writes its hand-off for the manager — nightlane itself, not the model.
+"""A finished lane writes its hand-off for the manager — nightlane itself, not the model.
 
 When a lane finishes (any reason except "stopped by command"), one block goes to the end of the manager handoff
 file (queue.json `handoff`; when none is set, <state dir>/handoff.md): when, which goal, branch and worktree, why it
@@ -42,9 +42,9 @@ def path(state_dir=None):
 
 
 def target(st, state_dir=None):
-    """W147 U2: the hand-off file of the manager of this lane's own repo (its registered file, else
+    """The hand-off file of the manager of this lane's own repo (its registered file, else
     <state dir>/handoff.md); None when managers are registered but none for the lane's repo: then the hand-off stays
-    in the lane's report. With no manager of a known repo it is `path()`, as before W147."""
+    in the lane's report. With no manager of a known repo it is `path()`, as before per-repo managers."""
     d = _state_dir(state_dir)
     try:
         from nightlane import supervisor
@@ -77,7 +77,7 @@ def block(s, st):
     c, v = r['claimed'], r['verified']
     lines = [MARK.format(key=key(st)), f'## {heading(st)}', '']
     where = r.get('worktree') or r.get('repo')
-    known = facts(st) if r['commits'] is None or r.get('goal_missing') else []  # W58 U2: say what IS known
+    known = facts(st) if r['commits'] is None or r.get('goal_missing') else []  # say what IS known
     lines.append(f"- Branch: {r.get('branch') or '-'} · worktree: {where or '-'} · tab {s}"
                  + ''.join(f' · {k}' for k in known))
     claimed = c['units_ticked'] if isinstance(c['units_ticked'], int) else '?'
@@ -100,13 +100,13 @@ def block(s, st):
         lines.append(f"- Commits ({len(r['commits'])}):")
         lines += report.commit_rows(r, w)
         lines += squash_offer(r)
-    asked = owner_questions(st, r['questions'])  # fix-inbox U1: `nightlane ask` questions first, with their options
+    asked = owner_questions(st, r['questions'])  # `nightlane ask` questions first, with their options
     if asked:
         lines.append('- Questions for the owner:')
         lines += [f'  - {q}' for q in asked]
     else:
         lines.append('- Questions for the owner: none')
-    if r.get('manager_questions'):  # W44 U3: another lane's files or work: the manager answers these
+    if r.get('manager_questions'):  # another lane's files or work: the manager answers these
         lines.append('- Questions for the manager:')
         lines += [f'  - {q}' for q in r['manager_questions']]
     lines.append(f"- Next: {r.get('next_text') or '-'}")
@@ -114,7 +114,7 @@ def block(s, st):
 
 
 def squash_offer(r):
-    """W88: the lane's unit commits as one commit with a repo-style message, as lines the owner can copy (run in
+    """The lane's unit commits as one commit with a repo-style message, as lines the owner can copy (run in
     the base branch's checkout). [] when the lane has no unit commits or no branch. The here-doc is not indented,
     so a copied message gets no leading spaces."""
     from nightlane import draftpr, land
@@ -136,7 +136,7 @@ PLAN_GLOB = ':(glob).claude/plans/active/NIGHTLANE-*.md'
 
 
 def plans_in_branch(r):
-    """True when the lane's commits change its goal/progress files (nightlane's own repo commits them, W87)."""
+    """True when the lane's commits change its goal/progress files (nightlane's own repo commits them)."""
     from nightlane import core
     repo, start, branch = r.get('worktree') or r.get('repo'), r.get('start_sha'), r.get('branch')
     if not (repo and start and branch and os.path.isdir(str(repo))):
@@ -148,7 +148,7 @@ TEST_NAME = 'nightlane-test-'  # CONTRIBUTING: throwaway workspaces/lanes of liv
 
 
 def throwaway(st):
-    """W58 U2: a lane from a live check (goal file or branch named `nightlane-test-*`): never the manager's news."""
+    """A lane from a live check (goal file or branch named `nightlane-test-*`): never the manager's news."""
     names = (os.path.basename(str(st.get('goal') or '')), str(st.get('branch') or '').rsplit('/', 1)[-1])
     return any(TEST_NAME in n.lower() for n in names)
 
@@ -182,7 +182,7 @@ def write(s, st, state_dir=None):
     could not write)."""
     if not due(st):
         return None
-    p = target(st, state_dir)  # W147 U2: only the lane's own repo's manager gets it
+    p = target(st, state_dir)  # only the lane's own repo's manager gets it
     if not p:
         return None
     mark = MARK.format(key=key(st))
@@ -202,7 +202,7 @@ def write(s, st, state_dir=None):
 
 
 def gone(st):
-    """W58 U1: why this lane's hand-off is no news any more, or None. 'throwaway test lane' (U2) for a live check's
+    """Why this lane's hand-off is no news any more, or None. 'throwaway test lane' for a live check's
     lane; 'worktree removed' when its worktree folder is
     gone; 'branch merged into <base>' when its branch has commits since the start and its tip is in the base branch
     (queue base, else the goal's `Base:` line). A branch with no commits is never "merged": its questions still
@@ -229,7 +229,7 @@ def gone(st):
 
 
 def owner_questions(st, prose):
-    """fix-inbox U1 (W126): the open `nightlane ask` questions of the lane (id, options, how to answer), then the prose
+    """The open `nightlane ask` questions of the lane (id, options, how to answer), then the prose
     ones (**Ask:**, BLOCKED(owner)); a prose line that starts with an asked question's id is that question again."""
     from nightlane import ask
     opened = ask.open_questions(st)
@@ -239,7 +239,7 @@ def owner_questions(st, prose):
 
 
 def facts(st):
-    """W58 U2: what can still be said about a lane whose goal or git history can't be read: 'worktree removed',
+    """What can still be said about a lane whose goal or git history can't be read: 'worktree removed',
     'branch merged into <base>', 'branch <b> no longer exists', 'goal file is gone'. Never raises."""
     out = []
     try:
@@ -272,12 +272,12 @@ ASK_MARK = '<!-- nightlane:ask {key} -->'
 def ask_key(st, q):
     """One question of one goal, the same however often a cycle asks it again."""
     from nightlane import goalfile
-    norm = goalfile.norm_ask(q)  # W44 U4: "(still open from cycle 1) …" and `code` are the same question
+    norm = goalfile.norm_ask(q)  # "(still open from cycle 1) …" and `code` are the same question
     return hashlib.sha1(f"{os.path.basename(str(st.get('goal') or '?'))}\0{norm}".encode()).hexdigest()[:12]
 
 
 def asked_before(text, st):
-    """W44 U4: the questions this goal already put in the handoff file (reworded copies are not written again)."""
+    """The questions this goal already put in the handoff file (reworded copies are not written again)."""
     name = os.path.basename(str(st.get('goal') or '?'))
     out = []
     for sec in ('\n' + (text or '')).split('\n## ')[1:]:
@@ -288,7 +288,7 @@ def asked_before(text, st):
 
 
 def write_asks(s, st, state_dir=None, at=None):
-    """W44 U3: the lane's open questions for the manager (`**Ask(manager):**`, and owner questions about another
+    """The lane's open questions for the manager (`**Ask(manager):**`, and owner questions about another
     lane's files or work) go to the handoff file as they come, each once. Returns the file, or None."""
     if throwaway(st):
         return None
@@ -300,7 +300,7 @@ def write_asks(s, st, state_dir=None, at=None):
         _, qs = goalfile.split_for_manager(owner, g, p, st.get('goal'))
         if not qs:
             return None
-        path_ = target(st, state_dir)  # W147 U2
+        path_ = target(st, state_dir)
         if not path_:
             return None
         os.makedirs(os.path.dirname(os.path.abspath(path_)), exist_ok=True)

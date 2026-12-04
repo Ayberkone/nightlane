@@ -1,4 +1,4 @@
-"""v3 U7: the tmux backend — argv per method (fake tmux), draft/busy from the captured pane, selection, the lane's
+"""The tmux backend — argv per method (fake tmux), draft/busy from the captured pane, selection, the lane's
 recorded backend, and a real smoke test against a throwaway tmux server (`tmux -L nightlane-test-<pid>`)."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
@@ -214,7 +214,7 @@ class StartInTmux(FakeTmux):
         _wj(os.path.join(self.state, '%5.json'), {'status': 'running', 'goal': self.goal, 'backend': 'tmux', 'backend_socket': '/s/sock'})
         self.assertEqual(self.run_hook('type', 'tmux', '%5', 'clear', TMUX='', TMUX_PANE='').returncode, 0)
         self.assertEqual(self.run_hook('type', 'tmux', '%5', 'paste', 'go on', TMUX='', TMUX_PANE='').returncode, 0)
-        typed = [c['argv'] for c in self.calls() if not {'capture-pane', 'display-message'} & set(c['argv'])]  # W116 probe
+        typed = [c['argv'] for c in self.calls() if not {'capture-pane', 'display-message'} & set(c['argv'])]  # the shell probe
         self.assertTrue(all(a[:2] == ['-S', '/s/sock'] for a in typed), typed)
         self.assertEqual(typed[0][2:], ['send-keys', '-t', '%5', '-l', '--', '/clear'])
         self.assertIn('paste-buffer', [a[2] for a in typed])

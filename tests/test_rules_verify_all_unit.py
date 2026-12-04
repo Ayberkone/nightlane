@@ -6,7 +6,7 @@ import _fsutil  # noqa: E402,F401  the sandbox first
 import unittest  # noqa: E402
 from unittest import mock  # noqa: E402
 
-import test_rules_u1 as u1  # noqa: E402
+import test_gate_tick_check as u1  # noqa: E402
 from nightlane import rules  # noqa: E402
 
 

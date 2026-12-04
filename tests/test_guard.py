@@ -1,4 +1,4 @@
-"""v3 U19a: the never-push guard (`guard.pushes`, the `hook-bash` PreToolUse hook, `--allow-push`), its wiring in
+"""The never-push guard (`guard.pushes`, the `hook-bash` PreToolUse hook, `--allow-push`), its wiring in
 `nightlane init` / the plugin, `run`'s permission-mode warning, and doctor's safety check."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane

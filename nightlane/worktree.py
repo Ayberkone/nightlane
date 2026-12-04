@@ -1,4 +1,4 @@
-"""`nightlane run --worktree` (v3 U19b): the lane works in its own `git worktree` on branch `nightlane/<goal>`.
+"""`nightlane run --worktree`: the lane works in its own `git worktree` on branch `nightlane/<goal>`.
 
 Your checkout is never touched: the agent commits on the lane branch in a separate directory under
 `<state>/worktrees/<repo>-<goal>`, and you review and merge it in the morning (or `git worktree remove` it).
@@ -95,11 +95,11 @@ def info(repo):
     return {'branch': branch, 'worktree': linked}
 
 
-START_REF = 'refs/nightlane/start/'  # W87: + branch; the lane's base commit on a repo that doesn't get its goal file
+START_REF = 'refs/nightlane/start/'  # + branch; the lane's base commit on a repo that doesn't get its goal file
 
 
 def own_repo(repo):
-    """W87: True for nightlane's own source repo (its lanes commit their goal + progress files, as before)."""
+    """True for nightlane's own source repo (its lanes commit their goal + progress files, as before)."""
     try:
         with open(os.path.join(repo, 'pyproject.toml'), encoding='utf-8') as f:
             named = re.search(r'(?m)^name\s*=\s*["\']nightlane["\']', f.read())
@@ -109,7 +109,7 @@ def own_repo(repo):
 
 
 def lane_start(repo, branch):
-    """W87: the full sha `refs/nightlane/start/<branch>` points at, or None."""
+    """The full sha `refs/nightlane/start/<branch>` points at, or None."""
     if not branch:
         return None
     ok, sha = _git(repo, 'rev-parse', '--verify', '-q', f'{START_REF}{branch}^{{commit}}')
@@ -117,7 +117,7 @@ def lane_start(repo, branch):
 
 
 def keep_plans_out(wt, goal):
-    """W87: on another repo the lane's goal + progress files stay out of git: a `/<goal dir>/NIGHTLANE-*.md` line in
+    """On another repo the lane's goal + progress files stay out of git: a `/<goal dir>/NIGHTLANE-*.md` line in
     the repo's `info/exclude` (shared by its worktrees, never committed), and `refs/nightlane/start/<branch>` at the
     lane's first commit, so `verify` can date ticks without a `goal:` commit. Returns an error string or None."""
     ok, path = _git(wt, 'rev-parse', '--git-path', 'info/exclude')
@@ -193,7 +193,7 @@ def ensure(goal, cwd, branch=None, path=None):
         return pl
     if pl['action'] != 'reuse':
         os.makedirs(os.path.dirname(pl['path']), exist_ok=True)
-        # W42: start from the branch name, not HEAD, so the branch's reflog says "Created from <branch>" and
+        # Start from the branch name, not HEAD, so the branch's reflog says "Created from <branch>" and
         # `nightlane land` knows the base to land it into
         start = info(pl['repo'])['branch'] or 'HEAD'
         args = ['worktree', 'add', pl['path'], pl['branch']] if pl['action'] == 'checkout' else \
@@ -294,8 +294,8 @@ def describe_copy(res, dry=False):
     return lines
 
 
-# W64 (realrepo U2): the user's git-ignored dependency dirs come along into every checkout nightlane makes (the lane
-# worktree, the W43 baseline's temp worktree, rules.Checkout, the plan check), by copy-on-write clone where the disk
+# The user's git-ignored dependency dirs come along into every checkout nightlane makes (the lane
+# worktree, the baseline's temp worktree, rules.Checkout, the plan check), by copy-on-write clone where the disk
 # can (cp -c on APFS, cp --reflink=auto on Linux), else a plain copy. Never a symlink: the agent may `npm i` in it.
 DEP_DIRS = ('node_modules', '.venv', 'venv', 'vendor/bundle')
 VENVS = ('.venv', 'venv')
@@ -310,7 +310,7 @@ DEP_TIMEOUT = 600
 
 def find_deps(repo):
     """The dependency dirs (relative, '/'-separated) at the top of `repo` that git ignores.
-    W83: asked as `dir/` — a venv from Python 3.13+ ignores itself (`.venv/.gitignore` = `*`), which git only
+    Asked as `dir/` — a venv from Python 3.13+ ignores itself (`.venv/.gitignore` = `*`), which git only
     reports for the path with its trailing slash."""
     have = [d for d in DEP_DIRS if os.path.isdir(os.path.join(repo, d))]
     if not have:
@@ -499,7 +499,7 @@ def dep_export(where):
 
 
 class Checkout:
-    """A temporary detached `git worktree` of `repo` at `sha` with `repo`'s dependency dirs brought in (W64);
+    """A temporary detached `git worktree` of `repo` at `sha` with `repo`'s dependency dirs brought in;
     removed on exit (also after an error). `.path` (None on error, then `.error`), `.deps` (bring_deps' result)."""
 
     def __init__(self, repo, sha, prefix='nightlane-co-', sub=None):

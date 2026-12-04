@@ -1,4 +1,4 @@
-"""v3 U4: the `nightlane` console entry point, `python -m nightlane`, and the hooks/ + scripts/ back-compat shims."""
+"""The `nightlane` console entry point, `python -m nightlane`, and the hooks/ + scripts/ back-compat shims."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import json, os, subprocess, sys, tempfile, unittest
@@ -22,7 +22,7 @@ class Cli(unittest.TestCase):
                               cwd=cwd or self.tmp)
 
     def test_help_is_short_and_lists_the_everyday_commands(self):
-        """wave6 U1: a first-time user sees ~6 commands with one line each, and where the rest live."""
+        """A first-time user sees ~6 commands with one line each, and where the rest live."""
         r = self.run_(sys.executable, '-m', 'nightlane', '--help')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertLess(len(r.stdout.splitlines()), 25)

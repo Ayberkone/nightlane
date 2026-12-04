@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Browser status page for a headless chain (owner 9 Nov 2026: "i cant keep track the auto chain works").
+"""Browser status page for a headless chain.
 
 Reads a chain's run-chain.sh (lanes), steps/*.md (titles, slugs), the state dir (done file, logs, lock)
 and each step's worktree (commits so far), and writes <state>/status.html with a 30 s auto-refresh.
 
 Usage:  chain-status-page.py --all            → $NIGHTLANE_DASHBOARD_DIR/index.html, EVERY chain found as
                                                  .claude/scripts/*/run-chain.sh (state dir = its STATE= line);
-                                                 nothing rewrites it on a timer (owner 9 Nov: no launchd) —
+                                                 nothing rewrites it on a timer (no launchd) —
         chain-status-page.py --all --while <state-dir>   each run-chain.sh starts this in the background right
                                                  after taking its lock: rewrites index.html every 30 s while
                                                  that chain's lock pid lives, then once more after it ends
         chain-status-page.py <chain-dir> <state-dir> [--loop]   (one chain; --loop until its lock is gone)
 
-Nightlane lanes (owner 27 Nov: run-chain.sh retired 25 Nov → the page needs an nightlane section) are shown on top of
+Nightlane lanes are shown on top of
 --all, read from the nightlane state dir (NIGHTLANE_STATE_DIR or the legacy default: <surface>.json/.log,
 supervisor/queue.json). The zero-token supervisor rewrites the page every tick while a lane is live.
 """
@@ -25,10 +25,10 @@ import sys
 import time
 from datetime import datetime
 
-if not __package__:  # v3 U4: run as a plain file → make the `nightlane` package importable
+if not __package__:  # run as a plain file → make the `nightlane` package importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nightlane import config  # noqa: E402
-from nightlane.i18n import t  # noqa: E402  (v3 U5b English-first, TR as a locale)
+from nightlane.i18n import t  # noqa: E402  (English-first, TR as a locale)
 
 ROOT = config.get('NIGHTLANE_CHAINS_ROOT') or ''  # legacy run-chain.sh repo; '' = nightlane lanes only
 WT_REPOS = (config.get('NIGHTLANE_WORKTREE_REPOS') or '').split()  # legacy chain worktree repo names; off by default
@@ -287,7 +287,7 @@ def nightlane_section(state_dir=None, at=None):
     parts.append(t('page.last_activity', ago=ago(last)))
     top = ' · '.join(parts)
     body = (f'<article class="chain{" live" if n_live else ""}"><h1>Nightlane</h1><div class="top">{top}</div>'
-            # owner 27 Nov: two rows — 100 % lanes sit in a bottom row, everything else on top
+            # Two rows — 100 % lanes sit in a bottom row, everything else on top
             + ''.join(f'<section class="{cls}">{"".join(c for full, c in cards if full == want)}</section>'
                       for want, cls in ((False, 'deck'), (True, 'deck full')) if any(f == want for f, _ in cards))
             + '</article>')
@@ -297,7 +297,7 @@ def nightlane_section(state_dir=None, at=None):
 # reload every 30 s, but never while a card is open/hovered/focused (it would snap the card back mid-read)
 RELOAD_JS = ('<script>setInterval(function(){if(!document.querySelector(".card.open,.card:hover,.card:focus-within"))'
              'location.reload()},30000)</script>')
-# owner 27 Nov: hover = peek (small lift, never covers a neighbour), click/Enter = open big, Esc/outside click = close,
+# Hover = peek (small lift, never covers a neighbour), click/Enter = open big, Esc/outside click = close,
 # ←/→ = move between cards. A big card on plain hover hid the next card completely.
 DECK_JS = ('<script>(function(){var cs=function(){return[].slice.call(document.querySelectorAll(".deck .card"))};'
            'function shut(x){cs().forEach(function(c){if(c!==x)c.classList.remove("open")})}'
@@ -426,14 +426,14 @@ def all_chains():
 
 
 def _dash():
-    if not __package__:  # v3 U4: run as a plain file → make the `nightlane` package importable
+    if not __package__:  # run as a plain file → make the `nightlane` package importable
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from nightlane import dashboard_data, dashboard_page
     return dashboard_data, dashboard_page
 
 
 def render_all(model=None, mode='', write_token=''):
-    """v2 U11: the attention-first dashboard (dashboard_page) over the U10 model; legacy run-chain.sh sections are
+    """The attention-first dashboard (dashboard_page) over the U10 model; legacy run-chain.sh sections are
     appended below it only when NIGHTLANE_CHAINS_ROOT is set. Falls back to the v1 page if the new modules fail.
     mode / write_token: how the served page answers (dashboard_page.page); '' for the static file."""
     secs = []
@@ -467,7 +467,7 @@ def write(chain_dir, state):
 
 
 def write_data(out_dir, model=None):
-    """v2 U10: status.json + status.js (window.__AP + __APV) next to index.html. Never breaks the page render."""
+    """status.json + status.js (window.__AP + __APV) next to index.html. Never breaks the page render."""
     try:
         _dash()[0].write(out_dir, ap_state_dir(), model=model)
     except Exception as e:  # pragma: no cover - the html page is still written

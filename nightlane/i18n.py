@@ -1,4 +1,4 @@
-"""User-facing strings, English first, Turkish as a locale (v3 U5b).
+"""User-facing strings, English first, Turkish as a locale.
 
 `t(key, **kw)` looks the key up in the active language (`NIGHTLANE_LANG` / `lang` in config.toml, default `en`) and
 formats it with `kw`. A key missing from a locale falls back to English, and a broken template returns the raw key,
@@ -41,7 +41,7 @@ STRINGS = {
         'sup.no_manager_fix': 'run `nightlane supervisor manager <tab>` in the tab that should take them',
         'sup.unrouted': 'lane {lane} ({goal}) of repo {repo} has no manager: its hand-off stays in its report and nobody is woken',
         'sup.unrouted_fix': 'run `nightlane supervisor manager <tab> <hand-off file>` with a hand-off file of that repo, in the tab that should take its lanes',
-        # W99: one manager per project
+        # One manager per project
         'sup.manager_is': 'The manager of {name} is tab {tab}: finished lanes report there (`nightlane go` brings it '
                           'up). To make this tab the manager instead: nightlane supervisor manager {here}',
         'sup.manager_is_short': 'The manager of {name} is tab {tab} (`nightlane go`).',
@@ -91,7 +91,7 @@ STRINGS = {
         'sup.recovered_chat': '1 other chat is a shell: `nightlane recover --chats`',
         'sup.recover_quarantined': '{name}: quarantined (too many restarts) — not brought back',
         'sup.agent_gone': '{name}: agent gone — only a shell is left in its tab. Not typed into; `nightlane recover` restarts it.',
-        # recover.py — W117 `nightlane recover`, one line per tab
+        # recover.py — `nightlane recover`, one line per tab
         'recover.ok': '{name}: agent running, nothing to do',
         'recover.unknown': '{name}: cannot tell what runs in tab {tab} — left alone',
         'recover.unsupported': '{name}: only a shell is left, but nightlane cannot restart {agent} by itself — left alone',
@@ -139,14 +139,14 @@ STRINGS = {
         'sup.backend_move_off': '; moving lanes to headless is off (`fallback_after`)',
         'sup.attention': '{name}: needs you ({kind}).',
         'sup.input': '{name}: a confirmation/question in the tab is waiting for you.',
-        # fix-long-turn U2: a lane stuck inside one reply
+        # A lane stuck inside one reply
         'sup.long_turn': '{name} has been inside one reply for {min} min — {screen}. Nothing was typed into it. '
                          'Look at the tab, or press Esc there to end the turn.',
         'sup.long_turn_bg': "the screen says 'Waiting for background work', usually a background loop/sleep "
                             '(deploy or CI poll)',
         'sup.long_turn_busy': 'the screen shows it still working',
         'lane.long_turn': 'stuck in one reply · {min} min',
-        # fix-long-turn-tests U2: a long reply whose command (tests, a build) still uses CPU is not stuck
+        # A long reply whose command (tests, a build) still uses CPU is not stuck
         'lane.running_tests': 'running tests for {min} min',
         'lane.running_cmd': 'running {cmd} for {min} min',
         'sup.long_turn_cmd': '{cmd} in it has kept using CPU past the {cap} min cap, so it may be hung',
@@ -195,7 +195,7 @@ STRINGS = {
         'page.n_hidden': '{n} older hidden',
         'page.stamp': 'updated {now} · refreshes every 30 s (waits while you hover a card) · running lanes on top',
         'page.empty': 'No chain or nightlane lane found.',
-        # dashboard_page.py (v3 U38, was inline L(tr, en) pairs)
+        # dashboard_page.py (was inline L(tr, en) pairs)
         'dash.units_today': 'units today',
         'dash.commits': 'commits',
         'dash.copy': 'Copy',
@@ -302,7 +302,7 @@ STRINGS = {
         'dash.event.quarantine': 'quarantined',
         'dash.event.finish': 'finished',
         'dash.event.head_sha': 'commit',
-        # report.py (v3 U38, was report.WORDS)
+        # report.py (was report.WORDS)
         'report.title': '☀️ nightlane morning report',
         'report.none': 'No lanes ran in this window.',
         'report.sum_none': 'no lanes ran in this window; start one: nightlane "<task>"',
@@ -354,7 +354,7 @@ STRINGS = {
         'report.questions': 'Questions',
         'report.decided': 'Decided for you',
         'report.undo': 'to undo: {u}',
-        # wave6-decide U4: one result per lane
+        # One result per lane
         'report.r_ready': 'ready to merge',
         'report.r_partial': 'partial: {n} of {m} units',
         'report.r_running': 'still running',
@@ -444,7 +444,7 @@ STRINGS = {
         'dash.v3.tokens': 'tokens',
         'dash.v3.updated': 'updated',
         'dash.v3.other_project': 'Other',
-        # tabs.py — `nightlane tabs` (W40)
+        # tabs.py — `nightlane tabs`
         'tabs.no_cmux': 'Grouping tabs needs cmux with workspace groups; the lane tabs anyway:',
         'tabs.no_cmux_tidy': 'Grouping tabs needs cmux with workspace groups; nothing was changed.',
         'tabs.none': 'No lane tabs are open.',
@@ -624,14 +624,12 @@ STRINGS = {
         'sup.backend_move_off': '; hatları arka plana taşıma kapalı (`fallback_after`)',
         'sup.attention': '{name}: seni bekliyor ({kind}).',
         'sup.input': '{name}: sekmede bir onay/soru seni bekliyor.',
-        # fix-long-turn U2
         'sup.long_turn': '{name} {min} dakikadır tek bir yanıtın içinde — {screen}. İçine hiçbir şey yazılmadı. '
                          'Sekmeye bak ya da turu bitirmek için orada Esc tuşuna bas.',
         'sup.long_turn_bg': "ekranda 'Waiting for background work' yazıyor; genelde arka planda bir döngü/sleep "
                             '(deploy ya da CI bekleme)',
         'sup.long_turn_busy': 'ekran hâlâ çalıştığını gösteriyor',
         'lane.long_turn': 'tek bir yanıtta takılı · {min} dk',
-        # fix-long-turn-tests U2
         'lane.running_tests': '{min} dakikadır testler çalışıyor',
         'lane.running_cmd': '{min} dakikadır {cmd} çalışıyor',
         'sup.long_turn_cmd': 'içindeki {cmd} {cap} dakikalık sınırı geçti ve hâlâ CPU kullanıyor; takılmış olabilir',
@@ -679,7 +677,7 @@ STRINGS = {
         'page.n_hidden': '{n} eski hat gizli',
         'page.stamp': "güncellendi {now} · 30 sn'de bir yenilenir (bir kartın üstündeyken beklenir) · çalışan hatlar üstte",
         'page.empty': 'Hiç zincir ya da nightlane hattı bulunamadı.',
-        # dashboard_page.py (v3 U38)
+        # dashboard_page.py
         'dash.units_today': 'birim bugün',
         'dash.commits': 'commit',
         'dash.copy': 'Kopyala',
@@ -786,7 +784,7 @@ STRINGS = {
         'dash.event.quarantine': 'karantinaya alındı',
         'dash.event.finish': 'bitti',
         'dash.event.head_sha': 'commit',
-        # report.py (v3 U38)
+        # report.py
         'report.title': '☀️ nightlane sabah raporu',
         'report.none': 'Bu aralıkta çalışan hat yok.',
         'report.sum_none': 'bu aralıkta çalışan hat yok; başlatmak için: nightlane "<görev>"',
@@ -838,7 +836,7 @@ STRINGS = {
         'report.questions': 'Sorular',
         'report.decided': 'Senin yerine karar verilenler',
         'report.undo': 'geri almak için: {u}',
-        # wave6-decide U4: her hat için tek sonuç
+        # Her hat için tek sonuç
         'report.r_ready': 'birleştirmeye hazır',
         'report.r_partial': 'kısmen: {m} birimin {n} tanesi',
         'report.r_running': 'hâlâ çalışıyor',
@@ -928,7 +926,7 @@ STRINGS = {
         'dash.v3.tokens': 'token',
         'dash.v3.updated': 'güncellendi',
         'dash.v3.other_project': 'Diğer',
-        # tabs.py — `nightlane tabs` (W40)
+        # tabs.py — `nightlane tabs`
         'tabs.no_cmux': 'Sekmeleri gruplamak için çalışma alanı grupları olan cmux gerekir; lane sekmeleri yine de:',
         'tabs.no_cmux_tidy': 'Sekmeleri gruplamak için çalışma alanı grupları olan cmux gerekir; hiçbir şey değişmedi.',
         'tabs.none': 'Açık lane sekmesi yok.',
@@ -1010,12 +1008,12 @@ def t(key, lang_=None, **kw):
 
 
 def singular(text):
-    """English: '1 units open' → '1 unit open', '1 units are' → '1 unit is' (v3 U39); '21 units' is untouched."""
+    """English: '1 units open' → '1 unit open', '1 units are' → '1 unit is'; '21 units' is untouched."""
     import re
     text = re.sub(r'(?<![\d.,$])1 (unit|lane|cycle|commit|file|question)s are\b', r'1 \1 is', text)
     return re.sub(r'(?<![\d.,$])1 (unit|lane|cycle|commit|file|question)s\b', r'1 \1', text)
 
-# fix-inbox U1 (W126): `nightlane ask` (i18n.py takes added lines only)
+# `nightlane ask`
 STRINGS['en'].update({
     'ask.recorded': 'recorded for the owner: it shows on the page (nightlane inbox) and in the hand-off; carry on '
                     'with your other units',
@@ -1039,7 +1037,7 @@ STRINGS['tr'].update({
     'ask.recommended_mark': '(önerilen)',
 })
 
-# fix-inbox U2 (W127): `nightlane answer` (i18n.py takes added lines only)
+# `nightlane answer`
 STRINGS['en'].update({
     'answer.no_id': 'which question? give its id (q3, or <lane>:U3 / <lane>:ask0)',
     'answer.unknown': 'no open question {id!r}: `nightlane status` and the hand-off list the open ones',
@@ -1065,7 +1063,7 @@ STRINGS['tr'].update({
     'answer.recorded': 'kaydedildi ({goal}); şeridin yazılacak ilerleme dosyası yok',
 })
 
-# fix-inbox U3 (W128): `nightlane suggest` (i18n.py takes added lines only)
+# `nightlane suggest`
 STRINGS['en'].update({
     'suggest.empty': 'the suggestion is empty: say what you propose',
     'suggest.bad_cmd': '--cmd runs only a nightlane command (`nightlane …`), not {cmd!r}',
@@ -1096,7 +1094,7 @@ STRINGS['tr'].update({
     'suggest.typed': 'onaylandı — yönetici sekmesi {tab} haberdar edildi',
     'suggest.queued': 'onaylandı — yönetici sekmesi {tab} meşgul: boşalınca supervisor haber verir',
 })
-# fix-inbox U4 (W128): the page's Needs you / Suggested next / Running / Done
+# The page's Needs you / Suggested next / Running / Done
 STRINGS['en'].update({
     'dash.inbox.needs': 'Needs you',
     'dash.inbox.needs_none': 'Nothing needs you.',
@@ -1160,7 +1158,7 @@ STRINGS['tr'].update({
     'dash.inbox.kind.limit': 'Kullanım sınırı',
 })
 
-# fix-inbox U5 (W129): the page sends answers and approvals itself (loopback only)
+# The page sends answers and approvals itself (loopback only)
 STRINGS['en'].update({
     'dash.inbox.on_the_mac': 'Answer on the Mac: this page is read-only here.',
     'dash.inbox.sending': 'Sending…',
@@ -1176,7 +1174,7 @@ STRINGS['tr'].update({
     'dash.inbox.units_of': '{done}/{total} birim',
 })
 
-# fix-inbox U6: `nightlane inbox` (i18n.py takes added lines only)
+# `nightlane inbox`
 STRINGS['en'].update({
     'inbox.started': 'nightlane inbox: {url}  (serving on this Mac only, pid {pid}; it keeps running in the background)',
     'inbox.already': 'nightlane inbox: already running — {url}',
@@ -1185,7 +1183,7 @@ STRINGS['en'].update({
     'inbox.notify_cmd': 'run nightlane inbox',
     'inbox.doctor': 'the page runs at {url} (pid {pid}): answer questions and approve suggestions there',
 })
-STRINGS['en'].update({  # fix-inbox-server U4
+STRINGS['en'].update({
     'inbox.doctor_many': '{n} inbox servers run for {state}; one is enough',
     'inbox.doctor_many_fix': 'the supervisor stops the ones it started on its next tick; or stop them yourself: '
                              'kill {pids} (keep pid {keep})',
@@ -1198,21 +1196,21 @@ STRINGS['tr'].update({
     'inbox.notify_cmd': 'nightlane inbox çalıştır',
     'inbox.doctor': 'sayfa {url} adresinde çalışıyor (pid {pid}): soruları orada cevapla, önerileri orada onayla',
 })
-STRINGS['tr'].update({  # fix-inbox-server U4
+STRINGS['tr'].update({
     'inbox.doctor_many': '{state} için {n} gelen kutusu sunucusu çalışıyor; biri yeter',
     'inbox.doctor_many_fix': 'gözcü kendi başlattıklarını bir sonraki turda durdurur; ya da kendin durdur: '
                              'kill {pids} (pid {keep} kalsın)',
 })
-STRINGS['en'].update({  # fix-land-queue U3 (W142)
+STRINGS['en'].update({
     'sup.doctor_dead_chain': 'the chain queued after tab {tab} can never start: {why}',
     'sup.doctor_dead_chain_fix': 'the supervisor drops it on its next tick; or drop it now: {cmd}',
 })
-STRINGS['tr'].update({  # fix-land-queue U3 (W142)
+STRINGS['tr'].update({
     'sup.doctor_dead_chain': '{tab} sekmesinden sonra sıraya alınan zincir hiç başlayamaz: {why}',
     'sup.doctor_dead_chain_fix': 'gözcü bir sonraki turda onu siler; ya da şimdi sil: {cmd}',
 })
 
-# easy-verify U1: `nightlane verify` with no goal argument finds the plan itself (i18n.py takes added lines only)
+# `nightlane verify` with no goal argument finds the plan itself
 STRINGS['en'].update({
     'verify.found_one': 'checking {path} (found it; pass a file to choose another)',
     'verify.found_many': 'checking {n} goal files in {folder} (found them; pass a file to choose another)',
@@ -1226,7 +1224,7 @@ STRINGS['tr'].update({
                          'nightlane verify <file.md> çalıştır',
 })
 
-# easy-verify U4: `nightlane init --action` writes the GitHub Action workflow (i18n.py takes added lines only)
+# `nightlane init --action` writes the GitHub Action workflow
 STRINGS['en'].update({
     'init.action_wrote': 'wrote {path} (it checks {goal} on every push and pull request)',
     'init.action_wrote_nogoal': 'wrote {path} (no plan found yet: the action looks for PLAN.md, TODO.md and the '

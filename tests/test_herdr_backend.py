@@ -1,4 +1,4 @@
-"""v3 U7h: the herdr backend — requests per method against a fake herdr socket server, readiness from herdr's own
+"""The herdr backend — requests per method against a fake herdr socket server, readiness from herdr's own
 agent state, draft/blocked refusal, selection, the lane's recorded socket, and a real smoke test against an
 ISOLATED throwaway herdr server (temp HOME / config / socket — never the owner's ~/.config/herdr/herdr.sock)."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
@@ -23,6 +23,18 @@ DRAFT_PROMPT = 'some output\n────────\n> half-typed by the owner
 def short_tmp():
     # AF_UNIX paths are limited to ~104 bytes on macOS: keep sockets under /tmp, not a long $TMPDIR
     return tempfile.mkdtemp(prefix='aph', dir='/tmp' if os.path.isdir('/tmp') else None)
+
+
+def stop_server(srv, thread):
+    """Stop a listening socket and the thread blocked in its accept(). A plain close() does not wake that accept() on
+    Linux: the thread lived on and, once the fd number was reused, could take a connection meant for another test's
+    server (CI, 5 Dec: a later test's HTTP request read as a herdr request, and that test hung in shutdown())."""
+    try:
+        srv.shutdown(socket.SHUT_RDWR)  # Linux: the blocked accept() returns an error now
+    except OSError:
+        pass  # macOS: not connected; there close() alone ends the accept()
+    srv.close()
+    thread.join(10)
 
 
 class FakeHerdr:
@@ -84,7 +96,7 @@ class FakeHerdr:
                 c.sendall((json.dumps(out) + '\n').encode())
 
     def close(self):
-        self.srv.close()
+        stop_server(self.srv, self.t)
 
 
 class FakeSocket(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""v3 U9a: `nightlane init` merges hooks next to existing ones, idempotently, with a backup."""
+"""`nightlane init` merges hooks next to existing ones, idempotently, with a backup."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import glob, json, os, shutil, subprocess, sys, tempfile, unittest
@@ -81,7 +81,7 @@ class Cli(unittest.TestCase):
                         NIGHTLANE_STATE_DIR=os.path.join(self.tmp, 'state'), NIGHTLANE_NO_NOTIFY='1')
         self.env.pop('NIGHTLANE_GOAL_DIR', None)
         os.makedirs(self.env['HOME'])
-        self.settings = os.path.join(self.proj, '.claude', 'settings.local.json')  # W59: the default
+        self.settings = os.path.join(self.proj, '.claude', 'settings.local.json')  # the default
 
     def run_(self, *args):
         return subprocess.run([sys.executable, '-m', 'nightlane', 'init', *args], capture_output=True, text=True,
@@ -102,7 +102,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(read(goal), plan.for_lanes(init.fill_known(read(init.TEMPLATE), self.proj, goal), False))  # U3, U6
         self.assertNotIn('<repo>', read(goal))
         self.assertTrue(read(goal[:-3] + '-PROGRESS.md').startswith('# Nightlane progress'))
-        self.assertFalse(os.path.exists(os.path.join(self.proj, '.gitignore')))  # W59: never edited
+        self.assertFalse(os.path.exists(os.path.join(self.proj, '.gitignore')))  # never edited
         self.assertFalse(os.path.exists(os.path.join(self.proj, '.claude', 'settings.json')))
         self.assertIn('nightlane run .claude/plans/active/NIGHTLANE-main.md', r.stdout)  # U12: matches the README
 
@@ -132,7 +132,7 @@ class Cli(unittest.TestCase):
         self.assertIn('already wired', r2.stdout)
         self.assertEqual(read(self.settings), first)
         self.assertEqual(len(glob.glob(self.settings + '.nightlane-bak-*')), 1)
-        self.assertEqual(read(os.path.join(self.proj, '.gitignore')), 'node_modules/')  # W59: untouched
+        self.assertEqual(read(os.path.join(self.proj, '.gitignore')), 'node_modules/')  # untouched
 
     def test_invalid_json_is_refused_untouched(self):
         self.put('{ "hooks": { // a comment\n }')
@@ -177,7 +177,7 @@ class Cli(unittest.TestCase):
 
 
 class W59LocalByDefault(unittest.TestCase):
-    """W59: hooks hold the home path → the local settings file by default, kept out of git without editing .gitignore;
+    """Hooks hold the home path → the local settings file by default, kept out of git without editing .gitignore;
     no starter goal when the project already has goal files."""
 
     def setUp(self):

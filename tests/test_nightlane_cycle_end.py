@@ -1,4 +1,4 @@
-"""U4: background-task deferral, no-progress breaker, per-cycle facts in cycles[]."""
+"""Background-task deferral, no-progress breaker, per-cycle facts in cycles[]."""
 import json, os, subprocess, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _r, _rj, _w, _wj  # noqa: E402

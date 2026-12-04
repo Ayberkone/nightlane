@@ -1,4 +1,4 @@
-"""Settings: environment variables first, then an optional `~/.nightlane/config.toml`, then neutral defaults (v3 U5).
+"""Settings: environment variables first, then an optional `~/.nightlane/config.toml`, then neutral defaults.
 
 Every knob is named by its environment variable (`NIGHTLANE_STATE_DIR`, `NIGHTLANE_SUP_SILENT`, ...). The config file
 uses the same names, lower-case and without the `NIGHTLANE_` prefix. A `[section]` joins its name to the key:
@@ -224,20 +224,20 @@ def lang():
 
 
 def close_finished_tabs():
-    """W130: the supervisor closes a finished lane's tab by itself. `close_finished_tabs = false` (or
+    """The supervisor closes a finished lane's tab by itself. `close_finished_tabs = false` (or
     NIGHTLANE_CLOSE_FINISHED_TABS=off) keeps every finished tab open."""
     return str(get('NIGHTLANE_CLOSE_FINISHED_TABS') or 'on').strip().lower() not in ('off', '0', 'false', 'no', 'none')
 
 
 def checks_mode():
-    """W134: `[lane] checks = full` (or NIGHTLANE_LANE_CHECKS=full) makes the gate run the whole Verify-all every
+    """`[lane] checks = full` (or NIGHTLANE_LANE_CHECKS=full) makes the gate run the whole Verify-all every
     cycle; the default `picked` runs only the tests the cycle's change touches between full runs."""
     v = str(get('NIGHTLANE_LANE_CHECKS') or 'picked').strip().lower()
     return 'full' if v in ('full', 'all', 'off', '0', 'false', 'no', 'none') else 'picked'
 
 
 def full_checks_every(default=5):
-    """W134: every Nth gate check runs the whole Verify-all (`[lane] full_checks_every`, default 5; 1 = always)."""
+    """Every Nth gate check runs the whole Verify-all (`[lane] full_checks_every`, default 5; 1 = always)."""
     try:
         n = int(float(get('NIGHTLANE_LANE_FULL_CHECKS_EVERY', default)))
     except (TypeError, ValueError):

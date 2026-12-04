@@ -40,7 +40,7 @@ TERMINAL_VARS = ('CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'CMUX_PANEL_ID', 'CMUX_
 for _k in TERMINAL_VARS:
     _os.environ.pop(_k, None)
 # W143 starts every lane tab with prompt suggestions off; the recorded launch env must not depend on the tab the
-# suite runs in (3 Dec: two test_recover_u1 tests failed only inside a lane tab).
+# suite runs in (3 Dec: two test_recover_records_launch tests failed only inside a lane tab).
 _os.environ.pop('CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION', None)
 # ... and a fixed terminal size: the gate's Verify-all inherits a tiled lane pane's narrow COLUMNS, so the report
 # wrapped owner questions at ~25 columns and 8 report tests failed only there (1 Dec, U2 rejected). A test that needs
@@ -62,13 +62,13 @@ SANDBOX_VARS = ('NIGHTLANE_STATE_DIR', 'NIGHTLANE_DASHBOARD_DIR', 'NIGHTLANE_CON
 # the owner's real sidebar. Off for the whole run; tests/test_cmux_notify.py turns it on with a fake cmux.
 _os.environ['NIGHTLANE_NOTIFY_CMUX'] = 'off'
 # W43: a lane start would run the goal's Verify-all in a background process; off for the whole run, so no test leaves
-# a test run behind. tests/test_baseline_u1.py turns it on.
+# a test run behind. tests/test_baseline_run.py turns it on.
 _os.environ['NIGHTLANE_BASELINE'] = 'off'
 # W53: a lane whose units are all ticked would run one more agent turn (the fresh review) before it is done; off for
-# the whole run, so older tests keep their cycle counts. tests/test_review_u4.py turns it on.
+# the whole run, so older tests keep their cycle counts. tests/test_review_fresh_round.py turns it on.
 _os.environ['NIGHTLANE_LANE_REVIEW'] = 'off'
 # W90: a dashboard build would read the real `cmux tree` for its "can close" tabs; off for the whole run.
-# tests/test_dashboard_can_close_w90.py turns it on with a fake tree.
+# tests/test_dashboard_can_close.py turns it on with a fake tree.
 _os.environ['NIGHTLANE_DASH_TABS'] = 'off'
 # W93: `nightlane start` now ensures the supervisor; a test start must not leave a detached supervisor behind (in a
 # lane's worktree it would even start the installed copy). Off for the whole run; the ensure tests clear it themselves.
@@ -76,10 +76,10 @@ _os.environ['NIGHTLANE_SUP_NO_DAEMON'] = '1'
 # the supervisor loop never starts a real loopback inbox server from a test (one leaked on :8765, 2 Dec)
 _os.environ['NIGHTLANE_INBOX_SERVER'] = '0'
 # W95/W97: a supervisor tick names and describes the registered manager's real cmux workspace; test queues register
-# a manager, so off for the whole run. tests/test_tile_u6.py turns it on with a fake cmux.
+# a manager, so off for the whole run. tests/test_tile_manager_workspace.py turns it on with a fake cmux.
 _os.environ['NIGHTLANE_CMUX_HOME'] = 'off'
 # fix-first-run U5: `plan` asks a logged-in claude by default; the suite never starts a real one.
-# tests/test_first_run_u5.py turns it on with a fake agent.
+# tests/test_plan_agent_by_default.py turns it on with a fake agent.
 _os.environ['NIGHTLANE_PLAN_AGENT'] = 'off'
 SUITE_VARS = SANDBOX_VARS + ('NIGHTLANE_NOTIFY_CMUX', 'NIGHTLANE_BASELINE', 'NIGHTLANE_LANE_REVIEW', 'NIGHTLANE_DASH_TABS',
                              'NIGHTLANE_SUP_NO_DAEMON', 'NIGHTLANE_CMUX_HOME', 'NIGHTLANE_PLAN_AGENT',
@@ -90,7 +90,7 @@ SUITE_VARS = SANDBOX_VARS + ('NIGHTLANE_NOTIFY_CMUX', 'NIGHTLANE_BASELINE', 'NIG
 # A test over NIGHTLANE_TEST_TIME_LIMIT seconds (default 60; 0 = off, for slow machines) fails with its name, so a
 # real-clock wait (the 45-minute limit fallback that hid as "machine load" for a week, U39) can't pass silently.
 # While a test runs past the limit, faulthandler dumps every thread's stack to stderr once, to show where it waits.
-# Installed on import; every suite run imports this module (test_speed_u40 does, among ~25 others).
+# Installed on import; every suite run imports this module (test_suite_speed_guard does, among ~25 others).
 import faulthandler
 import os
 import sys

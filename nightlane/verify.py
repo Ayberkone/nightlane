@@ -1,4 +1,4 @@
-"""`nightlane verify <goal.md>` — the standalone proof auditor (v3 U13).
+"""`nightlane verify <goal.md>` — the standalone proof auditor.
 
 Works for any repo and any goal file, whoever ran the agent (nightlane, firstmate, herdr, a hand-run session):
 no lane, no state dir. For every ticked unit it asks git whether the claimed `done: <sha>` is real.
@@ -8,7 +8,8 @@ no lane, no state dir. For every ticked unit it asks git whether the claimed `do
               (a tick with no sha counts when exactly one commit newer than the goal file has a subject that
               starts with the unit's id, e.g. `feat: U4 …`; the output says "matched by commit subject"; a plain
               item with no id counts when exactly one such commit's subject IS the item's text, normalised —
-              a subject that only contains it is shown as `maybe: <sha> <subject>` and stays CLAIMED)
+              a subject that only contains it, or shares its words, is shown as `maybe: <sha> <subject>` and stays
+              CLAIMED; the commit that first added the goal file counts too when it also holds other changes)
     CLAIMED   no sha (or two or more such commits), a sha git doesn't know, a sha that predates the goal file, or (with --run-verify)
               a `verify:` command that fails on the current checkout (or, with --at-commit, at the unit's own commit),
               or (with --unit-age) a sha older than the commit that added that unit's `- [ ] U<n>` line
@@ -84,7 +85,7 @@ CWD_NOTE = 'the folder this ran from: the goal file is outside git and no lane r
 
 
 def repo_source(goal, repo=None):
-    """W133 U3: (root, how) — the repo a goal's ticks are checked in and why. how: 'given' (--repo), 'lane' (a lane
+    """(root, how) — the repo a goal's ticks are checked in and why. how: 'given' (--repo), 'lane' (a lane
     runs or ran this goal: its own repo, core.lane_repo), 'goal' (the goal file's own repo) or 'cwd' (none of those:
     the folder this ran from, said out loud by render/accept). root is None when nothing is a git repo."""
     if repo:
@@ -115,7 +116,7 @@ def goal_added(repo, goal):
 
 
 def lane_start(repo, goal):
-    """W87: for a goal file git doesn't track (a lane on another repo keeps it out of git), the commit the lane
+    """For a goal file git doesn't track (a lane on another repo keeps it out of git), the commit the lane
     started from (refs/nightlane/start/<branch>); ticks are dated against it as against a goal commit."""
     from nightlane import worktree
     if _git(repo, 'ls-files', '--', os.path.relpath(os.path.realpath(goal), os.path.realpath(repo))):
@@ -124,7 +125,7 @@ def lane_start(repo, goal):
 
 
 def born_ticked(repo, added, goal):
-    """v3 U30: the shas already ticked in the goal file as it was when it first entered git (commit `added`).
+    """The shas already ticked in the goal file as it was when it first entered git (commit `added`).
     Those ticks came in with the file, so "predates the goal file" says nothing about them: a goal file that is
     committed after the work (plan → run → commit it for CI) must not turn honest ticks into CLAIMED."""
     if not added:
@@ -241,7 +242,7 @@ def where_text(ci):
 
 
 def subject_match(uid, rows):
-    """Wave 6 W18: the full shas in `rows` ([{sha, subject}]) whose subject starts with the unit id as a word,
+    """The full shas in `rows` ([{sha, subject}]) whose subject starts with the unit id as a word,
     after an optional `type(scope)!:` prefix: `feat: U4 …`, `U4: …`, `fix(run): U4 …`, not `U41` or `see U4`.
     A tick without `done: <sha>` is proven only when exactly one commit newer than the goal file matches."""
     if not uid:
@@ -250,18 +251,18 @@ def subject_match(uid, rows):
     return [r['sha'] for r in rows or [] if pat.match(r.get('subject') or '')]
 
 
-# easy-verify R1: only these conventional-commit types are stripped before text matching. Any other `Word:` stays
+# Only these conventional-commit types are stripped before text matching. Any other `Word:` stays
 # part of the subject, so `Revert: Add a --json flag` or `WIP: …` never proves `Add a --json flag` (`revert` and
 # `wip` are left out on purpose: they say the opposite of done).
 CC_TYPES = ('feat', 'feature', 'fix', 'bugfix', 'hotfix', 'docs', 'doc', 'style', 'refactor', 'perf', 'test',
             'tests', 'build', 'ci', 'chore')
 _PREFIX_RE = re.compile(r'^(?:' + '|'.join(CC_TYPES) + r')(?:\([^)]*\))?!?:\s+', re.I)
 _EDGE = ' \t`*_"\'.,;:!?()[]<>-–—'
-MAYBE_MIN = 12   # easy-verify U2: a subject that only contains the item's text (or the reverse) is a "maybe" from here
+MAYBE_MIN = 12   # a subject that only contains the item's text (or the reverse) is a "maybe" from here
 
 
 def normalise_subject(text):
-    """easy-verify U2: an item's text or a commit subject, compared by: no `done:`/`commit <sha>` tag, no backticks,
+    """An item's text or a commit subject, compared by: no `done:`/`commit <sha>` tag, no backticks,
     no `type(scope)!:` prefix (a known type only, CC_TYPES), no surrounding punctuation or trailing
     period, one space, lower case."""
     t = goalfile.DONE_RE.sub('', text or '')
@@ -272,7 +273,7 @@ def normalise_subject(text):
 
 
 def text_match(title, rows):
-    """easy-verify U2: (exact, maybe) for a plain checklist item. exact = the rows whose normalised subject equals the
+    """(exact, maybe) for a plain checklist item. exact = the rows whose normalised subject equals the
     item's normalised text; maybe = when none does, the rows whose subject contains it or is contained in it, the
     shorter side at least MAYBE_MIN characters. Only an exact single match proves a tick (never fooled)."""
     want = normalise_subject(title)
@@ -290,6 +291,74 @@ def text_match(title, rows):
     return exact, [] if exact else maybe
 
 
+# Near matches: an agent's commit subject often paraphrases its plan item ("Set up project structure" for "Create
+# project skeleton"). Such a commit is only ever suggested (`maybe:`), never proof: VERIFIED stays an exact tie.
+_STOP = frozenset('a an the and or of to in on for with by from at as into under up is are be it its this that via '
+                  'all so then when our my your their'.split())
+_WORD_RE = re.compile(r'[a-z0-9]+')
+_UID_TOKEN_RE = re.compile(r'^[ur]\d+[a-z]?$')
+NEAR_MIN = 0.35        # word-overlap score from which a commit is shown as `maybe:`
+NEAR_GENERIC_W = 0.3   # weight of a verb every plan and every subject uses ("add", "create", …)
+
+
+def _stem(w):
+    """Light stemming, enough to pair `flags`/`flag`, `parsing`/`parse`, `added`/`add`."""
+    if len(w) > 4 and w.endswith('ies'):
+        w = w[:-3] + 'y'
+    elif len(w) > 5 and w.endswith('ing'):
+        w = w[:-3]
+    elif len(w) > 4 and w.endswith('ed'):
+        w = w[:-2]
+    elif len(w) > 3 and w.endswith('s') and not w.endswith('ss'):
+        w = w[:-1]
+    return w[:-1] if len(w) > 3 and w.endswith('e') else w
+
+
+_GENERIC = frozenset(_stem(w) for w in 'add create implement make set setup support write update use handle '
+                     'introduce initial new improve change wire basic simple proper do get'.split())
+
+
+def words(text):
+    """The words an item or subject is compared by: normalised (normalise_subject), no stopwords, no `U<n>` ids,
+    no one-letter words, lightly stemmed."""
+    return {_stem(w) for w in _WORD_RE.findall(normalise_subject(text))
+            if len(w) > 1 and w not in _STOP and not _UID_TOKEN_RE.match(w)}
+
+
+def _weight(ws):
+    return sum(NEAR_GENERIC_W if w in _GENERIC else 1.0 for w in ws)
+
+
+def near_score(a, b):
+    """How much two word sets (words()) overlap, 0..1 (weighted cosine; generic verbs count little). 0 unless they
+    share at least one word that is not a generic verb."""
+    shared = a & b
+    if not shared or shared <= _GENERIC:
+        return 0.0
+    return _weight(shared) / ((_weight(a) * _weight(b)) ** 0.5)
+
+
+def near_matches(title, rows, n=3):
+    """The rows ([{sha, subject}]) whose subject shares the most words with `title`, best first, at most n, each
+    scoring NEAR_MIN or more. Shown as `maybe:`, never proof."""
+    want = words(title)
+    if not want:
+        return []
+    scored = [(near_score(want, words(r.get('subject'))), i, r) for i, r in enumerate(rows or [])]
+    return [r for s, _, r in sorted((x for x in scored if x[0] >= NEAR_MIN), key=lambda x: (-x[0], x[1]))[:n]]
+
+
+def commit_files(repo, added, tip='HEAD'):
+    """{full sha: [files]} for the commits after `added` on `tip`'s history (one git call)."""
+    out = _git(repo, 'log', '--format=%x00%H', '--name-only', '--no-renames', f'{added}..{tip}') if added else None
+    files = {}
+    for chunk in (out or '').split('\x00'):
+        lines = [x for x in chunk.splitlines() if x.strip()]
+        if lines:
+            files[lines[0]] = lines[1:]
+    return files
+
+
 def commits_after(repo, added, tip='HEAD'):
     """[{sha, subject}] for the commits after `added` (the goal file's first commit) on HEAD's history (or `tip`'s)."""
     out = _git(repo, 'log', '--format=%H%x09%s', f'{added}..{tip}') if added else None
@@ -298,6 +367,16 @@ def commits_after(repo, added, tip='HEAD'):
         sha, _, subject = line.partition('\t')
         rows.append({'sha': sha, 'subject': subject})
     return rows
+
+
+def plan_commit_row(repo, sha, goal_rel):
+    """[{sha, subject}] for the commit that first added the plan, when it also changed other files: the plan was
+    written (often ticked) in the same commit as the work, so that commit is a candidate too. Its match says so
+    in its note. [] for a commit that only added the plan (and the progress file)."""
+    ci = commit_info(repo, sha) if sha else None
+    if not ci or all(_bookkeeping(f, goal_rel) for f in ci['files']):
+        return []
+    return [{'sha': ci['sha'], 'subject': ci['subject']}]
 
 
 def commits_since_ts(repo, ts):
@@ -312,7 +391,7 @@ def _bookkeeping(path, goal_rel):
 
 
 def timed_out(vr):
-    """bug-bash U2: 'timed out after 300 s' (as the gate says it), so a hanging check says which limit it hit (--timeout)."""
+    """'timed out after 300 s' (as the gate says it), so a hanging check says which limit it hit (--timeout)."""
     return f'timed out after {vr["limit"]} s' if vr.get('limit') else 'timed out'
 
 
@@ -343,7 +422,7 @@ def run_verify(cmd, repo, timeout):
         return {'cmd': cmd, 'ok': False, 'rc': None, 'timeout': True, 'tail': '', 'limit': timeout}
     lines = ((out or '') + (err or '')).strip().splitlines()
     tail = '\n'.join(lines[-3:])
-    # W68: `head` keeps the first lines too: a tool that can't start says why there, before its stack trace
+    # `head` keeps the first lines too: a tool that can't start says why there, before its stack trace
     return {'cmd': cmd, 'ok': p.returncode == 0, 'rc': p.returncode, 'timeout': False, 'tail': tail[-400:],
             'head': '\n'.join(lines[:30])[:3000]}
 
@@ -367,7 +446,7 @@ def sub_cwd(cmd, wt, sub):
 
 
 def run_verify_at(cmd, repo, sha, timeout, sub=None):
-    """v3 U34: run `cmd` in a temp detached `git worktree` at `sha`, then remove the worktree, also after a
+    """Run `cmd` in a temp detached `git worktree` at `sha`, then remove the worktree, also after a
     timeout or an error. The result carries `at` (the short sha). For a commit of nested repo `sub` the worktree
     sits at <tmp>/root/<sub>, so a command written from the root (`cd <sub> && …`) works too (sub_cwd)."""
     tmp = tempfile.mkdtemp(prefix='nightlane-verify-')
@@ -381,7 +460,7 @@ def run_verify_at(cmd, repo, sha, timeout, sub=None):
             return {'cmd': cmd, 'ok': False, 'rc': None, 'timeout': False, 'at': sha[:12],
                     'tail': f'could not check out {sha[:7]} in a worktree: {why}'[-400:]}
         from nightlane import worktree
-        worktree.bring_deps(repo, wt)  # W64
+        worktree.bring_deps(repo, wt)
         res = run_verify(cmd, sub_cwd(cmd, wt, sub), timeout)
         res['at'] = sha[:12]
         return res
@@ -392,7 +471,7 @@ def run_verify_at(cmd, repo, sha, timeout, sub=None):
 
 
 def unit_added(repo, rel, uid):
-    """v3 U34: the full sha of the commit that added the open unit line `- [ ] <uid> …` to the goal file, or
+    """The full sha of the commit that added the open unit line `- [ ] <uid> …` to the goal file, or
     None unless that resolves to exactly one commit (never added open, added twice, or git can't tell). The
     pickaxe (`git log -S`) only narrows the commits; each is then checked by counting the line in it and in its
     first parent, so prose that mentions the id doesn't count."""
@@ -416,7 +495,7 @@ def unit_added(repo, rel, uid):
 
 
 def _branch(root):
-    """v3 U19b: {'branch', 'worktree'}: the branch whose history is audited, and whether it is a linked worktree."""
+    """{'branch', 'worktree'}: the branch whose history is audited, and whether it is a linked worktree."""
     try:
         from nightlane import worktree
         return worktree.info(root)
@@ -428,7 +507,7 @@ FULL_SHA_RE = re.compile(r'^[0-9a-f]{40}$')
 
 
 def lane_record(goal, st=None):
-    """W145: the record of the lane that runs (or ran) this goal file — `st` when the caller has it, else looked up
+    """The record of the lane that runs (or ran) this goal file — `st` when the caller has it, else looked up
     in the state dir. None for a goal no lane ran (a plain `nightlane verify` in any repo)."""
     if isinstance(st, dict):
         return st
@@ -443,14 +522,14 @@ LANDED_SHA_RE = re.compile(r'^[0-9a-f]{7,40}$')
 
 
 def landed_sha(lane):
-    """W145: the sha a lane's record says it landed at (`nightlane land` writes it), or None."""
+    """The sha a lane's record says it landed at (`nightlane land` writes it), or None."""
     ld = lane.get('landed') if isinstance(lane, dict) else None
     sha = ld.get('sha') if isinstance(ld, dict) else None
     return sha if isinstance(sha, str) and LANDED_SHA_RE.match(sha) else None
 
 
 def landed_proven(lane, names):
-    """W145: the ticks of `names` (every ticked unit, as `id or title[:40]`) that were proven when the lane landed.
+    """The ticks of `names` (every ticked unit, as `id or title[:40]`) that were proven when the lane landed.
     A landed lane never drops to CLAIMED because its branch was deleted, its worktree removed or its commits
     squashed: the proof stands as it was at landing. `landed.proven` is the list kept at land time; an older
     record without it counts every tick when nothing was claimed at finish (its saved `units`) and no tick was
@@ -469,7 +548,7 @@ def landed_proven(lane, names):
 
 
 def lane_refs(lane):
-    """W145: (start, tips) of a lane, read from its record without asking git: the commit it started from and the
+    """(start, tips) of a lane, read from its record without asking git: the commit it started from and the
     ends of its own history (its branch, the head it finished on). A rev git doesn't know proves nothing later."""
     if not isinstance(lane, dict):
         return None, []
@@ -482,9 +561,9 @@ def lane_refs(lane):
 
 def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_commit=False, unit_age=False, st=None):
     """{'goal', 'repo', 'units': [...], 'summary': {...}} or {'error': ...}.
-    at_commit (v3 U34): run each `verify:` at the unit's own commit in a temp worktree, not on the checkout.
-    unit_age (v3 U34): also CLAIM a tick whose commit predates the commit that added its unit line.
-    st (W145): the lane's record when the caller has it. For a lane's goal the answer is the lane's own: a goal
+    at_commit: run each `verify:` at the unit's own commit in a temp worktree, not on the checkout.
+    unit_age: also CLAIM a tick whose commit predates the commit that added its unit line.
+    st: the lane's record when the caller has it. For a lane's goal the answer is the lane's own: a goal
     file git doesn't track is dated by the lane's start commit, and a sha that is neither in HEAD's history nor
     in the lane's own (its branch, the head it finished on, the commit it landed at) is CLAIMED — the same on
     every screen. A landed lane keeps the proof it had at landing (landed_proven)."""
@@ -497,11 +576,13 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
                          + ('' if repo else f' (nor {os.getcwd()}, the folder this ran from; no lane repo for it is left)'
                                             ' — pass --repo DIR')}
     g = goalfile.parse_goal_text(text)
+    nested = len(NESTED_BOX_RE.findall(text))
     added = goal_added(root, goal)
-    start = None if added else lane_start(root, goal)  # W87: the lane's start commit is itself on the base
+    plan_commit = added  # the commit that first added the plan file (None when git doesn't track it)
+    start = None if added else lane_start(root, goal)  # the lane's start commit is itself on the base
     lane = lane_record(goal, st)
     lane_from, lane_tips = lane_refs(lane)
-    if not added and not start:  # W145: no goal commit, no start ref: the lane's record knows where it started
+    if not added and not start:  # no goal commit, no start ref: the lane's record knows where it started
         start = lane_from
     added = added or start
     born = born_ticked(root, added, goal)
@@ -516,13 +597,14 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
             m = ALT_SHA_RE.search(u['title'])
             if m:
                 u['sha'], u['sha_from'] = (m.group(1) or m.group(2)).lower(), m.group(0).strip()
-        if not u['sha'] and added:   # W18: no sha anywhere on the line; try the commit subjects
+        if not u['sha'] and added:   # no sha anywhere on the line; try the commit subjects
             if newer is None:
                 newer = commits_after(root, added)
-                if landed_sha(lane):  # W145: a landed lane's commits are also the ones under its landing commit
+                if landed_sha(lane):  # a landed lane's commits are also the ones under its landing commit
                     seen = {r['sha'] for r in newer}
                     newer = newer + [r for r in commits_after(root, added, landed_sha(lane)) if r['sha'] not in seen]
-            if not u['id']:  # easy-verify U2: a plain checklist item, matched by its text
+                newer = newer + plan_commit_row(root, plan_commit, rel)
+            if not u['id']:  # a plain checklist item, matched by its text
                 exact, u['maybe'] = text_match(u['title'], newer)
                 if len(exact) == 1:
                     u['sha'], u['matched'] = exact[0]['sha'], 'text'
@@ -534,6 +616,15 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
                 u['sha'], u['matched'] = hits[0], 'subject'
             elif hits:
                 u['ambiguous'] = len(hits)
+    want_near = [u for u in ticked if not u['id'] and not u['sha'] and not u['same_text'] and len(u['maybe']) < 3]
+    if want_near and newer:  # paraphrased subjects: suggested as `maybe:`, never proof
+        tied = [u['sha'].lower() for u in ticked if u['sha']]
+        files = commit_files(root, added)
+        pool = [r for r in newer if not any(r['sha'].startswith(t) for t in tied)  # it proves another tick
+                and not (r['sha'] in files and all(_bookkeeping(f, rel) for f in files[r['sha']]))]  # ticks only
+        for u in want_near:
+            u['maybe'] = u['maybe'] + near_matches(u['title'], [r for r in pool if r not in u['maybe']],
+                                                   3 - len(u['maybe']))
     infos = {}
     for u in ticked:
         if u['sha'] and u['sha'] not in infos:
@@ -551,7 +642,7 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
         row = {'id': u['id'], 'title': u['title'][:120], 'sha': u['sha'][:12] if u['matched'] else u['sha'], 'sha_from': u['sha_from'],
                'status': 'VERIFIED', 'reason': None, 'note': None, 'matched': u['matched'],
                'flags': [], 'commit': None, 'verify': u['verify'], 'verify_result': None, 'unit_added': None,
-               'maybe': [{'sha': r['sha'][:12], 'subject': r['subject'][:120]} for r in u['maybe'][:3]]}
+               'with_plan': False, 'maybe': [{'sha': r['sha'][:12], 'subject': r['subject'][:120]} for r in u['maybe'][:3]]}
         ci = infos.get(u['sha']) if u['sha'] else None
         if not u['sha'] and u['same_text']:
             shas = ', '.join(r['sha'][:7] for r in u['same_text'][:5])
@@ -570,7 +661,7 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
         elif ci is None:
             subs = sub_repos(root)
             inside = f' or the {plural(len(subs), "repo")} inside it' if subs else ''
-            # bug-bash U2: in a repo with no commits yet, say so instead of blaming the sha
+            # In a repo with no commits yet, say so instead of blaming the sha
             empty = '' if head or subs else '; the repo has no commits yet'
             row.update(status='CLAIMED', reason=f'sha {u["sha"]} is not a commit in this repo{inside}{empty}')
         else:
@@ -604,12 +695,15 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
                                                             f'{u["id"]} ({ua[:7]})')
             if u['matched'] and row['status'] == 'VERIFIED' and not row['note']:
                 row['note'] = 'matched by commit subject'
+                if ci['sha'] == plan_commit:  # the plan came in with the work: say so, it is not dated
+                    row['note'] += '; the same commit added the plan, so git can\'t show the plan came first'
+                    row['with_plan'] = True
             others = [x for x in by_full.get(ci['sha'], []) if x != name]
             if others:
                 row['flags'].append(f'same sha as {", ".join(others)}')
             if sub_head and ci['sha'] != sub_head and not _is_ancestor(at, ci['sha'], sub_head):
                 row['flags'].append(f'not in {sub}\'s HEAD history' if sub else 'not in HEAD\'s history')
-                # W145: for a lane's goal the strict answer wins: a commit only another branch holds is not this
+                # For a lane's goal the strict answer wins: a commit only another branch holds is not this
                 # lane's work, on any screen (a goal no lane ran keeps the flag alone)
                 if (lane is not None and not sub and row['status'] == 'VERIFIED'
                         and not any(_is_ancestor(root, ci['sha'], t) for t in lane_tips)):
@@ -620,7 +714,7 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
             elif all(_bookkeeping(f, rel) for f in ci['files']):
                 row['flags'].append('only touches the goal/progress files')
         if row['status'] == 'CLAIMED' and (u['id'] or u['title'][:40]) in at_landing:
-            # W145: git can no longer show it (branch deleted, squashed, cherry-picked), the landing record can
+            # git can no longer show it (branch deleted, squashed, cherry-picked), the landing record can
             row.update(status='VERIFIED', reason=None, note=f'proven when the lane landed at {landed_sha(lane)[:7]}')
         if run_verify_cmds and u['verify'] and at_commit and not ci:
             row['verify_result'] = None   # no commit to check out; the tick is already CLAIMED
@@ -632,7 +726,7 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
                 why = timed_out(res) if res['timeout'] else f'exit {res["rc"]}'
                 row.update(status='CLAIMED', reason=f'verify command failed ({why})')
         row['suspicious'] = bool(row['flags'])
-        # easy-verify U3: how the tick found its commit, for --json readers
+        # How the tick found its commit, for --json readers
         row['match'] = ({'text': 'text', 'subject': 'id-subject'}.get(u['matched']) if u['matched']
                         else 'sha' if u['sha'] else None)
         rows.append(row)
@@ -648,7 +742,7 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
                     'verify_ran': sum(r['verify_result'] is not None for r in rows),
                     'verify_at_commit': bool(run_verify_cmds and at_commit), 'verify_asked': bool(run_verify_cmds),
                     'unit_age': bool(unit_age), 'unit_dated': sum(bool(r['unit_added']) for r in rows),
-                    'ok': not claimed},
+                    'nested': nested, 'ok': not claimed},
     }
 
 
@@ -700,7 +794,7 @@ def _run_hint(g, res):
 
 
 def item_arg(title, n=40):
-    """easy-verify U2: a plain item's text as accept/reject take it: a word-boundary prefix of at most n chars
+    """A plain item's text as accept/reject take it: a word-boundary prefix of at most n chars
     (a unique prefix is enough), in double quotes when that is safe for the shell, else shell-quoted."""
     t = ' '.join(ALT_SHA_RE.sub('', goalfile.DONE_RE.sub('', title)).replace('`', '').split()).strip(_EDGE) or title
     if len(t) > n:
@@ -710,9 +804,9 @@ def item_arg(title, n=40):
 
 
 def headline(res):
-    """W9: the first line answers "is it proven, and what now"."""
+    """The first line answers "is it proven, and what now"."""
     s, g = res['summary'], short_arg(res['goal'])
-    if not s['ticked'] and not s['open']:  # bug-bash U1: not "0 open — next: run it"
+    if not s['ticked'] and not s['open']:  # not "0 open — next: run it"
         return (f'✗ no units in {g}: a unit line looks like `- [ ] U1 <what>` (nightlane plan "<idea>" '
                 'writes a goal file)')
     if not s['ticked']:
@@ -727,14 +821,14 @@ def headline(res):
             u = r0['id']
         elif any(r['id'] for r in res['units']):
             u = 'U<n>'
-        else:  # easy-verify U2: a plain checklist has no ids, so name the item by its text, never `U<n>`
+        else:  # a plain checklist has no ids, so name the item by its text, never `U<n>`
             r0 = claimed[0]
             u = item_arg(r0['title'])
             if r0.get('maybe'):
                 sha = r0['maybe'][0]['sha'][:7]
         return (f'✗ {proven}, {s["claimed"]} only claimed' + (f', {sus} suspicious' if sus else '')
                 + f' — next: check {u}, then nightlane accept {g} {u} --sha {sha}, or nightlane reject {g} {u}')
-    if sus:  # fix-verify-flags U1: a flagged tick is never a clean pass, so no ✓ and no "every unit is done"
+    if sus:  # a flagged tick is never a clean pass, so no ✓ and no "every unit is done"
         line = f'! {s["verified"]}/{s["ticked"]} ticks found in git, {sus} suspicious — see the flags below'
         return line + (f'; {plural(s["open"], "unit")} still open — next: {_run_hint(g, res)}' if s['open'] else '')
     if s['open']:
@@ -743,7 +837,7 @@ def headline(res):
 
 
 def prove_hint(res, md=False):
-    """easy-verify U3: one sentence per run on what would prove a tick that has no commit at all, or None. md: the
+    """One sentence per run on what would prove a tick that has no commit at all, or None. md: the
     commands in backticks (a bare `<sha>` is an HTML tag to GitHub and would vanish)."""
     q = (lambda t: f'`{t}`') if md else (lambda t: t)
     bare = [r for r in res['units'] if r['status'] != 'VERIFIED' and not r['sha']]
@@ -759,12 +853,39 @@ def prove_hint(res, md=False):
     return head + 'commit with the item\'s text as the subject.'
 
 
+ROW_TITLE = 72      # an item's text in a row: long enough to find it in the plan
+MAYBE_SHOWN = 2     # near matches shown under a row (--json keeps up to 3)
+NONE_TIED = ('No tick could be tied to a commit. CLAIMED means git has no commit tied to the item yet, '
+             'not that the work is missing.')
+
+
+def is_bare(r):
+    """A CLAIMED tick with no commit at all (no sha on the line, no commit subject tied to it)."""
+    return r['status'] != 'VERIFIED' and not r['sha'] and '(ambiguous)' not in (r['reason'] or '')
+
+
+def none_tied(res):
+    """Every tick is CLAIMED with no commit tied to it: the run most likely to read as "the agent lied"."""
+    return bool(res['units']) and all(is_bare(r) for r in res['units'])
+
+
+def accept_hint(res, md=False):
+    """The quickest way to tie a near match, when there is one: accept writes `done: <sha>` on the line."""
+    r0 = next((r for r in res['units'] if is_bare(r) and r.get('maybe') and not r['id']), None)
+    if not r0:
+        return None
+    cmd = f'nightlane accept {short_arg(res["goal"])} {item_arg(r0["title"])} --sha {r0["maybe"][0]["sha"][:7]}'
+    q = (lambda t: f'`{t}`') if md else (lambda t: t)
+    return (f'If a maybe: commit is the work, {q(cmd)} ties it ({q("done: <sha>")} on the line); '
+            'a maybe: alone never proves a tick.')
+
+
 def render(res):
     if 'error' in res:
         return f'nightlane verify: {res["error"]}'
     s = res['summary']
     repo = short_path(res['repo'])
-    if res.get('repo_from') == 'cwd':  # W133 U3: name it, '.' says nothing about which repo that was
+    if res.get('repo_from') == 'cwd':  # name it, '.' says nothing about which repo that was
         home = os.path.expanduser('~')
         full = os.path.abspath(res['repo'])
         repo = f"{'~' + full[len(home):] if full == home or full.startswith(home + os.sep) else full} ({CWD_NOTE})"
@@ -777,18 +898,24 @@ def render(res):
     if not res['goal_added']:
         out.append('note: the goal file is not tracked by git, so "predates the goal" is not checked')
     out.append('')
+    if none_tied(res):
+        out += [NONE_TIED, '']
     alt = 0
     for r in res['units']:
-        name = r['id'] or _short(r['title'])
+        name = r['id'] or _short(r['title'], ROW_TITLE)
         alt += bool(r.get('sha_from'))
         mark = '✓' if r['status'] == 'VERIFIED' else '✗'
         line = f'{mark} {r["status"]:<8} {name}'
         if r['commit']:
             sub = r['commit'].get('repo')
             line += f'  {r["commit"]["sha"][:7]}{f" (in {sub})" if sub else ""} {clip(r["commit"]["subject"], 70)}'
-        if r['reason'] or r.get('note'):
+        if is_bare(r) and not r['id']:  # a plain item: what would prove it is said once below, near matches
+            line += '  (no commit tied to it)'  # get their own lines
+        elif r['reason'] or r.get('note'):
             line += f'  ({r["reason"] or r["note"]})'
         out.append(line)
+        if is_bare(r):
+            out.extend(f'    maybe: {m["sha"][:7]} {clip(m["subject"], 70)}' for m in r['maybe'][:MAYBE_SHOWN])
         for f in r['flags']:
             out.append(f'    ! suspicious: {f}')
         vr = r['verify_result']
@@ -798,13 +925,16 @@ def render(res):
             out.append(f'    verify {state}{at}: {vr["cmd"]}')
             if not vr['ok'] and vr['tail']:
                 out.extend('      ' + t for t in vr['tail'].splitlines())
-        elif res['summary'].get('verify_asked') and not r['verify']:  # bug-bash U2: not silence
+        elif res['summary'].get('verify_asked') and not r['verify']:  # not silence
             out.append('    no `verify:` line, so nothing was run for this unit')
     if not res['units']:
         out.append('(no ticked units)')
     hint = prove_hint(res)
     if hint:
         out += ['', hint]
+        quick = accept_hint(res)
+        if quick:
+            out.append(quick)
     if s.get('undated'):
         out.append('')
         out.append(f'note: {plural(s["undated"], "tick")} {"was" if s["undated"] == 1 else "were"} already in the goal file when it was first committed, so '
@@ -818,6 +948,8 @@ def render(res):
     if s['suspicious']:
         tail += f', {s["suspicious"]} suspicious'
     tail += f'; {plural(s["open"], "unit")} still open'
+    if s.get('nested'):
+        tail += f' (every checkbox counts as one, the {plural(s["nested"], "nested one")} too)'
     if s['verify_ran']:
         tail += f'; {plural(s["verify_ran"], "verify command")} run' + (' at their commits' if s.get('verify_at_commit') else '')
     if s.get('unit_age'):
@@ -842,7 +974,7 @@ def render_markdown(res, heading='nightlane verify'):
     if 'error' in res:
         return f'### {heading}\n\n:x: {_md(res["error"])}\n'
     s = res['summary']
-    flagged = s['ok'] and s.get('suspicious')  # U1: found in git but flagged is not a clean pass
+    flagged = s['ok'] and s.get('suspicious')  # found in git but flagged is not a clean pass
     icon = ':warning:' if flagged else ':white_check_mark:' if s['ok'] else ':x:'
     goal = os.path.relpath(res['goal'], res['repo']) if res.get('repo') else res['goal']
     top = (f'{s["verified"]}/{s["ticked"]} ticks found in git, {s["suspicious"]} suspicious' if flagged
@@ -855,18 +987,25 @@ def render_markdown(res, heading='nightlane verify'):
     if res.get('shallow'):
         out += ['> [!WARNING]', '> This is a shallow clone, so older commits look unknown. '
                 'Use `actions/checkout` with `fetch-depth: 0`.', '']
+    if none_tied(res):
+        out += [NONE_TIED, '']
     if res['units']:
         out += ['| | Unit | Status | Commit | Note |', '|---|---|---|---|---|']
         for r in res['units']:
             mark = ':white_check_mark:' if r['status'] == 'VERIFIED' else ':x:'
-            name = r['id'] or _short(r['title'])
+            name = r['id'] or _short(r['title'], 120)
             if r['commit']:
                 sub = r['commit'].get('repo')
                 commit = (f'`{r["commit"]["sha"][:7]}`' + (f' (in {_md(sub)})' if sub else '')
                           + f' {_md(clip(r["commit"]["subject"], 60))}')
             else:
                 commit = f'`{_md(r["sha"])}`' if r['sha'] else ''
-            notes = ([r['reason']] if r['reason'] else []) + ([r['note']] if r.get('note') else []) + [f'suspicious: {f}' for f in r['flags']]
+            if is_bare(r) and not r['id']:
+                reason = ['no commit tied to it'] + [f'maybe: `{m["sha"][:7]}` {clip(m["subject"], 60)}'
+                                                     for m in r['maybe'][:MAYBE_SHOWN]]
+            else:
+                reason = [r['reason']] if r['reason'] else []
+            notes = reason + ([r['note']] if r.get('note') else []) + [f'suspicious: {f}' for f in r['flags']]
             vr = r['verify_result']
             if vr:
                 notes.append(('verify passed' if vr['ok'] else
@@ -878,6 +1017,11 @@ def render_markdown(res, heading='nightlane verify'):
     hint = prove_hint(res, md=True)
     if hint:
         out += ['', _md(hint)]
+        quick = accept_hint(res, md=True)
+        if quick:
+            out += ['', _md(quick)]
+    if s.get('nested'):
+        out += ['', f'Every checkbox counts as one unit, the {plural(s["nested"], "nested one")} too.']
     alt = sum(bool(r.get('sha_from')) for r in res['units'])
     if alt:
         out += ['', f'{plural(alt, "sha")} read from another notation (e.g. `commit <sha>`); '
@@ -896,6 +1040,7 @@ def render_markdown(res, heading='nightlane verify'):
 PLAN_NAMES = ('PLAN.md', 'TODO.md', 'TASKS.md', 'ROADMAP.md')
 ACTIVE_DIR = os.path.join('.claude', 'plans', 'active')
 _BOX_RE = re.compile(r'^\s*[-*+]\s+\[[ xX]\]\s', re.M)
+NESTED_BOX_RE = re.compile(r'^[ \t]+[-*]\s*\[[ xX]\]', re.M)  # a checkbox under another one (indented)
 
 
 def _listdir(path):
@@ -914,7 +1059,7 @@ def _has_box(path):
 
 
 def find_plans(root):
-    """easy-verify U1: the plan(s) `nightlane verify` checks when no goal file is given. Each kind is looked for in
+    """The plan(s) `nightlane verify` checks when no goal file is given. Each kind is looked for in
     the root, then in docs/: every .claude/plans/active/NIGHTLANE-*.md (not -PROGRESS.md), then PLAN.md, TODO.md,
     TASKS.md, ROADMAP.md (any case), then any *plan*.md with at least one checkbox. [] when none is there."""
     dirs = [root, os.path.join(root, 'docs')]
@@ -1003,7 +1148,7 @@ def cli(argv):
             goals.append(a)
         i += 1
     found_line = None
-    if not goals:  # easy-verify U1: no argument → find the plan the way a newcomer would name it
+    if not goals:  # no argument → find the plan the way a newcomer would name it
         root = _search_root(repo)
         goals = find_plans(root)
         if not goals:
@@ -1052,7 +1197,7 @@ def cli(argv):
             print('\n' + line)
     if any('error' in r for r in results):
         return 2
-    if strict:  # fix-verify-flags U2: opt in to failing on a flagged tick, not only on a claimed one
+    if strict:  # opt in to failing on a flagged tick, not only on a claimed one
         sus = sum(r['summary'].get('suspicious', 0) for r in results)
         if sus:
             print(f'nightlane verify --strict: {sus} suspicious tick{"s" if sus != 1 else ""} '

@@ -1,4 +1,4 @@
-"""v3 U26: the tests themselves stay clean — no file opened without being closed (the ~2,200 ResourceWarnings
+"""The tests themselves stay clean — no file opened without being closed (the ~2,200 ResourceWarnings
 U12 found), CI keeps it that way, and the u7 backoff test leaves the supervisor module globals as it found them."""
 import ast, glob, os, sys, tempfile, unittest
 

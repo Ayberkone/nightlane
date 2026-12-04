@@ -9,7 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from nightlane import dashboard_page, dashboard_serve as ds, goalfile  # noqa: E402
-import test_inbox_u6 as u6  # noqa: E402
+import test_inbox_serve_and_notify as u6  # noqa: E402
 
 ASK = 'may the win-back mail go to the 106 buyers? (recommended: yes, 50/day)'
 TWO = f'''# sales progress

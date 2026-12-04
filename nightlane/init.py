@@ -1,6 +1,6 @@
-"""`nightlane init` (v3 U9a): wire nightlane into a project without touching anything that is already there.
+"""`nightlane init`: wire nightlane into a project without touching anything that is already there.
 
-- Merges the nightlane hooks into `.claude/settings.local.json` (W59: the hook commands hold absolute paths with the
+- Merges the nightlane hooks into `.claude/settings.local.json` (the hook commands hold absolute paths with the
   user's home folder, so they must not land in a file the repo commits); `--shared` writes `.claude/settings.json` on
   purpose, `--global` writes `~/.claude/settings.json`.
   Our hook groups are *appended* to each event; existing hooks (a LifeOS/PAI-style setup, formatters, guards…)
@@ -12,7 +12,7 @@
 - Writes a starter goal + PROGRESS file (never overwriting), but only when the project has no goal file yet or
   `--name` asks for one. Never edits .gitignore: a file it wrote that git would see (the local settings, a backup)
   goes into the repo's own `.git/info/exclude`, and only when git does not ignore it already.
-- W16: adds a narrow `permissions.allow` (project init only, `--no-allow` to skip): nightlane itself, the local git
+- Adds a narrow `permissions.allow` (project init only, `--no-allow` to skip): nightlane itself, the local git
   commands a cycle needs (never push), and the repo's test command. Without it an `acceptEdits` lane asked 4 times
   in its first cycle, starting with nightlane's own `start`. Existing rules are kept; deny/ask rules still win.
 """
@@ -26,7 +26,7 @@ SHARED = os.path.join('.claude', 'settings.json')
 # (event, matcher or None, the nightlane sub-command, the token that identifies it in an existing command)
 HOOKS = (
     ('PreToolUse', 'Agent|Task|Workflow', 'hook-agent', 'hook-agent'),
-    ('PreToolUse', 'Bash', 'hook-bash', 'hook-bash'),  # v3 U19a never-push guard
+    ('PreToolUse', 'Bash', 'hook-bash', 'hook-bash'),  # the never-push guard
     ('PostToolUse', '*', 'hook-tool', 'hook-tool'),
     ('UserPromptSubmit', None, 'hook-prompt', 'hook-prompt'),
     ('UserPromptSubmit', None, 'supervisor ensure', 'ensure'),
@@ -46,7 +46,7 @@ def base_command():
     return f'PYTHONPATH={shlex.quote(parent)} {shlex.quote(sys.executable)} {" ".join(SAFE_PATH + ["-m"])} nightlane'
 
 
-# W16: the local git a cycle needs. Push is not here on purpose (the never-push guard denies it anyway).
+# The local git a cycle needs. Push is not here on purpose (the never-push guard denies it anyway).
 GIT_ALLOW = ('status', 'diff', 'log', 'show', 'add', 'commit', 'rev-parse', 'ls-files')
 
 
@@ -196,7 +196,7 @@ def goal_files(root):
 
 
 def fill_known(text, root, goal):
-    """fix-first-run U3: the slots init knows: `<repo>` (the folder name) and `<branch>` (nightlane/<goal> on a
+    """The slots init knows: `<repo>` (the folder name) and `<branch>` (nightlane/<goal> on a
     protected branch, where the start command adds --worktree; else the current branch). The rest is the user's."""
     from nightlane import run, worktree
     text = text.replace('`<repo>`', f'`{os.path.basename(os.path.abspath(root))}`')
@@ -216,7 +216,7 @@ def init_goal(root, name, dry_run=False, multi=False):
             continue
         if text is None:
             with open(TEMPLATE) as f:
-                from nightlane import plan  # U6: the "Several lanes at once" block only for several lanes
+                from nightlane import plan  # the "Several lanes at once" block only for several lanes
                 text = plan.for_lanes(fill_known(f.read(), root, goal), multi)
         if not dry_run:
             _write(path, text)
@@ -245,7 +245,7 @@ def has_commits(root):
 
 
 def ensure_ignored(root, paths, dry_run=False):
-    """W59: keep files nightlane wrote out of git without editing .gitignore. A path git already ignores (a global
+    """Keep files nightlane wrote out of git without editing .gitignore. A path git already ignores (a global
     `**/.claude/settings.local.json`, the repo's .gitignore) is left alone; any other one gets a line in the repo's
     `.git/info/exclude` (never committed). Not a git repo, or git missing: nothing. Returns lines to print."""
     r = _git(root, 'rev-parse', '--git-path', 'info/exclude')
@@ -292,7 +292,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # required: a shallow clone hides the older commits, and their ticks look unproven
       - uses: {uses}
@@ -310,7 +310,7 @@ def _yaml_str(s):
 
 
 def init_action(root, dry_run=False):
-    """easy-verify U4: write .github/workflows/nightlane-verify.yml and nothing else. (rc, lines)."""
+    """Write .github/workflows/nightlane-verify.yml and nothing else. (rc, lines)."""
     from nightlane import i18n, verify
     path = os.path.join(root, ACTION_FILE)
     if os.path.lexists(path):
@@ -364,7 +364,7 @@ def cli(argv):
                    help='only write .github/workflows/nightlane-verify.yml: the GitHub Action that runs '
                         'nightlane verify on every push and pull request (no hooks, no goal file)')
     a = p.parse_args(argv)
-    if a.action:  # easy-verify U4: the workflow goes in the repo root, also when run from a subfolder
+    if a.action:  # the workflow goes in the repo root, also when run from a subfolder
         from nightlane import verify
         root = os.path.abspath(a.dir)
         if os.path.isdir(root):
@@ -416,17 +416,17 @@ def cli(argv):
         lines += ensure_ignored(root, mine, a.dry_run)
     g = os.path.relpath(goal) if goal else None
     where = '~/.claude/settings.json' if a.glob else os.path.relpath(settings)
-    if a.dry_run:  # W9: the first line says what happened and what comes next
+    if a.dry_run:  # the first line says what happened and what comes next
         print(f'dry run, nothing written: this is what nightlane init would change (drop --dry-run to do it)')
     elif g:
         print(f'nightlane is set up: hooks in {where}, goal file {g} — next: fill in the units in {g}')
     else:
         print(f'nightlane is set up: hooks in {where} — next: nightlane plan "<your idea>" writes a goal file')
     print('\n'.join(lines))
-    if not a.glob and not is_git_repo(root):  # bug-bash U1: else "set up" is followed by a `run` that refuses
+    if not a.glob and not is_git_repo(root):  # else "set up" is followed by a `run` that refuses
         print(f'note: {os.path.relpath(root)} is not a git repository yet; nightlane proves each unit with a commit, so '
               'first: git init && git add -A && git commit -m start')
-    elif not a.glob and not has_commits(root):  # bug-bash U2: `run --worktree` needs a commit to branch from
+    elif not a.glob and not has_commits(root):  # `run --worktree` needs a commit to branch from
         print(f'note: {os.path.relpath(root)} has no commits yet; a lane branches from one, so first: '
               'git add -A && git commit -m start')
     if a.shared and not a.dry_run:

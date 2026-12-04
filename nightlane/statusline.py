@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional Claude Code statusLine command (research §8): the statusline stdin JSON is the only official source of
+"""Optional Claude Code statusLine command: the statusline stdin JSON is the only official source of
 the 5h / 7d usage-limit numbers. This prints a short status line AND tees the numbers to
 `<state>/ratelimits.json` (atomic write) so the nightlane dashboard can show the 5h and 7d meters.
 
@@ -22,7 +22,7 @@ except Exception:  # pragma: no cover  never fail a status line
     STATE_DIR = os.path.expanduser(os.environ.get('NIGHTLANE_STATE_DIR') or '~/.nightlane/state')
 FILE = 'ratelimits.json'
 FRESH_SECS = 15 * 60
-WEEKLY_FRESH_SECS = 30 * 60  # W104: an older 7d number never blocks a lane
+WEEKLY_FRESH_SECS = 30 * 60  # an older 7d number never blocks a lane
 
 
 def num(v):
@@ -88,7 +88,7 @@ def load_ratelimits(state_dir=None, max_age=FRESH_SECS, at=None):
 
 
 def weekly_used(state_dir=None, at=None):
-    """W104: `seven_day.used_percentage` from a snapshot younger than 30 min, else None (unknown → never block)."""
+    """`seven_day.used_percentage` from a snapshot younger than 30 min, else None (unknown → never block)."""
     snap = load_ratelimits(state_dir, max_age=WEEKLY_FRESH_SECS, at=at)
     w = snap.get('seven_day') if snap else None
     return num(w.get('used_percentage')) if isinstance(w, dict) else None

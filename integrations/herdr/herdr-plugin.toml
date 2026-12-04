@@ -1,6 +1,6 @@
 id = "nightlane"
 name = "Nightlane"
-version = "3.2.1-dev0"
+version = "3.3.0"
 min_herdr_version = "0.9.5"
 description = "Run a coding agent on a goal file overnight in a herdr tab, then read the morning report: which units git proves (VERIFIED) and which are only CLAIMED. Needs the nightlane CLI (pipx install nightlane)."
 platforms = ["linux", "macos"]
@@ -27,7 +27,7 @@ id = "verify"
 title = "Nightlane: verify a goal's ticks against git"
 command = ["python3", "launcher.py", "open", "verify"]
 
-# v3 U31: a lane pane that turns blocked / idle / done kicks the supervisor, so it reacts now, not on its next poll.
+# A lane pane that turns blocked / idle / done kicks the supervisor, so it reacts now, not on its next poll.
 [[events]]
 on = "pane.agent_status_changed"
 command = ["python3", "launcher.py", "event"]

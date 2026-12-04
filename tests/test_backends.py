@@ -1,4 +1,4 @@
-"""v3 U6: the terminal backend seam — protocol, cmux argv (unchanged from v2), selection, fake, and the callers."""
+"""The terminal backend seam — protocol, cmux argv (unchanged from v2), selection, fake, and the callers."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import json, os, stat, subprocess, sys, tempfile, unittest
@@ -86,7 +86,7 @@ class CmuxArgv(unittest.TestCase):
         self.assertEqual(self.calls()[0], ['tree', '--all', '--json', '--id-format', 'both'])
 
     def test_tab_exists_unsure_when_only_the_plain_tree_answers(self):
-        # W86 (1 Dec 04:59): `tree --id-format both` failed once (cmux busy), the plain tree lists only refs, so a
+        # Seen 1 Dec: `tree --id-format both` failed once (cmux busy), the plain tree lists only refs, so a
         # live lane tab named by its UUID read as gone → the typer quit and the lane sat idle for 50 min
         plain = json.dumps({'windows': [{'workspaces': [{'surfaces': [{'ref': 'surface:1'}]}]}]})
         with mock.patch.dict(os.environ, FAKE_FAIL_ARG='--id-format', FAKE_TREE=plain):
@@ -109,7 +109,7 @@ class CmuxArgv(unittest.TestCase):
         self.assertEqual(sum(c[:2] == ['workspace', 'close'] for c in self.calls()), 1)
 
     def test_new_tab(self):
-        with mock.patch.dict(os.environ, NIGHTLANE_CMUX_GROUP='off', NIGHTLANE_CMUX_LAYOUT='workspace'):  # W40: own tests
+        with mock.patch.dict(os.environ, NIGHTLANE_CMUX_GROUP='off', NIGHTLANE_CMUX_LAYOUT='workspace'):  # own tests
             self.assertEqual(self.b.new_tab(cwd='/w', command='claude', name='lane'), 'workspace:7')
         self.assertEqual(self.calls(), [['new-workspace', '--name', 'lane', '--cwd', '/w', '--command', 'claude']])
 
@@ -229,7 +229,7 @@ class TypeCommand(unittest.TestCase):
         env['FAKE_FAIL'] = 'paste'
         self.assertEqual(run('cmux', 'S1', 'paste', 'x'), 1)
         calls = [json.loads(x) for x in _r(log).splitlines(True)]
-        calls = [c for c in calls if c[:1] != ['tree']]  # W116: the read-only shell check before typing
+        calls = [c for c in calls if c[:1] != ['tree']]  # the read-only shell check before typing
         self.assertEqual(calls[:2], [['send', '--surface', 'S1', '/clear\\n'],
                                      ['paste', '--surface', 'S1', '--submit', 'next cycle']])
 

@@ -1,4 +1,4 @@
-"""v3 U25: `nightlane dashboard --serve` — a real local HTTP server, read-only, token off loopback."""
+"""`nightlane dashboard --serve` — a real local HTTP server, read-only, token off loopback."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import datetime as dt, http.client, json, os, queue, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
@@ -98,8 +98,8 @@ class LoopbackNoToken(Base):
         self.assertGreater(int(h['Content-Length']), 1000)
 
     def test_read_only(self):
-        # fix-inbox U5 (W129): on loopback, POST /answer and /suggest/* exist now — but only with the page's write
-        # token and its own Origin (tests/test_inbox_u5.py); everything else stays 405 and nothing here writes.
+        # On loopback, POST /answer and /suggest/* exist now — but only with the page's write
+        # token and its own Origin (tests/test_inbox_page_writes.py); everything else stays 405 and nothing here writes.
         before = sorted(os.listdir(self.state))
         for m in ('POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'):
             st, h, _ = self.req(m, '/status.json')

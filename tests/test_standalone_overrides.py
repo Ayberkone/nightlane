@@ -23,14 +23,30 @@ class Overrides(unittest.TestCase):
         self.assertEqual(r.stdout.strip(), os.path.join(out, 'index.html'))
         self.assertIn('<html', _r(os.path.join(out, 'index.html')))
 
-    def test_overnight_nudge_names_goal_dir_and_the_start_command(self):
+    def nudge(self, path):
         r = subprocess.run([sys.executable, HOOK, 'hook-prompt'], input=json.dumps({'prompt': 'work overnight please'}),
-                           capture_output=True, text=True, env=dict(self.env, NIGHTLANE_GOAL_DIR='plans/x'))
-        ctx = json.loads(r.stdout)['hookSpecificOutput']['additionalContext']
+                           capture_output=True, text=True, env=dict(self.env, NIGHTLANE_GOAL_DIR='plans/x', PATH=path))
+        return json.loads(r.stdout)['hookSpecificOutput']['additionalContext']
+
+    def path_without_nightlane(self):
+        """This PATH minus every directory holding a `nightlane` (CI has none installed; a developer usually does)."""
+        dirs = os.environ.get('PATH', '').split(os.pathsep)
+        return os.pathsep.join(d for d in dirs if d and not os.access(os.path.join(d, 'nightlane'), os.X_OK))
+
+    def test_overnight_nudge_names_goal_dir_and_the_start_command(self):
+        bin_ = os.path.join(self.tmp, 'bin')
+        os.makedirs(bin_)
+        with open(os.path.join(bin_, 'nightlane'), 'w') as f:
+            f.write('#!/bin/sh\nexit 0\n')
+        os.chmod(os.path.join(bin_, 'nightlane'), 0o755)
+        ctx = self.nudge(bin_ + os.pathsep + self.path_without_nightlane())
         self.assertIn('`plans/x/NIGHTLANE-<slug>.md`', ctx)
         # the nudge names the installed command, not this script's path (an agent runs `nightlane start`)
         self.assertIn('`nightlane start <that file>', ctx)
 
+    def test_without_nightlane_on_path_the_nudge_names_this_script(self):
+        ctx = self.nudge(self.path_without_nightlane())  # a checkout run without installing: the command still works
+        self.assertIn(f"`python3 {os.path.abspath(HOOK)} start <that file>", ctx)
 
 if __name__ == '__main__':
     unittest.main()

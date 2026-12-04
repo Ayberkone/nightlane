@@ -1,4 +1,4 @@
-"""W40 U3: `nightlane tabs` — the open lane tabs by project; `nightlane tabs tidy` groups the loose ones.
+"""`nightlane tabs` — the open lane tabs by project; `nightlane tabs tidy` groups the loose ones.
 
 The list comes from the state dir's lane records (live or held cmux lanes whose tab is still open) plus the manager
 tab (`supervisor manager <surface>`). `tidy` puts each lane tab that is in no group into its project's group, with
@@ -29,7 +29,7 @@ def _tree(b):
     return tree if isinstance(tree, (dict, list)) else None
 
 
-# W49: throwaway workspaces a live check makes (lane rule) and the cmux probes (nl-probe-*)
+# Throwaway workspaces a live check makes (lane rule) and the cmux probes (nl-probe-*)
 LEFTOVER_PREFIXES = ('nightlane-test-', 'nl-probe-')
 
 
@@ -74,7 +74,7 @@ def _tree_index(b, tree=False):
     return out
 
 
-# W89: the "which tab is what" table. Roles and actions are stable English keys (also the --json values).
+# The "which tab is what" table. Roles and actions are stable English keys (also the --json values).
 MANAGER, LANE_RUNNING, LANE_FINISHED = 'manager', 'lane running', 'lane finished'
 HELPER, SHELL, NOT_NIGHTLANE = 'helper Claude session', 'empty shell', 'not nightlane'
 TALK_HERE, LEAVE_IT, CAN_CLOSE = 'talk here', 'leave it', 'can close'
@@ -153,8 +153,8 @@ def busy(s, st, b=None):
 
 
 def stays(s, st, busy=None, mem=None):
-    """fix-tidy U3 (W130 SAFETY): why a finished lane tab must stay open even when the owner closes tabs, or ''.
-    mem: the supervisor's mem.json (None = not checked). fix-tidy U6: a result that has not landed stays until the
+    """SAFETY: why a finished lane tab must stay open even when the owner closes tabs, or ''.
+    mem: the supervisor's mem.json (None = not checked). a result that has not landed stays until the
     supervisor wrote its hand-off for this finish — the tab may be the only place the owner sees what it did."""
     from nightlane import supervisor
     from nightlane.land import landed_text
@@ -172,16 +172,16 @@ def stays(s, st, busy=None, mem=None):
 
 
 def classify(tree, lanes, q, claude_ttys=None, busy=None, mem=None):
-    """W89: one row per open tab: title, role, action, why (+ surface, workspace refs).
+    """One row per open tab: title, role, action, why (+ surface, workspace refs).
 
     tree: `cmux tree` JSON. lanes: {surface: lane state} (lane_states). q: the supervisor queue (manager_surface).
     claude_ttys: the ttys running claude (None: unknown, then a Claude-looking title marks a helper session).
     Only the manager's workspace and lane workspaces are nightlane's; every other tab is NOT_NIGHTLANE with a blank
     title and why, so another project's tab titles never reach a report. Only a finished lane is CAN_CLOSE,
     and only when `stays` finds no reason to keep it (busy: (surface, state) → True while its agent works; None = not
-    checked). fix-tidy U3: a workspace `nightlane run` opened for a lane (its state's `workspace`) is nightlane's too,
+    checked). a workspace `nightlane run` opened for a lane (its state's `workspace`) is nightlane's too,
     so older finished lanes there are offered; a lane started in an owner's chat does not make that workspace ours.
-    mem (fix-tidy U6): the supervisor's mem.json, so a finished lane with no hand-off yet (and not landed) stays.
+    mem: the supervisor's mem.json, so a finished lane with no hand-off yet (and not landed) stays.
     """
     from nightlane import core
     mgr = (q or {}).get('manager_surface')
@@ -279,7 +279,7 @@ def show(rows, gs, left=(), which=None):
 
 
 def show_which(which):
-    """W89: the "which tab is what" table, ending with one line that points at ONE tab."""
+    """The "which tab is what" table, ending with one line that points at ONE tab."""
     print()
     print(t('tabs.which_head'))
     if which:
@@ -314,7 +314,7 @@ def tidy(b, rows, gs, dry_run=False):
     by_name = {g.get('name'): g['ref'] for g in gs if g.get('name')}
     mgr = next((r for r in rows if r['manager'] and r['workspace'] and not r['group'] and r['project_path']), None)
     n = 0
-    seen = {r['workspace'] for r in rows if r['manager']}  # W40 U5: a lane split beside the manager is its workspace
+    seen = {r['workspace'] for r in rows if r['manager']}  # a lane split beside the manager is its workspace
     for r in rows:
         if r['manager'] or r['group'] or not r['workspace'] or r['workspace'] in seen:
             continue
@@ -349,7 +349,7 @@ def tidy(b, rows, gs, dry_run=False):
 
 
 def _pick(which, names):
-    """W90: the can-close rows the owner named (a list number, title, surface id or ref) → (rows, refused names).
+    """The can-close rows the owner named (a list number, title, surface id or ref) → (rows, refused names).
     A name that matches no can-close row is refused, even when it names a real tab (the manager, a running lane, a
     shell, a helper session or another project's tab)."""
     can = [r for r in which if r['action'] == CAN_CLOSE]
@@ -376,9 +376,9 @@ def _refusal(which, name):
 
 
 def close(b, which, names=(), ask=None, dry_run=False, yes=False):
-    """W90 U6: close only can-close rows, only when the owner says so. No names: list them and ask once (y/N).
+    """Close only can-close rows, only when the owner says so. No names: list them and ask once (y/N).
     Names: close exactly those rows; any name that is not a can-close row refuses the whole call. → exit code.
-    dry_run (U11): print what would be closed; never asks, never closes. yes (fix-tidy U3): no y/N.
+    dry_run: print what would be closed; never asks, never closes. yes: no y/N.
     The last tab of a workspace takes the workspace with it; a tab that still shares one closes alone."""
     if names:
         rows, refused = _pick(which, list(names))
@@ -432,8 +432,8 @@ def close(b, which, names=(), ask=None, dry_run=False, yes=False):
 
 
 def tile(b, dry_run=False):
-    """W98: `nightlane tabs tile` — the supervisor tick's self-heal, once, now; one line per move. → exit code.
-    dry_run (U11): one "would move" line per move; nothing is moved, renamed or recorded."""
+    """`nightlane tabs tile` — the supervisor tick's self-heal, once, now; one line per move. → exit code.
+    dry_run: one "would move" line per move; nothing is moved, renamed or recorded."""
     from nightlane.backends import cmux_split, cmux_tile
     if cmux_split.layout() != 'tile':
         print(t('tabs.tile_off', layout=cmux_split.layout()))
@@ -495,7 +495,7 @@ def cli(argv, state_dir=None):
                          busy=lambda s, st: busy(s, st, b), mem=mem if isinstance(mem, dict) else {})
         by = {r['surface']: r for r in which}
         by.update({r['surface_ref']: r for r in which if r['surface_ref']})
-        for r in rows:  # W89: the old rows gain role/action/why next to their keys
+        for r in rows:  # the old rows gain role/action/why next to their keys
             c = by.get(r['surface']) or {}
             r.update(role=c.get('role', ''), action=c.get('action', ''), why=c.get('why', ''))
     if a.names and a.action != 'close':

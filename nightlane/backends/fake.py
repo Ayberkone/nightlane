@@ -1,4 +1,4 @@
-"""In-memory backend for tests (v3 U6): records every call, serves scripted screens/readiness."""
+"""In-memory backend for tests: records every call, serves scripted screens/readiness."""
 from nightlane.backends import Backend
 
 
@@ -12,7 +12,7 @@ class FakeBackend(Backend):
         self.ready = dict(ready or {})      # target → 'idle' | 'busy' | 'input' | None
         self.tabs = tabs                    # None = cannot tell; else a set of live targets
         self.refuse = set(refuse)           # method names that return False (cmux refuses over a draft)
-        self.agents = dict(agents or {})    # target → 'agent' | 'shell' | 'gone' (W116); missing = None
+        self.agents = dict(agents or {})    # target → 'agent' | 'shell' | 'gone'; missing = None
 
     def _rec(self, method, *args):
         self.calls.append((method, *args))

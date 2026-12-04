@@ -1,5 +1,5 @@
 """`plan --from-issue`: task-list items are chained only when the issue orders them ("then …", "once …", a numbered
-list), like the idea steps of W20; other items get [P] and no `after:`. The final check still comes after all."""
+list), like the idea steps of `nightlane plan`; other items get [P] and no `after:`. The final check still comes after all."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import os, sys, unittest

@@ -51,7 +51,7 @@ class BoardRepoProof(unittest.TestCase):
         _wj(os.path.join(self.state, name + '.json'),
             {'status': 'finished', 'goal': self.goal, 'progress': self.prog, 'repo': repo or self.repo,
              'start_sha': self.start, 'start_units': 0, 'cycle': 1, 'max_cycles': 4, 'started': iso(started),
-             'branch': 'lane',  # W145: the lane's own branch, as a real record names it; another branch proves nothing
+             'branch': 'lane',  # the lane's own branch, as a real record names it; another branch proves nothing
              'finished_at': iso(self.now - 30), 'finished_reason': 'model reported DONE'})
 
     def test_ticks_proven_in_the_repo_are_not_red_and_the_rest_is_one_line(self):

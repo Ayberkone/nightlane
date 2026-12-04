@@ -1,5 +1,5 @@
-"""Wave 6: nightlane/dashboard_page.py — Needs you and Suggested next for every project, then one project at a time:
-running, done, activity (fix-inbox U4 reordered it; tests/test_inbox_u4.py covers the new sections).
+"""nightlane/dashboard_page.py — Needs you and Suggested next for every project, then one project at a time:
+running, done, activity (tests/test_inbox_page.py covers the sections).
 Run: python3 -m unittest tests/test_dashboard_page.py"""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
@@ -108,7 +108,7 @@ class Projects(unittest.TestCase):
         self.assertEqual(dp.views(model(lanes=[lane()]))['tabs'], '')
 
     def test_tab_counts_what_needs_you(self):
-        # fix-inbox U4: the count is the Needs-you cards (a branch left to merge is "ready to land" in Done, not a card)
+        # The count is the Needs-you cards (a branch left to merge is "ready to land" in Done, not a card)
         att = [{'key': 'A:stalled:', 'kind': 'stalled', 'lane': 'A', 'goal': 'A', 'project': SHOP['key'], 'since': NOW,
                 'message': 'm', 'command': 'x'},
                {'key': 'A:limit:', 'kind': 'limit', 'lane': 'A', 'goal': 'A', 'project': SHOP['key'], 'since': NOW,
@@ -131,7 +131,7 @@ class Projects(unittest.TestCase):
     def test_no_lanes_at_all(self):
         v = dp.views(model(projects=[]))
         self.assertEqual(v['projects'], [])
-        self.assertIn('nightlane &quot;&lt;task&gt;&quot;', v['empty'])  # fix-first-run U8: the task form
+        self.assertIn('nightlane &quot;&lt;task&gt;&quot;', v['empty'])  # the task form
         self.assertIn('nightlane &quot;&lt;task&gt;&quot;', dp.page(model(projects=[])))  # U8
 
 
@@ -140,7 +140,7 @@ class Sections(unittest.TestCase):
         return dp.project_html(model(lanes=list(lanes), **kw), SHOP)
 
     def test_order_and_all_clear(self):
-        # fix-inbox U4: kept on purpose. The old "All clear" line is now one empty line per section: Needs you (for
+        # Kept on purpose. The old "All clear" line is now one empty line per section: Needs you (for
         # every project, in #inbox) and Running (per project); a busy project shows neither.
         h = self.html(lane('A'), lane('B', 'finished', phase='review', merged=False), lane('C', 'finished'))
         idx = [h.index(x) for x in ('class="s-now"', 'class="s-done"', 'class="act"')]
@@ -162,7 +162,7 @@ class Sections(unittest.TestCase):
         done = h[h.index('class="s-done"'):]
         self.assertLess(done.index('data-key="B"'), done.index('data-key="C"'))  # ready to land first
         clear = self.html(lane('C', 'finished'))
-        self.assertIn('Nothing is running in this project.', clear)  # fix-inbox U4: an empty section says so
+        self.assertIn('Nothing is running in this project.', clear)  # an empty section says so
 
     def test_stuck_lanes_come_first(self):
         h = section(self.html(lane('A', last_activity=NOW - 5), lane('B', 'stalled', last_activity=NOW - 1800)), 's-now')
@@ -170,7 +170,7 @@ class Sections(unittest.TestCase):
         self.assertIn('Stuck', h)
         self.assertIn('no activity for', h)
 
-    def test_running_card(self):  # fix-inbox U4: one row, the rest when opened
+    def test_running_card(self):  # one row, the rest when opened
         h = dp.now_card(model(), lane(next='U2 — add `x`', units={'total': 4, 'done': 2},
                                       commits={'count': 2, 'last_ts': NOW - 300}), NOW)
         self.assertIn('working on', h); self.assertIn('<code>x</code>', h)
@@ -184,7 +184,7 @@ class Sections(unittest.TestCase):
              'message': 'm', 'command': 'NIGHTLANE_LANE=A nightlane resume'}
         m = model(attention=[a], lanes=[lane('A', 'stalled')])
         self.assertIn('t-warn', dp.now_card(m, lane('A', 'stalled'), NOW))
-        card = dp.need_card(m, a, NOW)  # fix-inbox U4: the fix sits in Needs you, once
+        card = dp.need_card(m, a, NOW)  # the fix sits in Needs you, once
         self.assertIn('NIGHTLANE_LANE=A nightlane resume', card)
         self.assertIn('t-warn', card)
         self.assertNotIn('nightlane resume', dp.now_card(m, lane('A', 'stalled'), NOW))
@@ -209,7 +209,7 @@ class Sections(unittest.TestCase):
         l = lane('B', 'finished', phase='review', merged=False, asks=['Before or after payment?'])
         h = dp.review_card(l, NOW)
         self.assertIn('1 question for you', h)
-        self.assertNotIn('Before or after payment?', h)  # fix-inbox U4: answered in Needs you, not here
+        self.assertNotIn('Before or after payment?', h)  # answered in Needs you, not here
         merged = dp.review_card(dict(l, merged=True, claimed=['U1']), NOW)
         self.assertNotIn('question for you', merged)
 

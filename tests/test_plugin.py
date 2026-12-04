@@ -1,4 +1,4 @@
-"""v3 U14: the Claude Code plugin — manifests, hooks.json == `nightlane init`'s hooks, skills, the hook wrapper,
+"""The Claude Code plugin — manifests, hooks.json == `nightlane init`'s hooks, skills, the hook wrapper,
 `plugin-hook` stepping aside for hooks a settings.json already wires, and doctor seeing an enabled plugin."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
@@ -37,7 +37,7 @@ class Manifests(unittest.TestCase):
         self.assertRegex(pj['name'], NAME_RE)
         self.assertTrue(pj['description'])
         self.assertEqual(pj['license'], 'MIT')
-        from test_release_u29 import semver  # PEP 440 (3.0.0rc1) -> semver (3.0.0-rc1)
+        from test_release_version import semver  # PEP 440 (3.0.0rc1) -> semver (3.0.0-rc1)
         self.assertEqual(pj['version'], semver(__version__))
 
     def test_marketplace_points_at_the_plugin(self):

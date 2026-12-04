@@ -1,16 +1,16 @@
-"""`nightlane doctor` (v3 U9c): check everything an unattended lane depends on, each with a fix hint.
+"""`nightlane doctor`: check everything an unattended lane depends on, each with a fix hint.
 
 Read-only: it never writes settings, state or the queue, never starts the supervisor and never sends a notification.
 Each check is one line, `ok` / `warn` / `fail`, plus a fix hint when it is not ok. Exit code 1 when any check
 fails, so `nightlane doctor && nightlane run …` is a safe one-liner. `--json` prints the same as a list.
 
-Checks: python, the CLI on PATH (W21), git (and whether the project is a repo), the agent CLI (`claude`, or
+Checks: python, the CLI on PATH, git (and whether the project is a repo), the agent CLI (`claude`, or
 `NIGHTLANE_AGENT_CMD`) and the other agent CLIs found, whether claude is logged in (the same check the one-command
 start stops on), the backend `nightlane run` would pick, the config file, the
 state dir, the hooks wired in Claude Code's settings (reusing `init.wired`) including hook commands whose program is
-gone, whether Claude Code trusts the folder (W15), the notifier, the supervisor (running, heartbeat age, lanes that
-need it), a manager tab when lanes are live (W39), queued chains that can never start (W142), headless lanes whose `runner_pid` is dead, live lanes whose goal file git doesn't track (U38), and
-`recovery:` ready or what a crash/reboot recovery would miss (W122). Before any lane
+gone, whether Claude Code trusts the folder, the notifier, the supervisor (running, heartbeat age, lanes that
+need it), a manager tab when lanes are live, queued chains that can never start, headless lanes whose `runner_pid` is dead, live lanes whose goal file git doesn't track, and
+`recovery:` ready or what a crash/reboot recovery would miss. Before any lane
 exists, the lane-only checks (supervisor … worktrees) collapse into one `no lanes yet` line.
 """
 import argparse
@@ -65,7 +65,7 @@ def agent_words():
 
 
 def c_cli(which=shutil.which, home=None):
-    """W21: after `pipx install`, `nightlane` isn't found when ~/.local/bin is not on PATH."""
+    """After `pipx install`, `nightlane` isn't found when ~/.local/bin is not on PATH."""
     exe = which('nightlane')
     if exe:
         return check('cli', OK, f'nightlane → {exe}')
@@ -96,7 +96,7 @@ def c_agent(which=shutil.which):
 
 
 def c_login(env=None, which=shutil.which):
-    """fix-first-run U2: the same login check the one-command start stops on (`preflight.logged_in`), so doctor never
+    """The same login check the one-command start stops on (`preflight.logged_in`), so doctor never
     approves a claude that would stop at its login screen. Nothing to say when the agent is not claude or not
     installed (the agent line already says so)."""
     from nightlane import preflight
@@ -138,7 +138,7 @@ def c_backend(env=None, which=shutil.which, ping=None):
         if sock and not os.path.exists(sock):
             return check('backend', WARN, f'herdr ({where}) but its socket {sock} does not exist',
                          'start herdr first, or set HERDR_SOCKET_PATH')
-    # U3: the program is there, but does it answer? (a dead cmux was once taken for "a draft or dialog").
+    # The program is there, but does it answer? (a dead cmux was once taken for "a draft or dialog").
     # tmux outside tmux needs no server yet: `nightlane run --backend tmux` starts one.
     if name in ('cmux', 'herdr') or here == 'tmux':
         why = (ping or _ping)(name)
@@ -149,7 +149,7 @@ def c_backend(env=None, which=shutil.which, ping=None):
 
 
 def c_claude_bg(which=shutil.which, available=None):
-    """fix-claude-bg U2: shown only when this Claude Code has background sessions (`claude agents` answers)."""
+    """Shown only when this Claude Code has background sessions (`claude agents` answers)."""
     from nightlane.backends import claude_bg
     if not which(claude_bg.exe()) or not (available or claude_bg.available)():
         return []
@@ -283,7 +283,7 @@ def _c_telegram(env):
 
 
 def c_notifier():
-    """One line per configured channel (v3 U18), or one WARN when none is. Never prints a token or a full topic."""
+    """One line per configured channel, or one WARN when none is. Never prints a token or a full topic."""
     from nightlane import notify
     if os.environ.get('NIGHTLANE_NO_NOTIFY'):
         return [check('notifier', WARN, 'NIGHTLANE_NO_NOTIFY is set: no notifications',
@@ -346,7 +346,7 @@ def c_supervisor(now=None):
     bad = supervisor.failing() + supervisor.reach_lines()
     if bad:
         refused = any(isinstance(r, dict) and r.get('state') == 'refused' for r in (hb.get('backends') or {}).values())
-        cause = service_cause() if refused else None  # W126 U2: name what started it outside cmux
+        cause = service_cause() if refused else None  # name what started it outside cmux
         if cause:
             return check('supervisor', WARN, '; '.join(bad + [cause[0]]),
                          f'{cause[1]}; the details are in {supervisor.LOG}')
@@ -355,12 +355,12 @@ def c_supervisor(now=None):
 
 
 def c_manager():
-    """W39 U3: a live lane with no manager tab reports only to the owner. A warning, never a failure."""
+    """A live lane with no manager tab reports only to the owner. A warning, never a failure."""
     from nightlane import supervisor
     from nightlane.i18n import t
     if supervisor.manager_missing():
         return check('manager', WARN, t('sup.no_manager'), t('sup.no_manager_fix'))
-    lost = supervisor.unrouted_lines()  # W147 U3: a live lane of a repo with no manager reaches nobody
+    lost = supervisor.unrouted_lines()  # a live lane of a repo with no manager reaches nobody
     if lost:
         return check('manager', WARN, '; '.join(lost), t('sup.unrouted_fix'))
     mgr = supervisor.jload(supervisor.QUEUE, {}).get('manager_surface')
@@ -395,7 +395,7 @@ def c_headless():
 
 
 def login_service(platform=None, env=None):
-    """W122: the file that starts the supervisor at login (launchd plist / systemd user unit), or None when this
+    """The file that starts the supervisor at login (launchd plist / systemd user unit), or None when this
     platform has neither. Exists or not is the check; doctor never loads it."""
     from nightlane import supervisor
     platform = platform or sys.platform
@@ -411,7 +411,7 @@ def login_service(platform=None, env=None):
 
 
 def service_cause(platform=None, env=None):
-    """W126 U2: (detail, fix) naming the launchd job's plist as what starts a supervisor outside cmux (which cmux
+    """(detail, fix) naming the launchd job's plist as what starts a supervisor outside cmux (which cmux
     refuses), with the line that takes it out; None when there is no such plist (or not on macOS)."""
     from nightlane import supervisor
     platform = platform or sys.platform
@@ -423,13 +423,13 @@ def service_cause(platform=None, env=None):
 
 
 def c_recovery(platform=None, env=None, now=None):
-    """W122: can nightlane bring the lanes back by itself after a terminal crash or a reboot? `ready`, or what is
+    """Can nightlane bring the lanes back by itself after a terminal crash or a reboot? `ready`, or what is
     missing: a supervisor that starts at login, lanes without a recorded agent session id, auto recovery off."""
     from nightlane import recover, supervisor
     miss, fixes = [], []
     svc = login_service(platform, env)
     cause = service_cause(platform, env)
-    if supervisor.under_cmux(env):  # W126 U2: cmux refuses a launchd supervisor; a tab's shell starts it instead
+    if supervisor.under_cmux(env):  # cmux refuses a launchd supervisor; a tab's shell starts it instead
         if not supervisor.shell_installed(env):
             miss.append('no supervisor starts when a cmux tab opens, so after a reboot nothing recovers until a '
                         'lane hook runs')
@@ -464,7 +464,7 @@ def c_recovery(platform=None, env=None, now=None):
 
 
 def c_trust(cwd, env=None):
-    """W15: a tab lane in a folder Claude Code never trusted stops at the trust prompt before cycle 1."""
+    """A tab lane in a folder Claude Code never trusted stops at the trust prompt before cycle 1."""
     from nightlane import trust
     if os.path.basename(agent_words()[0]) != 'claude':
         return check('trust', OK, 'agent is not claude: no folder-trust prompt')
@@ -476,7 +476,7 @@ def c_trust(cwd, env=None):
 
 
 def c_worktrees(cwd=None):
-    """v3 U19b: the lane worktrees (`run --worktree`), from the lanes' state and each repo's `git worktree list`."""
+    """The lane worktrees (`run --worktree`), from the lanes' state and each repo's `git worktree list`."""
     from nightlane import core, supervisor, worktree
     repos, rows, gone = set(), [], []
     here = core.repo_root(cwd) if cwd else None
@@ -508,7 +508,7 @@ def c_worktrees(cwd=None):
 
 
 def c_safety():
-    """v3 U19a: live lanes that will stop at a permission prompt, and lanes allowed to push."""
+    """Live lanes that will stop at a permission prompt, and lanes allowed to push."""
     from nightlane import core, supervisor
     no_mode, push = [], []
     for lane, st in supervisor.lanes():
@@ -531,7 +531,7 @@ def c_safety():
 
 
 def c_goals():
-    """v3 U38: a live lane whose goal file git doesn't track. `verify` (and the Action) dates every tick against the
+    """A live lane whose goal file git doesn't track. `verify` (and the Action) dates every tick against the
     goal file's first commit, so an untracked goal can't be audited anywhere but this checkout."""
     from nightlane import core, run, supervisor
     loose = []
@@ -550,7 +550,7 @@ def c_goals():
 
 
 def c_queue(exists=None):
-    """W142 U3: a queued chain that can never start (supervisor.dead_chains) is named with the exact drop command.
+    """A queued chain that can never start (supervisor.dead_chains) is named with the exact drop command.
     Read-only: the supervisor's tick drops it; doctor only says so. Nothing queued or nothing dead: no line."""
     from nightlane import supervisor
     from nightlane.i18n import t
@@ -571,7 +571,7 @@ def _any_lane():
 
 
 def c_inbox():
-    """fix-inbox U6: where `nightlane inbox` serves the page; nothing when it does not run."""
+    """Where `nightlane inbox` serves the page; nothing when it does not run."""
     from nightlane import dashboard_serve
     from nightlane.i18n import t
     info = dashboard_serve.running()
@@ -579,7 +579,7 @@ def c_inbox():
 
 
 def c_inbox_servers(procs=None):
-    """fix-inbox-server U4 (W138): more than one inbox server for this state dir is a leak; say how many and which
+    """More than one inbox server for this state dir is a leak; say how many and which
     to stop. None or one: nothing (c_inbox already gives the link)."""
     from nightlane import dashboard_serve
     from nightlane.i18n import t
@@ -608,10 +608,10 @@ def diagnose(cwd=None, env=None, which=None, now=None):
              ('supervisor', lambda: c_supervisor(now)), ('manager', c_manager), ('headless', c_headless), ('safety', c_safety), ('goals', c_goals),
              ('recovery', lambda: c_recovery(now=now)),
              ('worktrees', lambda: c_worktrees(cwd))]
-    steps.append(('queue', c_queue))  # W142 U3: a dead queued chain, with the drop command
-    steps.append(('inbox', c_inbox))  # fix-inbox U6: the page's link, only while it runs
-    steps.append(('inbox-servers', c_inbox_servers))  # fix-inbox-server U4: warn when > 1 server per state dir
-    if not _any_lane():  # U2: before the first lane, the lane-only lines are noise; one line instead
+    steps.append(('queue', c_queue))  # a dead queued chain, with the drop command
+    steps.append(('inbox', c_inbox))  # the page's link, only while it runs
+    steps.append(('inbox-servers', c_inbox_servers))  # warn when > 1 server per state dir
+    if not _any_lane():  # before the first lane, the lane-only lines are noise; one line instead
         steps = [s for s in steps if s[0] not in LANE_ONLY]
         steps.append(('lanes', lambda: check('lanes', OK, 'no lanes yet (supervisor, manager and worktree checks '
                                                           'start after the first `nightlane run`)')))
@@ -628,7 +628,7 @@ def diagnose(cwd=None, env=None, which=None, now=None):
 def render(results):
     fails = sum(r['status'] == FAIL for r in results)
     warns = sum(r['status'] == WARN for r in results)
-    if not fails and not warns:  # W9: the verdict is the first line, the checks follow
+    if not fails and not warns:  # the verdict is the first line, the checks follow
         head = 'all good: ready for an unattended lane — next: nightlane "<task>"'
     elif fails:
         head = f'{fails} problem(s), {warns} warning(s): fix the ✗ lines below, then run nightlane doctor again'

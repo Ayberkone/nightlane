@@ -40,7 +40,7 @@ nightlane doctor              # "recovery: ready", or what is missing
 A timer inside a Claude session dies with it. For anything past tonight, use:
 
 ```sh
-nightlane remind add 08:00 "check the wave6 merge"   # or "2026-12-03 09:30"; --tab <surface> for another tab
+nightlane remind add 08:00 "check the overnight merge"   # or "2026-12-03 09:30"; --tab <surface> for another tab
 nightlane remind list
 nightlane remind rm 3
 ```

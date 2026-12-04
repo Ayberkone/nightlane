@@ -1,4 +1,4 @@
-"""v3 U8: the headless backend — one `claude -p --output-format json` process per cycle, driven by a fake agent in a
+"""The headless backend — one `claude -p --output-format json` process per cycle, driven by a fake agent in a
 temp git repo (real commits, ticks and progress entries), with the same verified-git accounting as a tab lane."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
@@ -308,7 +308,7 @@ class Integration(Base):
                 mock.patch.object(supervisor, 'tidy_manager'):
             supervisor.tick()
         h.assert_not_called()
-        self.assertEqual(w.call_args[0][0], 'headless-x-4')  # v3 U20: only the runner watchdog looks at it
+        self.assertEqual(w.call_args[0][0], 'headless-x-4')  # only the runner watchdog looks at it
 
     def test_cli_help_lists_headless(self):
         with mock.patch('sys.stdout', io.StringIO()) as out:

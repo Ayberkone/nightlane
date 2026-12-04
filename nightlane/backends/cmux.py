@@ -1,4 +1,4 @@
-"""cmux backend (v3 U6): every cmux CLI call nightlane makes lives here. Behaviour is the v2 one, unchanged.
+"""cmux backend: every cmux CLI call nightlane makes lives here. Behaviour is the v2 one, unchanged.
 
 The binary is `$CMUX_BUNDLED_CLI_PATH` (set inside cmux tabs) or `cmux` on PATH. Note `cmux send` interprets
 `\\n` escapes, so submit appends the two characters backslash + n, exactly as v2 typed `/clear\\n`.
@@ -48,7 +48,7 @@ def _first_line(r):
 
 
 def _lane_ws(rec, workspace):
-    """U10: a lane heal moved to another workspace paints there (its record says where); every other lane keeps
+    """A lane heal moved to another workspace paints there (its record says where); every other lane keeps
     the workspace saved in its state at start."""
     w = rec.get('workspace') if isinstance(rec, dict) and rec.get('moved') else None
     return w if isinstance(w, str) and w else workspace
@@ -71,7 +71,7 @@ class CmuxBackend(Backend):
         except (OSError, subprocess.SubprocessError, ValueError) as e:
             self.down = down_reason(None, missing=True) if isinstance(e, FileNotFoundError) else None
             return subprocess.CompletedProcess(args, 1, '', str(e))
-        self.down = down_reason(r)  # W25: a dead backend is named, never taken for a draft or a dialog
+        self.down = down_reason(r)  # a dead backend is named, never taken for a draft or a dialog
         return r
 
     def ping(self):
@@ -110,7 +110,7 @@ class CmuxBackend(Backend):
         return sig if isinstance(sig, dict) and 'any_agent_running' in sig else None
 
     def readiness(self, target, workspace=None):
-        if cmux_split.lane(target):  # W40 U5: the workspace's signals are the manager's too → this lane's screen
+        if cmux_split.lane(target):  # the workspace's signals are the manager's too → this lane's screen
             return super().readiness(target, workspace)
         sig = self.signals(workspace)
         if sig is not None:
@@ -120,7 +120,7 @@ class CmuxBackend(Backend):
         return super().readiness(target, workspace)
 
     def tab_exists(self, target):
-        """True / False from `cmux tree --all --json`; None when the tree cannot be read (or, W86, only the plain
+        """True / False from `cmux tree --all --json`; None when the tree cannot be read (or only the plain
         tree answers and `target` is a UUID it never lists)."""
         for extra in (('--id-format', 'both'), ()):  # surface UUIDs (CMUX_SURFACE_ID) only appear with --id-format both
             r = self.run('tree', '--all', '--json', *extra)
@@ -134,12 +134,12 @@ class CmuxBackend(Backend):
             if ids:
                 if target in ids:
                     return True
-                if extra or ':' in target or any(':' not in i for i in ids):  # W86: refs only → cannot rule out a UUID
+                if extra or ':' in target or any(':' not in i for i in ids):  # refs only → cannot rule out a UUID
                     return False
         return None
 
     def agent_state(self, target):
-        """W116: the tab's tty from `cmux tree --all --json --id-format both`, then the foreground process group on
+        """The tab's tty from `cmux tree --all --json --id-format both`, then the foreground process group on
         it (`ps -t`): an agent → 'agent', only a shell → 'shell'; not in the tree → 'gone'; else None."""
         r = self.run('tree', '--all', '--json', '--id-format', 'both')
         if r.returncode:
@@ -171,13 +171,13 @@ class CmuxBackend(Backend):
     def new_tab(self, cwd=None, command=None, name=None, description=None):
         start = os.environ.get('CMUX_SURFACE_ID')
         mode = cmux_split.layout()
-        if cwd and mode == 'tile':  # W94: a pane in the project's manager workspace (a lane's own tab never anchors)
+        if cwd and mode == 'tile':  # a pane in the project's manager workspace (a lane's own tab never anchors)
             s = cmux_tile.open_lane(self, start if start and not cmux_split.is_lane(start) else None, cwd, command,
                                     name)
             if s:
                 return s
         elif cwd and start and mode == 'stack' and not cmux_split.is_lane(start):
-            s = cmux_split.open_lane(self, start, cwd, command, name)  # W40 U5: split, then stack
+            s = cmux_split.open_lane(self, start, cwd, command, name)  # split, then stack
             if s:
                 return s
         args = ['new-workspace']
@@ -185,9 +185,9 @@ class CmuxBackend(Backend):
             if v:
                 args += [flag, v]
         group = None
-        if cwd and cmux_group.enabled():  # W40: the tab joins its project's group; any trouble → a loose tab
+        if cwd and cmux_group.enabled():  # the tab joins its project's group; any trouble → a loose tab
             group = cmux_group.pick_group(self, cwd, os.environ.get('CMUX_WORKSPACE_ID'), os.getcwd())
-        # W40 U2: an older cmux refuses --description or --group → retry without it, last a plain loose tab
+        # An older cmux refuses --description or --group → retry without it, last a plain loose tab
         tries = []
         for extra in ((('--group', group) if group else ()) + (('--description', description) if description else ()),
                       ('--group', group) if group else (), ()):
@@ -201,7 +201,7 @@ class CmuxBackend(Backend):
 
     def close_tab(self, target, workspace=None):
         """The surface; cmux refuses the last surface of a workspace ("Cannot close the last surface") → the
-        workspace, which then holds only this tab. A lane sharing the starting tab's workspace (W40 U5) closes only
+        workspace, which then holds only this tab. A lane sharing the starting tab's workspace closes only
         its own tab: the workspace holds the manager."""
         if cmux_split.lane(target):
             ok = self.ok('close-surface', '--surface', target, '--force')
@@ -241,10 +241,10 @@ class CmuxBackend(Backend):
     def set_status(self, workspace, text, icon=None, color=None, progress=None, label=None, target=None):
         rec = cmux_split.lane(target)
         workspace = _lane_ws(rec, workspace)
-        key = rec.get('key') if rec else None  # W40 U5: lanes sharing a workspace each get their own pill
+        key = rec.get('key') if rec else None  # lanes sharing a workspace each get their own pill
         tiled = bool(rec) and rec.get('layout') == 'tile'
         units = _units(label) if progress is not None else None
-        if tiled and units:  # W102: a tiled lane's pill carries a text bar
+        if tiled and units:  # a tiled lane's pill carries a text bar
             text = cmux_tile.pill_text(text, *units)
         args = ['set-status', key or self.status_key, text]
         if icon:
@@ -255,7 +255,7 @@ class CmuxBackend(Backend):
         if progress is not None and not key:  # one bar per workspace: a shared lane has the units in its pill
             extra = ('--label', label) if label else ()
             self.ok('set-progress', f'{progress:.3f}', *extra, '--workspace', workspace, timeout=self.status_timeout)
-        elif tiled:  # W102: the manager workspace's bar = the combined units of its tiled lanes
+        elif tiled:  # the manager workspace's bar = the combined units of its tiled lanes
             self._workspace_bar(workspace, target, units)
         return ok
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dashboard data model (v2 U10): one JSON answering "is anything stuck? does anything need me? what got done?".
+"""Dashboard data model: one JSON answering "is anything stuck? does anything need me? what got done?".
 
     dashboard_data.py [--state-dir DIR] [--out DIR]     prints the model, or writes DIR/status.json + DIR/status.js
 
@@ -13,18 +13,18 @@ Model (additive; `schema` bumps only on breaking changes):
     limits      the statusline tee snapshot {five_hour, seven_day, context_used_percentage, model, ts, age} or None
     attention[] {key, kind, severity, lane, goal, project, since, age, message, command}   most urgent first, then
                 oldest; only for lanes that are not done (a merged lane's questions are answered by the merge).
-                fix-inbox U4: a question (kind `question`: `nightlane ask`, or `owner_question`: BLOCKED(owner) /
+                A question (kind `question`: `nightlane ask`, or `owner_question`: BLOCKED(owner) /
                 **Ask:**) also has qid (what `nightlane answer` takes), question, options, recommended
-    suggestions[] fix-inbox U4: the manager's open proposals (<state>/inbox/suggestions.json, `nightlane suggest`)
+    suggestions[] the manager's open proposals (<state>/inbox/suggestions.json, `nightlane suggest`)
                 {id, text, cmd, project, project_name, status, since, age}, oldest first
     lanes[]     live first, then most recent; finished lanes older than 48 h are only counted (hidden_lanes).
                 Each has project {key, name, path}, branch, main_branch, worktree, merged, run_units[], superseded and
                 phase: now | review | done. One row per lane (worktree, goal file, branch): older runs of it are
-                folded in and named in previous_runs[] (W48)
+                folded in and named in previous_runs[]
     projects[]  {key, name, path, now, review, done, last}: the page shows one project at a time
     timeline[]  every <surface>.events.jsonl line of the last 48 h, newest first {ts, lane, goal, kind, cycle, detail}
     today       counts since local midnight
-    can_close[] {surface, workspace, title, why}: W90 the open tabs `nightlane tabs` marks "can close" (finished lanes),
+    can_close[] {surface, workspace, title, why}: the open tabs `nightlane tabs` marks "can close" (finished lanes),
                 shown for the owner to decide; nothing here closes them. [] when cmux cannot be read or
                 NIGHTLANE_DASH_TABS=off
 
@@ -39,16 +39,16 @@ import tempfile
 import time
 from datetime import datetime
 
-if not __package__:  # v3 U4: run or loaded as a plain file → make the `nightlane` package importable
+if not __package__:  # run or loaded as a plain file → make the `nightlane` package importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nightlane import config  # noqa: E402
 from nightlane import decide  # noqa: E402
 from nightlane import goalfile  # noqa: E402
-from nightlane.i18n import t  # noqa: E402  (fix-long-turn U2)
+from nightlane.i18n import t  # noqa: E402
 
 try:
     from nightlane import core as ap  # noqa: E402  (git helpers only)
-    from nightlane import report  # noqa: E402  (W1: the same proof as the morning report)
+    from nightlane import report  # noqa: E402  (the same proof as the morning report)
     from nightlane import verify  # noqa: E402  (a tick git proves anywhere in the repo is not red)
 except Exception:  # pragma: no cover
     ap = report = None
@@ -65,7 +65,7 @@ NIGHTLANE_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'core.py
 LIVE = ('running', 'stalled', 'paused')
 
 # severity: 0 = the lane cannot move without the owner, 4 = worth a look
-# W1: a claimed-but-unproven unit needs the owner (2): it is the one thing nightlane exists to catch.
+# A claimed-but-unproven unit needs the owner (2): it is the one thing nightlane exists to catch.
 SEVERITY = {'needs_input': 0, 'blocked': 0, 'question': 1, 'owner_question': 1, 'quarantined': 1, 'stalled': 2, 'unverified': 2,
             'limit': 3, 'long_turn': 1}
 
@@ -164,7 +164,7 @@ def lane_files(d):
 
 
 def long_turn(d, s, st, at):
-    """fix-long-turn U2: the supervisor's long-turn mark for lane `s` (supervisor/mem.json → <s>.long_turn, see
+    """The supervisor's long-turn mark for lane `s` (supervisor/mem.json → <s>.long_turn, see
     supervisor.long_turn) as {since, kind, min}, or None. Only a mark of the lane's CURRENT reply counts (same cycle,
     same cycle_started, lane running/stalled), so a stale mark from a supervisor that stopped never shows."""
     if st.get('status') not in ('running', 'stalled'):
@@ -176,12 +176,12 @@ def long_turn(d, s, st, at):
         return None
     cmd = mark.get('cmd') if mark.get('kind') == 'tests' and mark.get('cmd') else None
     return {'since': mark['since'], 'kind': mark.get('kind'), 'min': max(0, int((at - mark['since']) // 60)),
-            'cmd': cmd,  # fix-long-turn-tests U2: a command in the reply still uses CPU ('tests', 'make', …)
+            'cmd': cmd,  # a command in the reply still uses CPU ('tests', 'make', …)
             'alert': not cmd or isinstance(mark.get('told'), (int, float))}  # running tests: no alert before the cap
 
 
 def long_turn_words(lt, lang_=None):
-    """fix-long-turn-tests U2: what to call a long-turn mark — `running tests for N min` / `running <cmd> for N min`
+    """What to call a long-turn mark — `running tests for N min` / `running <cmd> for N min`
     while a command in the reply still uses CPU, else `stuck in one reply · N min`."""
     if lt.get('cmd') == 'tests':
         return t('lane.running_tests', lang_, min=lt['min'])
@@ -192,7 +192,7 @@ def long_turn_words(lt, lang_=None):
 
 def lane_state(st, at, claimed=()):
     """One word for the lane: needs-you > limit > status (mirrors nightlane.sidebar_state). A lane that ended with
-    units git does not prove is `claimed`, never a green `finished` (W1)."""
+    units git does not prove is `claimed`, never a green `finished`."""
     status = st.get('status')
     if claimed and status not in LIVE + ('blocked', 'quarantined'):
         return 'claimed'
@@ -210,14 +210,14 @@ def lane_reason(st):
         return f"{a.get('kind')}: {a.get('message') or ''}".strip(': ')
     if st.get('limit'):
         return f"limit until {st['limit'].get('until')}"
-    if st.get('fallback') and st.get('status') in LIVE:  # v3 U33: the main agent is limited, the fallback works
+    if st.get('fallback') and st.get('status') in LIVE:  # the main agent is limited, the fallback works
         fb = st['fallback']
         return f"on fallback {fb.get('agent')} until {fb.get('until')}"
     if st.get('status') == 'quarantined':
         return (st.get('quarantined') or {}).get('reason') or 'quarantined'
     if st.get('status') == 'blocked':
         return (st.get('blocked') or {}).get('error') or 'blocked'
-    return decide.current_reason(st)  # W149: a settled "needs you" is not said again
+    return decide.current_reason(st)  # a settled "needs you" is not said again
 
 
 def log_tail(d, s, n=LOG_TAIL):
@@ -335,7 +335,7 @@ VERIFY_CACHE = os.path.join('cache', 'verify.json')  # under the state dir: {goa
 
 
 def repo_proven(st, claimed, cache=None):
-    """The ticks of `claimed` that `nightlane verify` proves in the lane's own repo (W133: report.repo_proven,
+    """The ticks of `claimed` that `nightlane verify` proves in the lane's own repo (report.repo_proven,
     the one helper the board, the report and the hand-off share)."""
     return report.repo_proven(st, claimed, cache) if report else set()
 
@@ -346,15 +346,15 @@ def build_lane(d, s, st, last, at, queue, cache=None):
     commits, diff = git_facts(st, at)
     pf = report.proof(st, g, commits['rows'] if commits else None) if report else {'proven': [], 'unproven': [], 'unproven_sha': {}}
     claimed = ([u for u in pf['unproven'] if u not in g['unverified']]
-               + [u for u in g['unverified'] if u not in pf['proven']])  # W18: matched by commit subject
-    # W140: one repo check answers the board's claimed list and the unit rows (the report's own claimed list)
+               + [u for u in g['unverified'] if u not in pf['proven']])  # matched by commit subject
+    # One repo check answers the board's claimed list and the unit rows (the report's own claimed list)
     in_repo = repo_proven(st, list(dict.fromkeys(claimed + pf['unproven'])), cache)
     claimed = [u for u in claimed if u not in in_repo]
     proof = {'pf': pf, 'rows': commits['rows'] if commits else None, 'in_repo': in_repo & set(pf['unproven'])}
     chain = [goal_name(x.get('goal') if isinstance(x, dict) else x) for x in (queue.get('chains') or {}).get(s) or []]
     status = st.get('status')
     qs, prose_done = asked_questions(st)
-    asks = [(i, goalfile.ask_label(p, a)) for i, a in enumerate(p['asks'])  # W44 U4: each once, "(asked 4 times)"
+    asks = [(i, goalfile.ask_label(p, a)) for i, a in enumerate(p['asks'])  # each once, "(asked 4 times)"
             if not _is_asked_again(a, st) and _norm(a) not in prose_done]
     return {
         'surface': s, 'goal_name': goal_name(st.get('goal')), 'goal': st.get('goal'), 'progress': st.get('progress'),
@@ -363,10 +363,10 @@ def build_lane(d, s, st, last, at, queue, cache=None):
         'unverified': g['unverified'], 'proven': pf['proven'], 'claimed': claimed,
         'claimed_sha': pf['unproven_sha'], 'ready': g['ready'], 'next_unit': g['ready'][0] if g['ready'] else None,
         'next': p['next'], 'next_repeats': p['next_repeats'],
-        'asks': [a for _, a in asks], 'ask_keys': [f'ask{i}' for i, _ in asks],  # fix-inbox U4: the answer key
+        'asks': [a for _, a in asks], 'ask_keys': [f'ask{i}' for i, _ in asks],  # the answer key
         'owner_questions': [q for q in g['owner_questions'] if _norm(q.get('question') or '') not in prose_done],
         'questions': qs, 'head_sha': (st.get('head_sha') or '')[:7] or None,
-        'decided': decide.decided(st.get('progress'), st.get('started')),  # wave6-decide U3
+        'decided': decide.decided(st.get('progress'), st.get('started')),
         'cycle': int(st.get('cycle') or 0), 'max_cycles': int(st.get('max_cycles') or 0),
         'deadline': st.get('deadline'), 'started': st.get('started'), 'finished_at': st.get('finished_at'),
         'last_activity': last, 'heartbeat': st.get('heartbeat'),
@@ -374,8 +374,8 @@ def build_lane(d, s, st, last, at, queue, cache=None):
         'diffstat': {k: v for k, v in diff.items() if k != 'raw'} if diff else None,
         'tokens': st.get('tokens'), 'cost_usd': st.get('cost_usd'), 'max_tokens': st.get('max_tokens'),
         'max_cost_usd': st.get('max_cost_usd'), 'log_tail': log_tail(d, s), 'chain_queue': chain,
-        'long_turn': long_turn(d, s, st, at),  # fix-long-turn U2
-        'bg_watch': (ap.bg_watch(st) if ap else '') or None,  # fix-claude-bg U4: `claude attach <id>` for a claude-bg lane
+        'long_turn': long_turn(d, s, st, at),
+        'bg_watch': (ap.bg_watch(st) if ap else '') or None,  # `claude attach <id>` for a claude-bg lane
         'manager': s == queue.get('manager_surface'),
         **project_facts(st, cache), 'run_units': run_units(s, st, proof),
         '_rows': (commits or {}).get('rows') or [], '_st': st,
@@ -387,7 +387,7 @@ def _norm(text):
 
 
 def asked_questions(st):
-    """fix-inbox U4: (the lane's open `nightlane ask` questions, the normalised texts of prose questions already
+    """(the lane's open `nightlane ask` questions, the normalised texts of prose questions already
     answered with `nightlane answer`). `st['questions']` is the contract shared with fix-tidy (see ask.py)."""
     qs = [q for q in st.get('questions') or [] if isinstance(q, dict) and q.get('id')]
     opened = [{k: q.get(k) for k in ('id', 'question', 'options', 'recommended', 'since')}
@@ -406,7 +406,7 @@ def _is_asked_again(text, st):
 
 
 def suggestions(d, at):
-    """fix-inbox U4: the manager's open proposals, oldest first (read-only; `nightlane suggest` writes them)."""
+    """The manager's open proposals, oldest first (read-only; `nightlane suggest` writes them)."""
     data = _json(os.path.join(d, 'inbox', 'suggestions.json'), {})
     items = data.get('items') if isinstance(data, dict) else None
     out = []
@@ -424,7 +424,7 @@ def suggestions(d, at):
 def run_units(s, st, proof=None):
     """One row per unit ticked this run (the morning report's rows): id, title, VERIFIED/CLAIMED, commit, size.
 
-    W140: `proof` = {pf, rows, in_repo} from build_lane, so the lane is not proven a second time (the report's
+    `proof` = {pf, rows, in_repo} from build_lane, so the lane is not proven a second time (the report's
     full lane_report re-read the commits, the diff and ran `nightlane verify` again on every build)."""
     if not report:
         return []
@@ -463,7 +463,7 @@ def attention_items(lane, at):
         item = {'key': f'{s}:{kind}:{key}', 'kind': kind, 'severity': SEVERITY[kind], 'lane': s, 'goal': g,
                 'since': since, 'age': int(at - since) if since else None, 'message': str(message)[:300],
                 'command': command}
-        if then:  # W11: a second command, shown on its own line under the first
+        if then:  # a second command, shown on its own line under the first
             item['then'] = then
         items.append(item)
 
@@ -483,14 +483,14 @@ def attention_items(lane, at):
         add('stalled', lane['last_activity'], f"cycle {lane['cycle']}: the resume prompt did not land",
             cmd(s, 'resume'))
     lt = lane.get('long_turn')
-    if lt and lt.get('alert', True):  # fix-long-turn U2: nothing is typed into it; the owner looks at the tab or Esc
+    if lt and lt.get('alert', True):  # nothing is typed into it; the owner looks at the tab or Esc
         add('long_turn', lt['since'], long_turn_words(lt), 'open the tab, or press Esc there to end the turn',
             lt['since'])
     lim = st.get('limit') or {}
     if live and lim and not (a and str(a.get('kind', '')).startswith('limit')):
         add('limit', lim.get('ts') or lane['last_activity'], f"{lim.get('kind') or 'rate'} limit until {lim.get('until')}",
             'waits by itself; ' + cmd(s, 'resume') + ' after the reset', lim.get('until'))
-    # questions stay open after the lane finished (DONE because blocked on the owner). fix-inbox U4: each says how to
+    # questions stay open after the lane finished (DONE because blocked on the owner). each says how to
     # answer it with `nightlane answer` (ask.find takes the `qid`), and carries what the page's answer form needs
     if not lane.get('superseded'):
         for q in lane.get('questions') or []:
@@ -605,7 +605,7 @@ def build(state_dir=None, at=None):
             hidden += 1
             continue
         shown.append((s, st, last))
-    folded = report.fold_runs(shown) if report else [f + ([],) for f in shown]  # W48: one row per lane
+    folded = report.fold_runs(shown) if report else [f + ([],) for f in shown]  # one row per lane
     for s, st, last, previous in folded:
         try:
             lanes.append(dict(build_lane(d, s, st, last, at, queue, cache), previous_runs=previous))
@@ -627,7 +627,7 @@ def build(state_dir=None, at=None):
     for l in lanes:
         l['superseded'] = bool(l['goal']) and newest.get(goal_key(l), (0, l['surface']))[1] != l['surface']
         l['phase'] = phase_of(l)
-    if report:  # W35: two lanes on one goal file name show their branch
+    if report:  # two lanes on one goal file name show their branch
         for l, t in zip(lanes, report.tell_apart([(l['goal_name'], l['_st'].get('branch'), l['surface']) for l in lanes])):
             l['goal_name'] = t
     attention = [dict(i, project=l['project']['key']) for l in lanes if l['phase'] != 'done'
@@ -645,7 +645,7 @@ def build(state_dir=None, at=None):
 
 
 def closable_tabs(d):
-    """W90: the "can close" rows of `tabs.classify` (one `cmux tree` read, no ps), or [] (off, no cmux, any error)."""
+    """The "can close" rows of `tabs.classify` (one `cmux tree` read, no ps), or [] (off, no cmux, any error)."""
     if str(config.get('NIGHTLANE_DASH_TABS', 'on')).lower() in ('off', '0', 'no', 'false'):
         return []
     try:
@@ -699,7 +699,7 @@ def write(out_dir, state_dir=None, at=None, model=None):
     os.makedirs(out_dir, exist_ok=True)
     _atomic(os.path.join(out_dir, 'status.json'), json.dumps(model, ensure_ascii=False, indent=1))
     js = to_js(model)
-    try:  # v2 U11: the page's ready-made fragments ride along (window.__APV); a render error never loses the model
+    try:  # the page's ready-made fragments ride along (window.__APV); a render error never loses the model
         from nightlane import dashboard_page
         js += dashboard_page.to_js(dashboard_page.views(model))
     except Exception as e:  # pragma: no cover

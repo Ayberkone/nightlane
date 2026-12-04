@@ -1,4 +1,4 @@
-"""Wave 6 trust U1: `trust.mark_trusted` tells Claude Code a folder is trusted, touching nothing else.
+"""`trust.mark_trusted` tells Claude Code a folder is trusted, touching nothing else.
 
 Every test uses a temp HOME and CLAUDE_CONFIG_DIR; the real ~/.claude.json is never read or written.
 """
@@ -17,7 +17,7 @@ class Mark(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.home = os.path.join(self.tmp, 'home'); os.makedirs(self.home)
         self.cfg = os.path.join(self.tmp, 'cfg'); os.makedirs(self.cfg)
-        self.repo = os.path.join(self.tmp, 'code', 'repo-wave6'); os.makedirs(self.repo)
+        self.repo = os.path.join(self.tmp, 'code', 'repo-batch'); os.makedirs(self.repo)
         p = mock.patch.dict(os.environ, HOME=self.home, CLAUDE_CONFIG_DIR=self.cfg)
         p.start(); self.addCleanup(p.stop)
         self.file = os.path.join(self.cfg, '.claude.json')

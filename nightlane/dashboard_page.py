@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Dashboard page (Wave 6): renders the dashboard model into one offline HTML page.
+"""Dashboard page: renders the dashboard model into one offline HTML page.
 
-fix-inbox U4 (W128): the page is where you manage nightlane, in this order, top to bottom:
+The page is where you manage nightlane, in this order, top to bottom:
 
     Needs you       every project: each question a lane asked (option buttons, the recommended one marked, a
                     free-text box, its age) and every other thing that waits for the owner (stuck, blocked, limit,
@@ -15,7 +15,7 @@ fix-inbox U4 (W128): the page is where you manage nightlane, in this order, top 
 
 One project at a time below the inbox (the repo a lane's work lands in; a lane worktree belongs to the project it was
 made from), so lanes of different repos never mix; a question never hides behind a project tab.
-Until the page can write (U5), an answer / approve button copies the `nightlane …` command that does it.
+Until the page can write, an answer / approve button copies the `nightlane …` command that does it.
 
 Python renders every fragment (one source, unit-testable escaping). The page re-loads `status.js?t=<now>` every 15 s
 (the model in `window.__AP`, the fragments in `window.__APV`) and swaps a project's HTML only when it changed; open
@@ -200,7 +200,7 @@ def attention_of(model, key=None):
 
 
 def needs_you(model, key=None):
-    """fix-inbox U4: how many cards wait in Needs you (the title and the tab badges count the same thing)."""
+    """How many cards wait in Needs you (the title and the tab badges count the same thing)."""
     return len(attention_of(model, key))
 
 
@@ -235,7 +235,7 @@ def problem_cmds(model, l):
 
 
 def spend_bits(l):
-    """Tokens and dollars against the lane's caps (v3 U32), only when there is something to say."""
+    """Tokens and dollars against the lane's caps, only when there is something to say."""
     out = []
     tok = token_total(l.get('tokens'))
     cap = l.get('max_tokens') if isinstance(l.get('max_tokens'), (int, float)) else None
@@ -249,7 +249,7 @@ def spend_bits(l):
 
 
 def now_card(model, l, at):
-    """fix-inbox U4: one row per running lane (name, units, progress bar, last activity); what it is doing, its spend
+    """One row per running lane (name, units, progress bar, last activity); what it is doing, its spend
     and its last log lines only when opened. Its fix sits in Needs you, not here."""
     state = l.get('state') if l.get('state') in LIVE_STATE else 'running'
     tone, ic = LIVE_STATE[state]
@@ -267,13 +267,13 @@ def now_card(model, l, at):
     words = LK('dash.v3.st.' + state)
     if state == 'stalled':
         words += f' · {LK("dash.v3.stalled_for")} {rel(l.get("last_activity") or at, at, "dur")}'
-    if l.get('long_turn'):  # fix-long-turn U2
+    if l.get('long_turn'):
         from nightlane.dashboard_data import long_turn_words
-        lt = l['long_turn']  # fix-long-turn-tests U2: `running tests for N min` while its tests still use CPU
+        lt = l['long_turn']  # `running tests for N min` while its tests still use CPU
         words += f' · <span class="why">{L(long_turn_words(lt, "tr"), long_turn_words(lt, "en"))}</span>'
     elif state in ('needs-you', 'blocked', 'quarantined', 'limit') and l.get('reason'):
         words += f' · <span class="why">{ESC(str(l["reason"])[:200])}</span>'
-    watch = copy_cmd(l['bg_watch'], LK('dash.v3.bg_watch')) if l.get('bg_watch') else ''  # fix-claude-bg U4
+    watch = copy_cmd(l['bg_watch'], LK('dash.v3.bg_watch')) if l.get('bg_watch') else ''
     log = [str(x) for x in l.get('log_tail') or []]
     prog = (f'<span class="pr">{bar(p, t, len(l.get("claimed") or []))}<span class="pn">{p}/{t}</span></span>'
             if t else '<span class="pr"></span>')
@@ -443,7 +443,7 @@ def review_card(l, at):
     if claimed:
         rejects = ''.join(copy_cmd(f'nightlane reject {goal} {u}', LK('dash.v3.or_reject')) for u in claimed if u)
         steps.append(f'<li><p class="sl">{LK("dash.v3.step.check")}</p>{copy_cmd("nightlane verify " + goal)}{rejects}</li>')
-    # fix-inbox U4: its questions are answered in Needs you (the answer reaches the lane by itself)
+    # Its questions are answered in Needs you (the answer reaches the lane by itself)
     if l.get('merged') is False and l.get('branch'):
         steps.append(f'<li><p class="sl">{LK("dash.v3.step.merge")} '
                      f'<span class="muted">{LK("dash.v3.not_merged", b=main)}</span></p>'
@@ -464,7 +464,7 @@ def review_card(l, at):
 
 
 def decided_html(l):
-    """wave6-decide U3: "Decided for you", the lane's `Decided:` lines of this run, each with its undo hint."""
+    """"Decided for you", the lane's `Decided:` lines of this run, each with its undo hint."""
     ds = l.get('decided') or []
     if not ds:
         return ''
@@ -535,7 +535,7 @@ _HEAD = re.compile(r'head=([0-9a-f]{7})')
 
 
 def fold_events(ev):
-    """W5: drop the noise a person does not read. The per-cycle "resumed" of a lane that runs cycle after cycle by
+    """Drop the noise a person does not read. The per-cycle "resumed" of a lane that runs cycle after cycle by
     itself (headless) is implied by the "cycle N done" line after it, and a cycle_end whose HEAD did not move says
     "no new commit" instead of repeating the sha. ev is newest first."""
     out = []
@@ -554,7 +554,7 @@ def fold_events(ev):
 
 
 def event_words(e):
-    """Plain words for the common events, or None to show the raw kind + detail (W5)."""
+    """Plain words for the common events, or None to show the raw kind + detail."""
     k, d, c = e.get('kind'), str(e.get('detail') or ''), e.get('cycle')
     if k == 'start':
         m = _UNTIL.search(d)
@@ -684,7 +684,7 @@ def supervisor_html(sup, at, live=True):
 
 
 def closable_html(model):
-    """W90: the tabs the owner can close, each with its reason. Information only: no button, nothing closes from here."""
+    """The tabs the owner can close, each with its reason. Information only: no button, nothing closes from here."""
     rows = [r for r in model.get('can_close') or [] if isinstance(r, dict)]
     if not rows:
         return ''
@@ -714,7 +714,7 @@ def views(model):
             'inbox': [_h(inbox), inbox],
             'projects': [[_pkey(p), _h(h), h] for p in ps for h in [project_html(model, p)]],
             'empty': (f'<p class="clear">{icon("check")}<span>{LK("dash.v3.start_one")}</span></p>'
-                      f'<p class="try">{LK("dash.v3.try_demo")}</p>'),  # bug-bash U3: a newcomer's first page
+                      f'<p class="try">{LK("dash.v3.try_demo")}</p>'),  # a newcomer's first page
             'footer': footer_html(model), 'live': str(model.get('live_url') or '')}
 
 
@@ -853,7 +853,7 @@ h4{font:650 12px var(--sans);color:var(--muted);text-transform:uppercase;letter-
 .tl .hm{font:12px var(--mono);color:var(--muted);min-width:40px;margin-top:2px}
 .tl .ev{min-width:0;color:var(--soft)}.tl .ev b{font-weight:600;color:var(--ink)}.tl .cy{font:11px var(--mono);color:var(--muted)}
 .tl .det{color:var(--muted);word-break:break-word}
-/* needs you · suggested next (fix-inbox U4) */
+/* needs you · suggested next */
 .need,.sug{min-width:0;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--c,var(--line2));
  border-radius:12px;padding:12px 16px;margin-bottom:10px}
 .sug{--c:var(--run)}

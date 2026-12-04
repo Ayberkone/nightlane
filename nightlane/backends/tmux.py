@@ -1,4 +1,4 @@
-"""tmux backend (v3 U7): the agent runs in a tmux pane; nightlane types, reads and paints through the tmux CLI.
+"""tmux backend: the agent runs in a tmux pane; nightlane types, reads and paints through the tmux CLI.
 
 Targets are tmux pane ids (`%3`, what `$TMUX_PANE` holds), which stay stable while windows move around.
 The server: `socket` (a path, `-S`, the first field of `$TMUX`), else `NIGHTLANE_TMUX_SOCKET`, else
@@ -83,7 +83,7 @@ class TmuxBackend(Backend):
         except (OSError, subprocess.SubprocessError, ValueError) as e:
             self.down = down_reason(None, missing=True) if isinstance(e, FileNotFoundError) else None
             return subprocess.CompletedProcess(args, 1, '', str(e))
-        self.down = down_reason(r)  # W25: a dead backend is named, never taken for a draft or a dialog
+        self.down = down_reason(r)  # a dead backend is named, never taken for a draft or a dialog
         return r
 
     def ping(self):
@@ -147,7 +147,7 @@ class TmuxBackend(Backend):
         return target in set(r.stdout.split())
 
     def agent_state(self, target):
-        """W116: `#{pane_current_command}` → 'agent' / 'shell' / None (something else); a pane tmux cannot find →
+        """`#{pane_current_command}` → 'agent' / 'shell' / None (something else); a pane tmux cannot find →
         'gone' when it is not listed."""
         r = self.run('display-message', '-p', '-t', target, '#{pane_current_command}')
         if r.returncode:
@@ -167,7 +167,7 @@ class TmuxBackend(Backend):
         out = r.stdout.strip()
         if r.returncode == 0 and out.startswith('%'):
             return out
-        # v3 U9b: no server yet (`nightlane run` from a plain shell) → start one, detached, with this as its window
+        # No server yet (`nightlane run` from a plain shell) → start one, detached, with this as its window
         args[:1] = ['new-session', '-s', self.session]
         r = self.run(*args)
         out = r.stdout.strip()

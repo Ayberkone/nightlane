@@ -17,11 +17,17 @@ nightlane init --action     # optional: the same check on every pull request
 `nightlane init --action` writes a workflow with this [GitHub Action](https://github.com/Ayberkone/nightlane/blob/main/docs/reference/github-action.md) step (no install step in CI):
 
 ```yaml
-- uses: actions/checkout@v4
+- uses: actions/checkout@v7
   with: { fetch-depth: 0 }
 - uses: Ayberkone/nightlane@v3
-  with: { goal: '' }         # empty: it finds the plan itself; strict: 'true' also fails on suspicious ticks
+  with:
+    goal: ''                 # empty: it finds the plan itself; strict: 'true' also fails on suspicious ticks
+    # optional: re-run each unit's `verify:` at its own commit, never for pull requests from forks
+    # run-verify: ${{ github.event.pull_request.head.repo.fork != true }}
+    # at-commit: ${{ github.event.pull_request.head.repo.fork != true }}
 ```
+
+`run-verify` runs shell commands from the plan file, which anyone who opens a pull request can edit. Leave it off for pull requests from forks (the generated workflow's guard above does that) and never use it with `pull_request_target`, which runs with your repo's secrets and write token. See [Security](https://github.com/Ayberkone/nightlane/blob/main/SECURITY.md).
 
 An agent ticked both units of a small plan and said "done". `nightlane verify` exits 1 and says:
 
@@ -32,7 +38,9 @@ An agent ticked both units of a small plan and said "done". `nightlane verify` e
 ✗ CLAIMED  U2  (no sha on the line; add `done: <sha>`)
 ```
 
-One tick has no commit at all; the other has one, but it is empty. Add `--run-verify --at-commit` and each unit's
+One tick has no commit at all; the other has one, but it is empty. CLAIMED means git has no commit tied to the
+item, not that the work is missing: when a commit's subject only paraphrases a plain checklist item, verify lists it
+under the row as `maybe: <sha> <subject>` and names it in the `nightlane accept … --sha <sha>` next step. Add `--run-verify --at-commit` and each unit's
 own test (its `verify:` line) runs again at that unit's own commit.
 
 ![nightlane demo: three lanes of a fake agent work one night on a toy repo; nightlane rejected one tick whose test failed, the lane fixed it, and the morning shows 7 of 8 units VERIFIED by git, 2 lanes ready to land and 1 question for you](https://raw.githubusercontent.com/Ayberkone/nightlane/main/docs/assets/demo.gif)
@@ -51,10 +59,10 @@ nightlane report
 A real morning report (nightlane working on itself, 1 Dec; trimmed):
 
 ```text
-▶️ NIGHTLANE-wave6-realrepo.md — still running, cycle 5/25
+▶️ NIGHTLANE-realrepo.md — still running, cycle 5/25
   VERIFIED (git): 24 commits · 42 files +2682/-100 · units proven by git: U1, U2, U3 · 401k tokens
   ✓ U1 VERIFIED 4890b25 feat: U1 fix the public-safety failure: the CHANGELOG and… · +3/-3, 2 files
-      rules: U1 rejected — verify-all: Verify-all has a new failure: test_release_u29.Changelog.test_public_safe
+      rules: U1 rejected — verify-all: Verify-all has a new failure: test_release_version.Changelog.test_public_safe
       rules: U1 passed — commit ok, tests ok, kept-tests ok, lint ok, secrets ok, deps ok, verify ok, verify-all ok
   ✓ U2 VERIFIED b9ef81f feat: U2 dependencies in every checkout nightlane makes… · +577/-33, 10 files
   → Next: U4 — plan quality on real repos
@@ -153,6 +161,13 @@ nightlane reject .claude/plans/active/NIGHTLANE-main.md U3 --note "no test"  # i
 ```
 
 `accept` is refused when git does not have the commit. `reject` unticks the unit and writes why under it, so the next `nightlane run` does it again.
+
+## What verify can't tell you
+
+- **A commit proves a commit exists, not that the work is right.** VERIFIED means the tick points at a real commit git can find; it says nothing about whether that commit does what the unit asked.
+- **The agent may write both the code and the test.** A test that passes is only as good as the test. Read the diff of anything that matters.
+- **`--run-verify` re-runs each unit's own check** (its `verify:` line); with `--at-commit` it runs at that unit's commit in a temp worktree, so a later commit can't make an earlier tick pass. Without them, verify reads git only.
+- **An empty or reused commit is flagged, but still VERIFIED.** `! suspicious: empty commit` (or the same sha on two units, or a commit that only touches the plan) is a warning; `--strict` (or `strict: 'true'` in the Action) turns it into a failure.
 
 ## Words
 

@@ -1,21 +1,21 @@
-"""W52: nightlane checks every tick itself — the agent's "done" is a claim until these pass.
+"""nightlane checks every tick itself — the agent's "done" is a claim until these pass.
 
-U1, the tick checks. When a cycle ticks a unit, nightlane (not the agent) checks:
+The tick checks. When a cycle ticks a unit, nightlane (not the agent) checks:
 
     commit      the unit's `done: <sha>` (or, without one, the single commit since the lane started whose subject
                 starts with the unit id) is a real commit, no older than the lane, that changes more than the goal
                 and progress files
     verify      the unit's `verify:` command passes at that commit (a temporary `git worktree`, so uncommitted edits
                 don't count)
-    verify-all  the goal's Verify-all, run at that commit, has no failure the lane's W43 baseline didn't already have
+    verify-all  the goal's Verify-all, run at that commit, has no failure the lane's baseline didn't already have
                 (skipped quietly when there is no finished baseline to compare with)
 
-W106, judge: the commit does not edit what judges the tick: the unit's `verify:` test file(s), the goal's verify /
+judge: the commit does not edit what judges the tick: the unit's `verify:` test file(s), the goal's verify /
                 Verify-all lines, the test runner config (pytest.ini, conftest.py, jest config, the pytest section of
                 pyproject.toml, package.json test scripts, …) or a script Verify-all runs; allowed for a file the lane
                 created itself or one the unit's text names outside its `verify:` line
 
-U2, the best-practice checks, on the tick's commit (its diff against its first parent):
+The best-practice checks, on the tick's commit (its diff against its first parent):
 
     tests       a commit that changes code (not tests, not docs) also adds or changes a test, or its message says why
                 not with `no-test: <reason>`
@@ -27,7 +27,7 @@ U2, the best-practice checks, on the tick's commit (its diff against its first p
     secrets     no added line looks like a token or private key (the detail names the file and line, never the value)
     deps        a changed package manifest is allowed but recorded
 
-W105, drift (a flag in the report, never a rejection): files the commit touches that the unit's text never names, and
+drift (a flag in the report, never a rejection): files the commit touches that the unit's text never names, and
 a diff over DRIFT_FACTOR × the lane's median unit diff (`drift`, the `drift` list of a check_cycle row).
 
 Each check is a small function returning (ok, rule, detail): detail is one plain line. `check_cycle` is the one entry
@@ -148,14 +148,14 @@ def check_commit(repo, unit, goal_rel, since=None, since_ts=None):
 
 
 class Checkout(worktree.Checkout):
-    """A temporary detached `git worktree` of `repo` at `sha`, with the repo's dependency dirs (W64), removed on exit
+    """A temporary detached `git worktree` of `repo` at `sha`, with the repo's dependency dirs, removed on exit
     (also after an error)."""
 
     def __init__(self, repo, sha, sub=None):
         super().__init__(repo, sha, prefix='nightlane-rules-', sub=sub)
 
 
-# --- W68: a check that can't run is not a failed check ---------------------------------------------------------
+# --- A check that can't run is not a failed check ---------------------------------------------------------
 
 # Lines that say the tool itself could not start (missing module/package, a config it can't load, no such command),
 # most telling first. A TypeScript `error TS2307: Cannot find module` is a finding in the code, not one of these.
@@ -218,7 +218,7 @@ def _touches_tools(rows):
 
 def check_verify(where, unit, sha, timeout=VERIFY_TIMEOUT, repo=None, sub=None):
     """(ok, 'verify', detail): the unit's `verify:` command run in `where` (a checkout at `sha`). When it could not
-    run at all (W68: no such command, a missing module) and runs into the same wall on the commit before (`repo`
+    run at all (no such command, a missing module) and runs into the same wall on the commit before (`repo`
     given), that is the baseline's business, not this tick's: ok, `skipped (…)`. `sub`: `where` is a checkout of
     that nested repo (verify.sub_cwd picks where the command runs)."""
     name = _key(unit)
@@ -249,7 +249,7 @@ _OUTPUT_RE = re.compile(r' \(output: [^()]+\)$')
 
 
 def _gate_log(log_path, cmd, sha, runs):
-    """W91: keep the gate's last Verify-all check (command, sha, then exit code and full output of each run: one, or
+    """Keep the gate's last Verify-all check (command, sha, then exit code and full output of each run: one, or
     two after a U8 rerun) in `log_path`, replacing the one before. True when written. Never raises: the log is
     evidence, not control."""
     if not log_path:
@@ -272,8 +272,8 @@ def _gate_log(log_path, cmd, sha, runs):
 
 def check_verify_all(where, cmd, sha, base, timeout=None, log_path=None):
     """(ok, 'verify-all', detail): Verify-all run in `where` (a checkout at `sha`) against the baseline `base`
-    (the lane's W43 result). No new failing test id is ok; a red run without readable ids is ok only when the baseline
-    was red too. With `log_path` (W91) the run's output is kept there and a failed check's detail ends with
+    (the lane's baseline result). No new failing test id is ok; a red run without readable ids is ok only when the baseline
+    was red too. With `log_path` the run's output is kept there and a failed check's detail ends with
     ` (output: <log_path>)`."""
     wrote = []
     res = _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote)
@@ -292,7 +292,7 @@ def _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote):
     try:
         runs.append(_baseline._run_cmd(cmd, where, timeout))
         res, new = _judge(*runs[0], sha, base, timeout)
-        if new:  # W91b: a new failure may be a flaky test; it rejects only when a second run still has one
+        if new:  # a new failure may be a flaky test; it rejects only when a second run still has one
             runs.append(_baseline._run_cmd(cmd, where, timeout))
             res2, _ = _judge(*runs[1], sha, base, timeout)
             res = res2 if not res2[0] else (True, 'verify-all', (f'Verify-all at {sha[:7]} passed on rerun '
@@ -332,7 +332,7 @@ def _judge(rc, output, sha, base, timeout):
     return (True, 'verify-all', f'Verify-all has no new failures at {sha[:7]} (exit {rc}, as before the lane)'), []
 
 
-# --- U2: best-practice checks ------------------------------------------------------------------------------------
+# --- Best-practice checks ------------------------------------------------------------------------------------
 
 EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 CODE_EXTS = {'.py', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.go', '.rs', '.java', '.kt', '.kts', '.rb', '.php',
@@ -617,7 +617,7 @@ def _ran_at_base(lt, exe, bp, where, files, rows, timeout):
 def check_lint(repo, where, sha, rows=None, parent=None, timeout=VERIFY_TIMEOUT):
     """(ok, 'lint', detail): each configured, installed linter that covers a changed file is clean at `where` (a
     checkout at `sha`), unless it was already not clean on those files at the parent (then it is not held against
-    the tick). A linter that could not run at all (W68: its config or a module would not load, no such command) is
+    the tick). A linter that could not run at all (its config or a module would not load, no such command) is
     `skipped (<name> could not run: <why>)`, never a rejection, unless this commit changed the tool's config and the
     tool still ran before it."""
     parent = parent or parent_of(repo, sha)
@@ -727,10 +727,10 @@ def check_tick(repo, goal, unit, since=None, base=None, cwd_rel='.', timeout=VER
     return out
 
 
-# --- W134: the per-cycle Verify-all runs the tests the change touches; the whole suite at the end, every Nth check ---
+# --- The per-cycle Verify-all runs the tests the change touches; the whole suite at the end, every Nth check ---
 
 def checks_path(log_path):
-    """Where the gate keeps its W134 record (last full run, last passed sha, picked checks since the last full run):
+    """Where the gate keeps its record (last full run, last passed sha, picked checks since the last full run):
     beside the gate log, `<lane>.checks.json`. None without a gate log."""
     if not log_path:
         return None
@@ -784,7 +784,7 @@ def _tag(detail, label):
 
 def gate_verify_all(goal, root, where, cmd, sha, base, timeout=None, log_path=None, since=None, sub=None,
                     cwd_rel='.', goal_rel=None):
-    """The tick's Verify-all check with W134 picking. Without a gate log (no record to count full runs by) this is
+    """The tick's Verify-all check with test picking. Without a gate log (no record to count full runs by) this is
     the plain check_verify_all: the whole suite. The detail says which ran: `Verify-all (picked 12 modules) …` or
     `Verify-all (full) …`. A pass moves the record on (`last_ok`; a full pass also `last_full`)."""
     path = checks_path(log_path)
@@ -813,7 +813,7 @@ def gate_verify_all(goal, root, where, cmd, sha, base, timeout=None, log_path=No
 
 
 def next_check_kind(goal, log_path, base=None):
-    """W134 U3: 'picked' | 'full' — what the next tick check's Verify-all will most likely run, read before it runs
+    """'picked' | 'full' — what the next tick check's Verify-all will most likely run, read before it runs
     (for the `checking cycle N (picked tests)` row). Cheap: no diff is read, so the picker may still widen a
     'picked' to the whole suite; a 'full' here is always full. No finished baseline yet (none, or still running):
     'full' — the picker never runs then, so the row never says `picked tests`."""
@@ -833,8 +833,8 @@ def doing_label(kind):
 
 
 def needs_final(repo, log_path, head=None):
-    """W134 U3: the sha a DONE lane must still run the whole Verify-all at before it finishes, or None. Only for a lane
-    whose gate kept a W134 record (it picked at least once, or counted its full runs): when its last full pass is
+    """The sha a DONE lane must still run the whole Verify-all at before it finishes, or None. Only for a lane
+    whose gate kept a record (it picked at least once, or counted its full runs): when its last full pass is
     older than the lane's last commit. A record from a nested repo (its shas are not in `repo`) needs nothing here:
     every check there is full."""
     path = checks_path(log_path)
@@ -859,9 +859,9 @@ def _git_out(repo, *args):
 
 
 def final_check(goal, repo, base, log_path, cwd_rel='.', timeout=None, head=None):
-    """W134 U3: a picked-only pass is never the final word. (ok, 'verify-all', `Verify-all (full, final) …`) for the
-    whole Verify-all at the lane's last commit, run against the same W43 baseline; None when no final run is needed
-    (no W134 record, the last full pass is at the last commit, no baseline, no Verify-all). A pass records
+    """A picked-only pass is never the final word. (ok, 'verify-all', `Verify-all (full, final) …`) for the
+    whole Verify-all at the lane's last commit, run against the same baseline; None when no final run is needed
+    (no record, the last full pass is at the last commit, no baseline, no Verify-all). A pass records
     `last_full`."""
     cmd = _baseline.verify_all(goal)
     if not cmd or not isinstance(base, dict) or base.get('status') != 'done':
@@ -896,7 +896,7 @@ def final_row(goal, check):
 
 
 def final_gate(st, lane, state_dir, head=None, today=None):
-    """W134 U3, the DONE lane's last check: (check, actions). `check` is None when no final run was needed; a failed
+    """The DONE lane's last check: (check, actions). `check` is None when no final run was needed; a failed
     run unticks the last ticked unit (`actions` as apply() returns them). Runs minutes: the caller beats."""
     b, _ = _baseline.read(st, lane, state_dir)
     repo = st.get('repo')
@@ -932,8 +932,8 @@ def check_cycle(goal, repo, before, since=None, baseline=None, cwd_rel='.', time
                 all_timeout=None, log_path=None, since_ts=None):
     """The cycle end's entry point: [{'unit', 'ok', 'checks': [(ok, rule, detail)]}] for every unit ticked in the
     goal file now whose key is not in `before` (`ticked(goal)` taken when the cycle started). `since` is the lane's
-    starting commit, `since_ts` when the lane started (dates commits of nested repos), `baseline` its W43 result,
-    `log_path` where the Verify-all output is kept (W91). [] when nothing was newly ticked or the goal can't be
+    starting commit, `since_ts` when the lane started (dates commits of nested repos), `baseline` its baseline result,
+    `log_path` where the Verify-all output is kept. [] when nothing was newly ticked or the goal can't be
     read."""
     text = goalfile.read_text(goal)
     if text is None or not repo:
@@ -946,14 +946,14 @@ def check_cycle(goal, repo, before, since=None, baseline=None, cwd_rel='.', time
             continue
         checks = check_tick(repo, goal, u, since, baseline, cwd_rel, timeout, all_timeout, log_path, since_ts)
         row = {'unit': _key(u), 'ok': all(c[0] for c in checks), 'checks': checks, 'drift': []}
-        if row['ok']:  # W105: drift of a passed tick only (a rejected one is unticked); a flag, never part of 'ok'
+        if row['ok']:  # drift of a passed tick only (a rejected one is unticked); a flag, never part of 'ok'
             ci, _ = resolve(repo, u, since, since_ts)
             row['drift'] = drift(repo, u, ci['sha'], goal_rel, units, since, since_ts) if ci else []
         out.append(row)
     return out
 
 
-# --- W106: a locked judge (the tick may not edit what judges it) ---
+# --- A locked judge (the tick may not edit what judges it) ---
 
 # Whole files that configure the test runner; a change to any of them can change what passes.
 JUDGE_FILES = ('pytest.ini', 'conftest.py', 'noxfile.py', '.mocharc', 'jest.config.', 'vitest.config.', 'karma.conf.',
@@ -1068,7 +1068,7 @@ def check_judge(repo, unit, sha, goal_rel, since=None, verify_all=None, cwd_rel=
     return True, 'judge', 'no verify test, verify line or test runner config changed'
 
 
-# --- W105: the drift flag (a flag in the report, never a rejection) ---
+# --- The drift flag (a flag in the report, never a rejection) ---
 
 DRIFT_FACTOR = 3       # a unit's diff over this many times the lane's median unit diff is drift
 DRIFT_FLOOR = 50       # ... and only when it is at least this many changed lines (tiny lanes are noise)
@@ -1091,7 +1091,7 @@ def _named(unit):
         if '.' in t:
             names.add(t)
             if '/' not in t:
-                names.add(t.replace('.', '/'))  # tests.test_gate_u2 → tests/test_gate_u2(.py)
+                names.add(t.replace('.', '/'))  # tests.test_gate_drift_flag → tests/test_gate_drift_flag(.py)
     return names, dirs
 
 
@@ -1145,7 +1145,7 @@ def size_drift(size, others):
 
 
 def drift(repo, unit, sha, goal_rel, units, since=None, since_ts=None):
-    """[plain line] W105 drift of one ticked unit's commit: files outside the unit, a diff far over the lane's
+    """[plain line] The drift of one ticked unit's commit: files outside the unit, a diff far over the lane's
     median. `units` are the goal's units (the other ticked ones of this lane give the median). Commits of nested
     repos are measured in their own repo."""
     ci = verify.find_commit(repo, sha) or {'files': [], 'repo': repo, 'sha': sha}
@@ -1188,7 +1188,7 @@ def first_failure(result):
     return None
 
 
-# --- U3: a broken rule unticks the unit ---
+# --- A broken rule unticks the unit ---
 
 REJECT_LIMIT = 2  # the same unit rejected this many times → BLOCKED(nightlane), not retried
 BLOCKED_TEXT = 'rejected twice, see above'
@@ -1233,9 +1233,9 @@ def apply(goal, results, today):
         body = lines[start + 1:end]
         while body and not body[-1].strip():
             body.pop()
-        live = goalfile.since_accepted(body)  # W149: rejections before the owner's ACCEPTED line are settled
+        live = goalfile.since_accepted(body)  # rejections before the owner's ACCEPTED line are settled
         before = sum(1 for b in live if goalfile.NL_REJECTED_RE.match(goalfile._mask_code(b.strip())))
-        title = goalfile.strip_done(m.group(3))  # W149: the whole note, never a leftover ", tests <sha>."
+        title = goalfile.strip_done(m.group(3))  # the whole note, never a leftover ", tests <sha>."
         indent = m.group(1)
         lead = lines[start][len(indent):len(indent) + 1]  # '-' or '*'
         new = [f'{indent}{lead} [ ] {title}']
@@ -1249,7 +1249,7 @@ def apply(goal, results, today):
         # the note must not read as the unit's own `done: <sha>` once it is unticked
         keep = ''
         m_out = _OUTPUT_RE.search(detail or '')
-        if m_out:  # W91: the log path survives the clip
+        if m_out:  # the log path survives the clip
             keep, detail_text = m_out.group(0), (detail or '')[:m_out.start()]
         else:
             detail_text = detail
@@ -1286,7 +1286,7 @@ def event_text(result, action=None):
     return f"{result['unit']} {word} — {rule}: {_one_line(detail, 200)} | {summary}"
 
 
-# --- fix-gate-sharper U5 (W108): code changed, its doc did not ---------------------------------------------------
+# --- Code changed, its doc did not ---------------------------------------------------
 
 DOC_EXTS = ('.md', '.rst', '.adoc', '.txt')
 DOC_DIRS = ('docs', 'doc')

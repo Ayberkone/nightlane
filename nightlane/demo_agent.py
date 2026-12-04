@@ -1,4 +1,4 @@
-"""v3 U10: the deterministic fake agent behind `nightlane demo` — no model, no API key, no network.
+"""The deterministic fake agent behind `nightlane demo` — no model, no API key, no network.
 
 It speaks just enough of `claude -p … --output-format json` for the headless runner: the last argv word is the
 prompt, and it prints one JSON result object. Per cycle it does the next open unit of the demo goal:
@@ -7,19 +7,19 @@ prompt, and it prints one JSON result object. Per cycle it does the next open un
 - U2: the first try replies with a usage limit that resets in a few seconds (the runner parks the lane, then re-runs
   the same cycle); the second try commits and ticks like U1 → VERIFIED after a limit.
 - U3: ticks the unit with a sha that is not in git and says the tests pass, without committing. nightlane's tick
-  checks (W52) untick it; the agent tries the same again, and the second rejection blocks the unit. A unit marked
+  checks untick it; the agent tries the same again, and the second rejection blocks the unit. A unit marked
   `BLOCKED(nightlane)` is skipped, like a real agent would.
 - Any other unit (U4, U5, …): one real commit and tick, then `NIGHTLANE: CONTINUE` (DONE after the
   last one). Units waiting on the owner (BLOCKED(owner)) are skipped; with only those left it idles with CONTINUE, so nightlane must end the lane itself.
 
-fix-demo-night U2: a goal file named after one of the night demo's lanes (`NIGHTLANE-fix-rounding.md`,
+A goal file named after one of the night demo's lanes (`NIGHTLANE-fix-rounding.md`,
 `NIGHTLANE-add-discount.md`, `NIGHTLANE-docs-tests.md`, see `NIGHT`) is played from that lane's script instead: one
 unit per cycle, real files and a real commit each, or the owner question the unit asks (`BLOCKED(owner): …` written
-under it, so nightlane ends the lane on it). U3: a unit in `FIRST_TRY` (fix-rounding U2) is first ticked with a commit
+under it, so nightlane ends the lane on it). U3: a unit in `FIRST_TRY` is first ticked with a commit
 whose test fails; the gate rejects it, and the next cycle commits the real fix.
 
 An `NIGHTLANE SUMMARY` prompt gets a short summary; an `NIGHTLANE REVIEW` prompt a clean review with one nit.
-W144: NIGHTLANE_DEMO_REVIEW=off answers the review in prose (no FINDING line, no REVIEW: CLEAN); =must-fix answers
+NIGHTLANE_DEMO_REVIEW=off answers the review in prose (no FINDING line, no REVIEW: CLEAN); =must-fix answers
 round 1 with one must-fix finding and round 2 clean; unset or =clean is the clean review. Its own memory (whether the limit was already hit) lives in
 `.git/nightlane-demo-agent.json`, so nothing of it is committed. NIGHTLANE_DEMO_PACE (seconds, default 1) slows each
 step a little so a human can follow the output; tests set it to 0.
@@ -92,7 +92,7 @@ def log_progress(progress, cycle, uid, result, evidence, nxt, decided=()):
 
 def decisions(text, uid):
     """The `- decide: <choice (why; to undo: how)>` lines under a unit: the choices the fake agent makes there and
-    writes as `Decided:` lines (wave6-decide U3)."""
+    writes as `Decided:` lines."""
     m = re.search(rf'^- \[[ x]\] {uid}\b.*?(?=^- \[|^#|\Z)', text, re.M | re.S)
     return re.findall(r'^\s+- decide:\s*(.+?)\s*$', m.group(0), re.M) if m else []
 
@@ -119,7 +119,7 @@ TEST = ('import unittest\nfrom greet import greet\n\n\nclass T(unittest.TestCase
         '    def test_greet(self):\n        self.assertEqual(greet("night"), "Hello, night!")\n')
 
 
-# fix-demo-night U2: the night demo's lanes on the toy repo `tinyshop` (docs/launch/demo-story.md). Per unit either
+# The night demo's lanes on the toy repo `tinyshop`. Per unit either
 # ('commit', {path: body}, message) or ('ask', question).
 ROUNDING_TEST = """import unittest
 
@@ -186,7 +186,7 @@ NIGHT = {
 }
 
 
-# fix-demo-night U3: the night's one bad tick. A unit listed here is first tried with this commit — a "fix" that
+# The night's one bad tick. A unit listed here is first tried with this commit — a "fix" that
 # still sums floats, ticked with its real sha and "fixed, all tests pass" — so the rules gate runs the unit's
 # `verify:` test, sees it fail and unticks it (REJECTED(nightlane) under the unit). The next cycle sees that note and
 # commits the unit's real script from NIGHT.
@@ -239,7 +239,7 @@ def night_unit(repo, goal, progress, cycle, uid, lane):
     files, msg = rest
     with open(goal) as f:
         first = (lane, uid) in FIRST_TRY and not rejected_before(f.read(), uid)
-    if first:  # U3: the bad tick — a real commit whose test fails, claimed as fixed
+    if first:  # the bad tick — a real commit whose test fails, claimed as fixed
         files, msg = FIRST_TRY[(lane, uid)]
     for path, body in files.items():
         with open(os.path.join(repo, path), 'w') as f:
@@ -277,13 +277,13 @@ def main(argv=None):
         return reply('Demo run summary: U1 and U2 are committed and proven by git. U3 was ticked twice with a sha '
                      'that is not in git; nightlane unticked it both times and blocked it, so it waits for you in the '
                      'goal file. No questions are waiting.', turns=1)
-    if prompt.startswith('NIGHTLANE REVIEW'):  # W53: the fresh review once every unit is ticked
+    if prompt.startswith('NIGHTLANE REVIEW'):  # the fresh review once every unit is ticked
         pace(0.5)
         how = (os.environ.get('NIGHTLANE_DEMO_REVIEW') or 'clean').strip().lower()
-        if how == 'off':  # W144: an answer nightlane cannot read (no FINDING line, no REVIEW: CLEAN)
+        if how == 'off':  # an answer nightlane cannot read (no FINDING line, no REVIEW: CLEAN)
             return reply('I read the diff and it looks fine to me.\nNIGHTLANE: DONE', turns=1)
         rnd = re.search(r'round (\d+)/', prompt)
-        if how == 'must-fix' and (not rnd or rnd.group(1) == '1'):  # W144: one must-fix in round 1, clean after
+        if how == 'must-fix' and (not rnd or rnd.group(1) == '1'):  # one must-fix in round 1, clean after
             return reply('FINDING: must-fix | README.md:1 | greet() has no usage example | a first-time reader '
                          'cannot tell how to call it\nNIGHTLANE: DONE', turns=1)
         if night_goal(repo):
@@ -301,9 +301,9 @@ def main(argv=None):
     if not open_units:
         return reply('Every unit is ticked.\nNIGHTLANE: DONE')
     ready = [u for u in open_units if u not in waiting_units(text)]
-    rev = set(re.findall(r'^- \[ \] ([UR]\d+) Review:', text, re.M))  # W144: nightlane's fresh review does
+    rev = set(re.findall(r'^- \[ \] ([UR]\d+) Review:', text, re.M))  # nightlane's fresh review does
     ready = [u for u in ready if u not in rev] or ready  # those; worked only when nothing else is left (fallback)
-    if not ready:  # an agent that idles: nightlane itself must end the lane on the waiting question (wave6-decide U2)
+    if not ready:  # an agent that idles: nightlane itself must end the lane on the waiting question
         log_progress(progress, cycle, open_units[0], 'nothing ready: every open unit waits on the owner', '-',
                      'wait for the owner')
         return reply('Nothing is ready: the open units wait on the owner.\nNIGHTLANE: CONTINUE', turns=1)

@@ -1,4 +1,4 @@
-"""U5: token usage per cycle from the transcript, lane totals, and the statusline tee."""
+"""Token usage per cycle from the transcript, lane totals, and the statusline tee."""
 import datetime as dt, importlib.util, json, os, subprocess, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _rj, _w  # noqa: E402

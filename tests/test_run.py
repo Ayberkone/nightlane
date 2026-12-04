@@ -1,4 +1,4 @@
-"""v3 U9b: `nightlane run <goal.md>` — backend choice, the tab command and its first prompt, the queue record the
+"""`nightlane run <goal.md>` — backend choice, the tab command and its first prompt, the queue record the
 supervisor reads, the hooks warning, a detached headless runner, and a real tab in a throwaway tmux server."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
@@ -31,7 +31,7 @@ class Base(unittest.TestCase):
         envp.start(); self.addCleanup(envp.stop)
         for k in TERM_VARS + ('CLAUDE_CONFIG_DIR',):
             os.environ.pop(k, None)
-        with open(os.path.join(self.home, '.claude.json'), 'w') as f:  # W15: Claude Code trusts the test repo
+        with open(os.path.join(self.home, '.claude.json'), 'w') as f:  # Claude Code trusts the test repo
             json.dump({'projects': {self.repo: {'hasTrustDialogAccepted': True}}}, f)
         sup = os.path.join(self.state, 'supervisor')
         for p in (mock.patch.object(core, 'STATE_DIR', self.state), mock.patch.object(supervisor, 'SUP_DIR', sup),
@@ -123,7 +123,7 @@ class OpenTab(Base):
         self.assertEqual(rc, 0, out)
         (_m, cwd, cmd, name), = [c for c in fake.calls if c[0] == 'new_tab']
         self.assertEqual((cwd, name), (self.repo, 'nightlane NIGHTLANE-demo'))
-        self.assertEqual(shlex.split(cmd)[:2], ['exec', 'sh'])  # W63: a short typed line; the launch is a script
+        self.assertEqual(shlex.split(cmd)[:2], ['exec', 'sh'])  # a short typed line; the launch is a script
         with open(shlex.split(cmd)[2]) as f:
             self.assertIn('--backend tmux', f.read())
         self.assertNotIn('warning', out)

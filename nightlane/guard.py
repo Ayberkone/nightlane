@@ -1,4 +1,4 @@
-"""The never-push guard (v3 U19a): does a shell command line run `git push`?
+"""The never-push guard: does a shell command line run `git push`?
 
 `hook-bash` (a PreToolUse hook on Bash) asks `pushes(command)` and denies the call inside a live lane unless the
 lane was started with `--allow-push`. It is a guard against an agent that forgot the rule, not a sandbox: an agent
@@ -10,7 +10,7 @@ with git's global options (`-C dir`, `-c k=v`, `--git-dir=…`) skipped, and `gi
 `sh -c '…'` / `bash -c '…'` are looked into once. Anything that does not parse falls back to a plain regex, so a
 quoting trick errs on the side of blocking.
 
-The line is split quote-aware (fix-finish U5): text inside '…' or "…" (a commit message, `-m` text) and a heredoc
+The line is split quote-aware: text inside '…' or "…" (a commit message, `-m` text) and a heredoc
 body are words, not commands, so writing the words there is not a push. What runs inside them still counts:
 `$(…)` and `` `…` `` in double quotes or in an unquoted heredoc body are looked into.
 """
@@ -206,7 +206,7 @@ def _scan(s, i, nested):
 
 def pushes(command, depth=0):
     """True when the shell line runs `git push` (or might: unparseable lines use a loose regex). Words inside quotes
-    or a heredoc body are not a push (U5)."""
+    or a heredoc body are not a push."""
     if not isinstance(command, str) or 'push' not in command:
         return False
     try:

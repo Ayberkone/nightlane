@@ -1,4 +1,4 @@
-"""W15: does Claude Code already trust a folder?
+"""Does Claude Code already trust a folder?
 
 Interactive Claude Code asks "Do you trust the files in this folder?" the first time it opens a folder it has never
 been told to trust. In a lane tab that prompt sits there all night: nothing registers, cycle 1 never starts. A fresh

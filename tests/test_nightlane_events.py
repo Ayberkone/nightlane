@@ -1,4 +1,4 @@
-"""U2: per-lane events.jsonl timeline, repo/start_sha/head_sha, git helpers, heartbeat."""
+"""Per-lane events.jsonl timeline, repo/start_sha/head_sha, git helpers, heartbeat."""
 import importlib.util, json, os, subprocess, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _r, _rj, _w, _wj  # noqa: E402

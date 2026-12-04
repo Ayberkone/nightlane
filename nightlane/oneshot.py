@@ -1,4 +1,4 @@
-"""`nightlane "<task>"` (wave6 oneshot): one command that plans the task and runs it.
+"""`nightlane "<task>"`: one command that plans the task and runs it.
 
 The forms, all meaning "plan this and run it":
 
@@ -23,7 +23,7 @@ ISSUE_URL_RE = re.compile(r'https?://[^/\s]+/[^/\s]+/[^/\s]+/issues/\d+/?')
 # flags that may come first (`nightlane --yes "task"`); after the task any flag of the parser is fine
 LEADING_FLAGS = ('-f', '--file', '-y', '--yes', '--dry-run', '--for', '--until', '--pr', '--max-cost', '--max-tokens',
                  '--model', '--backend')
-PASSED = ('max_cost', 'max_tokens', 'model', 'backend')  # fix-first-run U8: handed to `nightlane run` as they are
+PASSED = ('max_cost', 'max_tokens', 'model', 'backend')  # handed to `nightlane run` as they are
 
 
 class Task:
@@ -32,8 +32,8 @@ class Task:
         self.kind, self.source = kind, source  # kind: text | issue | file
         self.max_cost, self.max_tokens, self.model, self.backend = max_cost, max_tokens, model, backend
         self.yes, self.dry_run, self.for_, self.until = yes, dry_run, for_, until
-        self.pr = pr  # wave6-decide U5: nightlane opens a draft PR at the end
-        self.number = self.title = None  # W69: an issue task's number and title, once agent_plan has read it
+        self.pr = pr  # nightlane opens a draft PR at the end
+        self.number = self.title = None  # an issue task's number and title, once agent_plan has read it
 
     def plan_argv(self):
         """The `nightlane plan` arguments for this task (an issue file and a task file both go via --from-issue,
@@ -61,7 +61,7 @@ def is_task(argv):
 
 class _Parser(argparse.ArgumentParser):
     def __init__(self, *args, **kw):
-        kw['allow_abbrev'] = False  # U8: `--dry` is not `--dry-run`
+        kw['allow_abbrev'] = False  # `--dry` is not `--dry-run`
         super().__init__(*args, **kw)
 
     def error(self, message):  # one line from cli(), not argparse's usage block + exit
@@ -130,7 +130,7 @@ def _out(buf_fn, *args):
 
 
 def issue_number(task):
-    """W69b: an issue task's number (from the issue read, else from `#524` / the issue URL); None for other tasks."""
+    """An issue task's number (from the issue read, else from `#524` / the issue URL); None for other tasks."""
     if task.kind != 'issue':
         return None
     if task.number:
@@ -140,7 +140,7 @@ def issue_number(task):
 
 
 def base_name(text, number=None):
-    """The lane name the plan's title gives (before any -2, -3 …); an issue lane's starts with its number (W69b)."""
+    """The lane name the plan's title gives (before any -2, -3 …); an issue lane's starts with its number."""
     from nightlane import plan
     m = re.search(r'^#\s+(.+)$', text, re.M)
     name = plan.slug(m.group(1) if m else 'task')
@@ -149,7 +149,7 @@ def base_name(text, number=None):
 
 def lane_name(text, root, goal_dir, which_exists=None, free=(), number=None):
     """A slug from the plan's title that no lane branch, worktree or goal file uses yet: add-x, add-x-2, …
-    Names in `free` (earlier lanes of this task that never started, removed before the start: W67) count as free."""
+    Names in `free` (earlier lanes of this task that never started, removed before the start:) count as free."""
     from nightlane import worktree
     base = base_name(text, number)
     for n in range(1, NAME_TRIES + 1):
@@ -172,8 +172,8 @@ def _plural(n, word):
 
 
 def earlier_lanes(root, goal_dir, base, now=None):
-    """W67: the lanes an earlier `nightlane "<task>"` made for this task (branch nightlane/<base>[-N] whose own commits
-    include its `goal: <name>` start commit, or on another repo (W87) that has its refs/nightlane/start/ ref). [{name, branch, path, goal, started, why}]; `why` says what shows it
+    """The lanes an earlier `nightlane "<task>"` made for this task (branch nightlane/<base>[-N] whose own commits
+    include its `goal: <name>` start commit, or on another repo that has its refs/nightlane/start/ ref). [{name, branch, path, goal, started, why}]; `why` says what shows it
     started: commits after the plan, a lane file, uncommitted changes, a tab launched a moment ago. A branch without
     that start commit is someone else's and is not listed (it is only 'taken')."""
     from nightlane import run, worktree
@@ -188,7 +188,7 @@ def earlier_lanes(root, goal_dir, base, now=None):
             continue
         ok, log = worktree._git(root, 'log', '--format=%s', f'HEAD..{branch}')
         subjects = log.splitlines() if ok and log else []
-        if f'goal: {name}' not in subjects and not worktree.lane_start(root, branch):  # W87: or its start ref
+        if f'goal: {name}' not in subjects and not worktree.lane_start(root, branch):  # or its start ref
             continue
         goal = os.path.join(root, goal_dir, f'NIGHTLANE-{name}.md')
         i, wt = next(((i, w) for i, w in enumerate(wts) if w.get('branch') == branch), (None, None))
@@ -258,7 +258,7 @@ INTERNAL = ('--deps-said', '--worktree-new')  # flags only the one-command start
 
 def run_argv(task, goal, branch, root, backend, new=False):
     """The `nightlane run` arguments of the one-command start: safe defaults, the user's --for / --until.
-    `new`: the start made the worktree a moment ago (W70: run says "created", not "reusing")."""
+    `new`: the start made the worktree a moment ago (run says "created", not "reusing")."""
     argv = [goal, '--worktree', '--branch', branch]
     argv += ['--until', task.until] if task.until else ['--for', task.for_ or CAP]
     argv += ['--permission-mode', 'auto', '--backend', backend, '--cwd', root, '--deps-said']
@@ -269,7 +269,7 @@ def run_argv(task, goal, branch, root, backend, new=False):
 
 
 def task_line(task, width=None):
-    """W69: `task:       #524 <issue title>` for an issue that was read (cut to the line width with …), else the
+    """`task:       #524 <issue title>` for an issue that was read (cut to the line width with …), else the
     task as given."""
     title = getattr(task, 'title', None)
     if task.kind != 'issue' or not title:
@@ -330,11 +330,11 @@ def agent_plan(task, template, root, ask=None, ask_agent=None):
             issue = plan.read_issue(task.source)
         except ValueError:
             issue = None
-    if issue and task.kind == 'issue':  # W69: the start's task line shows the title, without reading it again
+    if issue and task.kind == 'issue':  # the start's task line shows the title, without reading it again
         task.number, task.title = issue.get('number'), (issue.get('title') or '').strip() or None
     idea = task.source if task.kind == 'text' else (issue or {}).get('title') or task.source
-    ask_more = plancheck.agent_ask(root)  # W66: + this repo's documented check and test folders
-    print(f'planning with {AGENT} (about a minute) …', file=sys.stderr, flush=True)  # W73: not a silent minute
+    ask_more = plancheck.agent_ask(root)  # + this repo's documented check and test folders
+    print(f'planning with {AGENT} (about a minute) …', file=sys.stderr, flush=True)  # not a silent minute
     got, err = ask_agent(AGENT, idea + ask_more, template, root, issue)
     if not err:
         qs = plancheck.questions(got)
@@ -358,7 +358,7 @@ def agent_plan(task, template, root, ask=None, ask_agent=None):
 
 
 def replan_verifies(got, ask_agent, prompt, template, root, issue):
-    """W71b: a plan whose verify lines are not one test from the suite is asked for once more, saying why. The new
+    """A plan whose verify lines are not one test from the suite is asked for once more, saying why. The new
     plan is used when it is usable; otherwise the first one stays (the plan check then fixes its verify lines)."""
     from nightlane import plan, plancheck
     bad = plancheck.bad_verifies(got)
@@ -377,7 +377,7 @@ def replan_verifies(got, ask_agent, prompt, template, root, issue):
 
 
 def check_in_checkout(text, task, source, cwd=None):
-    """W64: check the plan's verify commands where the lane will run them: a fresh checkout of HEAD with your
+    """Check the plan's verify commands where the lane will run them: a fresh checkout of HEAD with your
     git-ignored dependency dirs cloned in (as the lane's worktree gets them), not your working tree.
     → (plancheck result, bring_deps result)"""
     from nightlane import plancheck, worktree
@@ -436,7 +436,7 @@ def cli(argv, ask=input, tty=None):
     except ValueError as e:
         print(f'nightlane: {e}', file=sys.stderr)
         return 2
-    if task.kind == 'file' and not os.path.isfile(task.source):  # bug-bash U1: before the agent/login checks
+    if task.kind == 'file' and not os.path.isfile(task.source):  # before the agent/login checks
         print(f'nightlane: cannot read the task file: {task.source}', file=sys.stderr)
         return 2
     from nightlane import config, core, goalfile, plan, preflight, run, worktree
@@ -453,18 +453,18 @@ def cli(argv, ask=input, tty=None):
               file=sys.stderr)
         return 2
     backend = run.pick_backend(task.backend)
-    # U2: what can be caught now stops here, with one fix line; what can be fixed is fixed (one line each)
+    # What can be caught now stops here, with one fix line; what can be fixed is fixed (one line each)
     pre = preflight.check(os.getcwd(), dry_run=task.dry_run, backend=backend, pr=task.pr)
     for line in pre.lines:
         print(line, file=sys.stderr)
     if not pre.ok:
         print(f'nightlane: not started: {pre.stop}', file=sys.stderr)
         return 1
-    rc, text = _out(plan.cli, task.plan_argv() + ['--stdout', '--template'])  # U5: agent_plan asks the agent
+    rc, text = _out(plan.cli, task.plan_argv() + ['--stdout', '--template'])  # agent_plan asks the agent
     if rc != 0:
         return rc
     interactive = tty and not task.yes and not task.dry_run
-    # U4: the agent plans (the template is the named fallback), then the plan is checked on the base
+    # The agent plans (the template is the named fallback), then the plan is checked on the base
     try:
         text, source = agent_plan(task, text, os.getcwd(), ask if interactive else None)
     except KeyboardInterrupt:
@@ -489,7 +489,7 @@ def cli(argv, ask=input, tty=None):
             text = cut_text
     root = worktree._git(os.getcwd(), 'rev-parse', '--show-toplevel')[1]
     goal_dir = os.path.expanduser(config.get('NIGHTLANE_GOAL_DIR', '.claude/plans/active'))
-    # W67: the same task run before. A lane that never started goes (after Enter) and this one takes its name;
+    # The same task run before. A lane that never started goes (after Enter) and this one takes its name;
     # one that did start is kept and named in the plan
     number = issue_number(task)
     earlier = earlier_lanes(root, goal_dir, base_name(text, number))
@@ -564,7 +564,7 @@ def start_lane(task, name, text, goal, root, branch, backend):
     with open(progress, 'w', encoding='utf-8') as f:
         f.write(f'# Nightlane progress — {os.path.basename(wt_goal)}\n\n')
     if not worktree.own_repo(wt['path']):
-        # W87: another repo's branch must not carry them (a PR from it would): git-excluded, and the lane's start
+        # Another repo's branch must not carry them (a PR from it would): git-excluded, and the lane's start
         # is a ref that `nightlane verify` dates the ticks against
         err = worktree.keep_plans_out(wt['path'], wt_goal)
         if err:
@@ -578,7 +578,7 @@ def start_lane(task, name, text, goal, root, branch, backend):
         if not ok:
             print(f'note: could not commit the goal file on {branch}: {err.splitlines()[-1] if err else "?"}',
                   file=sys.stderr)
-    # W70: a worktree this command just made is "created", not "reusing" when `nightlane run` finds it there
+    # A worktree this command just made is "created", not "reusing" when `nightlane run` finds it there
     rc = run.cli(run_argv(task, wt_goal, branch, root, backend, new=wt['action'] != 'reuse'))
     if rc == 0:
         from nightlane import supervisor

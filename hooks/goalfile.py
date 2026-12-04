@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Back-compat shim (v3 U4): the code moved to the `nightlane` package (nightlane/goalfile.py).
+"""Back-compat shim: the code moved to the `nightlane` package (nightlane/goalfile.py).
 Old hook commands and scripts that run this file keep working; new setups call `nightlane <command>`."""
 import os
 import runpy

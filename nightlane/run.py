@@ -1,8 +1,8 @@
-"""`nightlane run <goal.md>` (v3 U9b): open a tab (cmux / tmux / herdr) or a detached headless runner and launch
+"""`nightlane run <goal.md>`: open a tab (cmux / tmux / herdr) or a detached headless runner and launch
 the lane in it, which replaces hand-editing `examples/launch-lane.sh`.
 
 Tab backends: the new tab runs `cd <cwd> && export NIGHTLANE_BACKEND=<b> … && exec claude [flags] "<first prompt>"`.
-W63: that line is written to `<state>/launch/<goal>.sh` and the tab gets only `exec sh '<script>'` typed: a typed line
+That line is written to `<state>/launch/<goal>.sh` and the tab gets only `exec sh '<script>'` typed: a typed line
 over 1024 bytes is cut by the terminal (macOS canonical mode), and the shell then waits for a closing quote forever.
 A tab with no lane file START_GRACE s after its launch is a failed start (`check_starts`, from the supervisor's tick).
 The first prompt is the one the launchers have always used: `nightlane start <goal> …`, then do cycle 1. Every
@@ -13,15 +13,15 @@ through the right backend without any config.
 Headless: `nightlane headless <goal> …` is started in its own session with output to `<state>/<lane>.runner.log`,
 so it survives the shell that started it. `--foreground` runs it right here instead.
 
-Protected branches (U35): without --worktree, a checkout on main/master (NIGHTLANE_PROTECTED_BRANCHES) is refused
+Protected branches: without --worktree, a checkout on main/master (NIGHTLANE_PROTECTED_BRANCHES) is refused
 unless --allow-protected.
 
-Worktree (U19b): `--worktree` first creates or reuses `git worktree` <state>/worktrees/<repo>-<goal> on branch
+Worktree: `--worktree` first creates or reuses `git worktree` <state>/worktrees/<repo>-<goal> on branch
 `nightlane/<goal>` (see nightlane/worktree.py), then launches the lane there with the worktree's copy of the goal.
-`--worktree-copy GLOB…` (U28) also brings untracked build inputs in (files copied, directories symlinked).
+`--worktree-copy GLOB…` also brings untracked build inputs in (files copied, directories symlinked).
 
 Backend choice: `--backend`, else `NIGHTLANE_BACKEND` (env / config.toml), else the terminal we are in, else
-headless. An installed-but-unused cmux/tmux is not picked (U12): from a plain shell a newcomer gets the detached
+headless. An installed-but-unused cmux/tmux is not picked: from a plain shell a newcomer gets the detached
 runner the README promises, not a tab in an app or a hidden tmux server. `--backend tmux` still starts one.
 """
 import argparse
@@ -41,15 +41,15 @@ from nightlane.core import git_out
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHOICES = ('cmux', 'tmux', 'herdr', 'headless', 'claude-bg')  # claude-bg: experimental (fix-claude-bg)
-# W17: the command sits in backticks with nothing after it. A bare "Run: <cmd> . Then" made the agent pass the
+# The command sits in backticks with nothing after it. A bare "Run: <cmd> . Then" made the agent pass the
 # "." to `start` as an argument, which fails and costs a retry (and an approval prompt).
 PROMPT = ("Run this command: `{start}`, then read that goal file and do cycle 1: ONE unit (the first unticked one), following its "
           "HARD RULES, write the progress file, and end the reply with NIGHTLANE: CONTINUE or NIGHTLANE: DONE. "
           + decide.RULE.replace('{', '{{').replace('}', '}}') + ' '
-          + decide.ALREADY_DONE.replace('{', '{{').replace('}', '}}'))  # wave6-decide U1: the same rule as the goal file
+          + decide.ALREADY_DONE.replace('{', '{{').replace('}', '}}'))  # the same rule as the goal file
 
 
-# v3 U30: `nightlane verify` dates each tick against the commit that first added the goal file. A goal file that is
+# `nightlane verify` dates each tick against the commit that first added the goal file. A goal file that is
 # committed only after the work can't date the ticks it arrives with, so say so before the lane starts.
 UNTRACKED = ('note: the goal file is not committed yet. Commit it before the lane starts '
              '(git add {q} && git commit -m "goal"), so `nightlane verify` can check that each tick is newer.')
@@ -67,11 +67,11 @@ def goal_untracked(goal):
         return False
     if r.returncode == 0:
         return False
-    from nightlane import worktree  # W87: a lane on another repo keeps it out of git on purpose; verify uses its start
+    from nightlane import worktree  # a lane on another repo keeps it out of git on purpose; verify uses its start
     return not worktree.lane_start(d, worktree.info(d)['branch'])
 
 
-# v3 U35: a lane commits once per unit. On `main`/`master` that means unreviewed commits on the branch everyone
+# A lane commits once per unit. On `main`/`master` that means unreviewed commits on the branch everyone
 # builds from, so `run` refuses a non-worktree lane there unless --allow-protected. The list is
 # NIGHTLANE_PROTECTED_BRANCHES (config `protected_branches = ["main", "release/*"]`), fnmatch globs; "none" turns it off.
 PROTECTED_DEFAULT = ('main', 'master')
@@ -105,7 +105,7 @@ def on_protected(cwd):
 
 
 def start_command(goal, cwd):
-    """fix-first-run U1: the `nightlane run` line init/plan print. On a protected branch it carries --worktree (the
+    """The `nightlane run` line init/plan print. On a protected branch it carries --worktree (the
     lane gets its own branch nightlane/<goal>), so the copied command starts instead of being refused."""
     import shlex
     wt = ' --worktree' if on_protected(cwd) else ''
@@ -113,7 +113,7 @@ def start_command(goal, cwd):
 
 
 def run_hint(goal_arg, cwd):
-    """fix-first-run U10: a "next: nightlane run <goal>" hint (verify, reject). On a protected branch it carries
+    """A "next: nightlane run <goal>" hint (verify, reject). On a protected branch it carries
     --worktree, like start_command, so the copied line starts instead of being refused. `goal_arg` is already quoted."""
     return f'nightlane run {goal_arg}' + (' --worktree' if cwd and on_protected(cwd) else '')
 
@@ -152,19 +152,19 @@ def lane_args(a):
     elif a.until:
         out += ['--until', a.until]
     out += ['--max-cycles', str(a.max_cycles), '--max-agents', str(a.max_agents)]
-    if getattr(a, 'max_tokens', None):  # v3 U32: config caps are read by `start` / `headless` themselves
+    if getattr(a, 'max_tokens', None):  # config caps are read by `start` / `headless` themselves
         out += ['--max-tokens', str(a.max_tokens)]
     if getattr(a, 'max_cost', None):
         out += ['--max-cost', str(a.max_cost)]
-    if getattr(a, 'max_weekly', None):  # W104
+    if getattr(a, 'max_weekly', None):
         out += ['--max-weekly', str(a.max_weekly).removesuffix('.0')]
-    if getattr(a, 'no_baseline', False):  # W43 U1: passed on to `start` / `headless`, which run the baseline
+    if getattr(a, 'no_baseline', False):  # passed on to `start` / `headless`, which run the baseline
         out.append('--no-baseline')
-    if getattr(a, 'no_review', False):  # W53: the fresh review before done
+    if getattr(a, 'no_review', False):  # the fresh review before done
         out.append('--no-review')
     if getattr(a, 'review_model', None):
         out += ['--review-model', a.review_model]
-    if getattr(a, 'pr', False):  # wave6-decide U5: recorded in the lane's state; nightlane opens the PR at the end
+    if getattr(a, 'pr', False):  # recorded in the lane's state; nightlane opens the PR at the end
         out.append('--pr')
     return out
 
@@ -172,7 +172,7 @@ def lane_args(a):
 def first_prompt(a, goal, backend, base):
     start = ' '.join([base, 'start', shlex.quote(goal)] + [shlex.quote(x) for x in lane_args(a)]
                      + ['--backend', backend] + (['--allow-push'] if a.allow_push else []))
-    from nightlane import lessons  # W107: lessons from past lanes in this repo, read first
+    from nightlane import lessons  # lessons from past lanes in this repo, read first
     extra = lessons.prompt_line(goal)
     return PROMPT.format(start=start) + (' ' + extra if extra else '')
 
@@ -192,13 +192,13 @@ NO_SUGGESTION = 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false'
 def tab_command(a, goal, backend, cwd, base):
     """One shell line for the new tab. NIGHTLANE_BACKEND makes the hooks agree with `start --backend` even when a
     parent terminal's ids leaked into the tab's env (a tmux server started from inside cmux).
-    W143: Claude Code's grey suggested next prompt is off in lane tabs. A screen read cannot tell it from a typed
+    Claude Code's grey suggested next prompt is off in lane tabs. A screen read cannot tell it from a typed
     draft, so finished lane tabs with a suggestion were kept open for hours ("draft in the prompt")."""
     env = f'NIGHTLANE_BACKEND={backend} CLAUDE_CODE_RETRY_WATCHDOG=1 NIGHTLANE_RUN=1 {NO_SUGGESTION}'
-    if a.permission_mode:  # v3 U19a: `start` records it, so `doctor` can tell a lane that will stop at a prompt
+    if a.permission_mode:  # `start` records it, so `doctor` can tell a lane that will stop at a prompt
         env += f' NIGHTLANE_PERMISSION_MODE={shlex.quote(a.permission_mode)}'
     from nightlane import worktree
-    env += worktree.dep_export(cwd)  # W64: the worktree's venv first on PATH (the tab's shell has none activated)
+    env += worktree.dep_export(cwd)  # the worktree's venv first on PATH (the tab's shell has none activated)
     agent = ' '.join(shlex.quote(w) for w in agent_words(a) + [first_prompt(a, goal, backend, base)])
     return f'cd {shlex.quote(cwd)} && export {env} && exec {agent}'
 
@@ -210,13 +210,13 @@ def launch_path(goal):
 
 
 def write_launch(goal, cmd):
-    """W63: the full launch line → a script in the state dir (atomic, owner-only). → its path."""
+    """The full launch line → a script in the state dir (atomic, owner-only). → its path."""
     path = launch_path(goal)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f'{path}.{os.getpid()}.tmp'
     with open(tmp, 'w') as f:
         f.write(f'#!/bin/sh\n# nightlane run: the launch of the lane on {os.path.basename(goal)} (typed as a short '
-                f'line, W63)\n{cmd}\n')
+                f'line)\n{cmd}\n')
     os.chmod(tmp, 0o700)
     os.replace(tmp, path)
     return path
@@ -227,7 +227,7 @@ def launch_line(script):
     return f'exec sh {shlex.quote(script)}'
 
 
-START_GRACE = 60  # s after the launch with no lane file → the start failed (W63)
+START_GRACE = 60  # s after the launch with no lane file → the start failed
 
 
 def lane_started(goal, since):
@@ -261,7 +261,7 @@ def _same_goal(lane_goal, worktree, real):
 
 
 def check_starts(at=None):
-    """W63: tabs `run` launched that have no lane file START_GRACE s later. Each is marked `failed` in the queue
+    """Tabs `run` launched that have no lane file START_GRACE s later. Each is marked `failed` in the queue
     (so it is reported once) and returned as (tab, entry); a tab whose lane did start is marked `started`."""
     from nightlane import supervisor
     at = at or time.time()
@@ -313,7 +313,7 @@ def headless_argv(a, goal, cwd):
             argv += [flag, v]
     if a.allow_push:
         argv.append('--allow-push')
-    if getattr(a, 'claude_bg', False):  # fix-claude-bg U3
+    if getattr(a, 'claude_bg', False):
         argv.append('--claude-bg')
     return argv
 
@@ -342,7 +342,7 @@ NOT_WIRED = ('not started: the nightlane hooks are not wired for {cwd} and its {
 
 
 def wire_hooks(cwd, nightlane_checkout, backend, dry, out):
-    """W65: a lane is never started where the nightlane hooks are missing. A checkout nightlane made (--worktree) gets
+    """A lane is never started where the nightlane hooks are missing. A checkout nightlane made (--worktree) gets
     them in its own settings.local.json (skip-worktree when git tracks it); the user's own checkout gets them when
     that file is not in git (kept out of git, as preflight does); a tracked one there is not written, and a tab lane,
     which would stop after cycle 1, is not started. Headless lanes run without them in the user's checkout, as
@@ -374,7 +374,7 @@ def wire_hooks(cwd, nightlane_checkout, backend, dry, out):
 
 
 def record_tab(tab, backend, socket, goal, launch=None):
-    """queue.json `tabs[<id>]`: which backend hosts a tab, for the supervisor's `bk()` (U7 Learned). `launch` (W63):
+    """queue.json `tabs[<id>]`: which backend hosts a tab, for the supervisor's `bk()` (U7 Learned). `launch`:
     the launch script; the supervisor checks that such a tab writes its lane file (`check_starts`)."""
     from nightlane import supervisor
     e = {'backend': backend, 'socket': socket, 'goal': goal, 'ts': int(time.time())}
@@ -391,7 +391,7 @@ def _common_dir(d):
 
 
 def project_lane_live(cwd):
-    """fix-first-run U4: is a lane of this repo (its checkout or any of its worktrees) live or held?"""
+    """Is a lane of this repo (its checkout or any of its worktrees) live or held?"""
     from nightlane import core
     mine = _common_dir(cwd)
     if not mine:
@@ -419,7 +419,7 @@ def manager_registered():
 
 
 def dry_summary(a, goal, cwd, backend, wt, name=None, hooks=False):
-    """fix-first-run U4: the five lines a dry run prints — lane, branch, deadline, mode, backend + what it would do."""
+    """The five lines a dry run prints — lane, branch, deadline, mode, backend + what it would do."""
     from nightlane import core, headless
     lane = name if backend != 'headless' else headless.lane_id(goal)
     rel = os.path.relpath(goal, cwd)  # the goal inside the lane's folder; the branch line names that folder
@@ -447,10 +447,10 @@ def dry_summary(a, goal, cwd, backend, wt, name=None, hooks=False):
 
 
 def adopt_manager(out, lane=None, dry=False):
-    """W39 U2: this tab takes finished lanes' hand-offs when no live manager tab is set (one line, or nothing)."""
+    """This tab takes finished lanes' hand-offs when no live manager tab is set (one line, or nothing)."""
     try:
         from nightlane import supervisor
-        line = supervisor.adopt_manager(lane=lane, dry=dry,  # W99: a terminal is asked once about a take-over
+        line = supervisor.adopt_manager(lane=lane, dry=dry,  # a terminal is asked once about a take-over
                                         ask=supervisor.ask_yes if supervisor.can_ask() else None)
     except Exception as e:  # the lane matters more than the manager pointer
         line = f'note: could not make this tab the manager: {e}'
@@ -459,7 +459,7 @@ def adopt_manager(out, lane=None, dry=False):
 
 
 def dry_manager(out, cwd, lane=None):
-    """fix-first-run U4: a dry run names the manager hand-over only when it matters — another lane of this repo is
+    """A dry run names the manager hand-over only when it matters — another lane of this repo is
     live, or a manager tab is registered (and gone). On a first run with nothing else going on it says nothing."""
     if project_lane_live(cwd) or manager_registered():
         adopt_manager(out, lane, dry=True)
@@ -482,7 +482,7 @@ def run_headless(a, goal, cwd, out):
         print(f'the headless runner exited at once (code {p.returncode}); see {logp}', file=out)
         return 1
     adopt_manager(out, lane)
-    bg = getattr(a, 'claude_bg', False)  # fix-claude-bg U4
+    bg = getattr(a, 'claude_bg', False)
     print(f'nightlane: {"claude-bg" if bg else "headless"} lane {lane} started (pid {p.pid}), detached.\n'
           f'  log:     {logp}\n'
           + (f'  watch:   each cycle is a `claude --bg` session; `NIGHTLANE_LANE={lane} nightlane status` shows '
@@ -493,7 +493,7 @@ def run_headless(a, goal, cwd, out):
 
 
 def say_trust(path, out, dry=False):
-    """fix-first-run U9: mark nightlane's own worktree `path` trusted in Claude Code, saying so in one line BEFORE
+    """Mark nightlane's own worktree `path` trusted in Claude Code, saying so in one line BEFORE
     ~/.claude.json is edited (which file, one key, where the backup goes). A dry run only returns that line."""
     cfg = trust.config_path()
     what = f'{trust.short(cfg)} (one key; backup: {trust.short(cfg + ".nightlane-bak")})'
@@ -537,7 +537,7 @@ def cli(argv, out=None):
     core.add_budget_args(p)
     agents.add_fallback_args(p)
     from nightlane import review
-    review.add_args(p)  # W53
+    review.add_args(p)
     p.add_argument('--worktree', action='store_true',
                    help='work in a separate git worktree on branch nightlane/<goal>; your checkout is not touched')
     p.add_argument('--branch', default=None, help='with --worktree: the branch (default: nightlane/<goal>)')
@@ -555,8 +555,8 @@ def cli(argv, out=None):
                    help='print what would start (lane, branch, deadline, mode, backend), start nothing')
     p.add_argument('--verbose', action='store_true',
                    help='with --dry-run: also print the full command and the worktree/hooks details')
-    p.add_argument('--deps-said', action='store_true', help=argparse.SUPPRESS)  # W85: set by the one-command start
-    p.add_argument('--worktree-new', action='store_true', help=argparse.SUPPRESS)  # W70: the start just made it
+    p.add_argument('--deps-said', action='store_true', help=argparse.SUPPRESS)  # set by the one-command start
+    p.add_argument('--worktree-new', action='store_true', help=argparse.SUPPRESS)  # the start just made it
     a = p.parse_args(argv)
     goal = os.path.abspath(a.goal)
     if not os.path.exists(goal):
@@ -565,7 +565,7 @@ def cli(argv, out=None):
     if os.path.isdir(goal):  # bug-bash: not "would open a tab" for a folder
         print(f'{goal} is a folder, not a goal file (nightlane plan "<idea>" writes one)', file=out)
         return 2
-    from nightlane import goalfile, plancheck  # fix-first-run U3: a goal straight from the template never runs (dry run too)
+    from nightlane import goalfile, plancheck  # a goal straight from the template never runs (dry run too)
     try:
         with open(goal, encoding='utf-8', errors='replace') as f:
             hit = plancheck.placeholder(f.read())
@@ -597,7 +597,7 @@ def cli(argv, out=None):
             print(PROTECTED.format(b=b), file=out)
             return 2
     backend = pick_backend(a.backend)
-    # fix-first-run U4: a dry run keeps the detail lines for --verbose; its summary says the same in five lines
+    # A dry run keeps the detail lines for --verbose; its summary says the same in five lines
     detail = io.StringIO() if a.dry_run else out
     wt, home = None, cwd  # home: the user's checkout (a dry run's worktree does not exist yet)
     src_goal = goal
@@ -608,7 +608,7 @@ def cli(argv, out=None):
             print(f"worktree: {wt['error']}", file=out)
             return 2
         verb = {'reuse': 'reusing', 'checkout': 'checking out', 'create': 'creating'}[wt['action']]
-        if a.worktree_new and wt['action'] == 'reuse':  # W70: made a moment ago by the same command
+        if a.worktree_new and wt['action'] == 'reuse':  # made a moment ago by the same command
             verb = 'created'
         if a.dry_run:
             verb = 'would be ' + verb
@@ -621,26 +621,26 @@ def cli(argv, out=None):
                 return 2
             for line in worktree.describe_copy(cp, dry=a.dry_run):
                 print(line, file=detail)
-        # W64: node_modules / .venv / vendor/bundle cloned in (after --worktree-copy, which wins: it symlinks)
+        # node_modules / .venv / vendor/bundle cloned in (after --worktree-copy, which wins: it symlinks)
         res = {} if a.dry_run else worktree.bring_deps(wt['repo'], wt['path'])
-        if a.deps_said and not res.get('error'):  # W85: the one-command start's plan block already said it
+        if a.deps_said and not res.get('error'):  # the one-command start's plan block already said it
             res = {}
         said = worktree.describe_deps(res) if res else None
         if said:
             print(f'deps: {said}', file=out)
         wt = dict(wt)
         cwd, goal = wt['path'], wt['goal'] or goal
-    # fix-first-run U3: --dry-run prints every warning a real run would; it only skips the actions
-    warns = []  # a dry run prints them right under its first line (W9), a real run here
+    # --dry-run prints every warning a real run would; it only skips the actions
+    warns = []  # a dry run prints them right under its first line, a real run here
     if not a.permission_mode and (a.agent or 'claude') == 'claude':
         warns.append(NO_MODE)
-    checked = goal if os.path.exists(goal) else src_goal  # U10: a dry run's worktree does not exist yet
+    checked = goal if os.path.exists(goal) else src_goal  # a dry run's worktree does not exist yet
     if goal_untracked(checked):
         warns.append(UNTRACKED.format(q=shlex.quote(os.path.relpath(checked))))
     if not a.dry_run:
         for w in warns:
             print(w, file=out)
-    bg = backend == 'claude-bg'  # fix-claude-bg U3: the headless runner, each cycle a `claude --bg` session
+    bg = backend == 'claude-bg'  # the headless runner, each cycle a `claude --bg` session
     if bg:
         from nightlane.backends import claude_bg
         why = claude_bg.run_refusal(a, cwd, out, a.dry_run)
@@ -661,7 +661,7 @@ def cli(argv, out=None):
         return 2
     from nightlane import core, headless
     hit = core.lane_in_the_way(goal, cwd, me=headless.lane_id(goal) if backend == 'headless' else None)
-    if hit:  # W32: one live lane per goal file and per worktree
+    if hit:  # one live lane per goal file and per worktree
         print(core.lane_in_the_way_text(hit), file=out)
         return 2
     claude = (a.agent or 'claude') == 'claude' \
@@ -680,7 +680,7 @@ def cli(argv, out=None):
             for w in warns:
                 print(w, file=out)
             for line in dry_summary(a, goal, cwd, backend, wt, hooks=hooks):
-                if getattr(a, 'claude_bg', False):  # fix-claude-bg U4: the runner is headless, the cycles are bg sessions
+                if getattr(a, 'claude_bg', False):  # the runner is headless, the cycles are bg sessions
                     line = line.replace('backend:   headless', 'backend:   claude-bg (experimental, on the headless runner)', 1)
                 print(line, file=out)
             dry_manager(out, home, headless.lane_id(goal))
@@ -691,7 +691,7 @@ def cli(argv, out=None):
             return 0
         return run_headless(a, goal, cwd, out)
     cmd = tab_command(a, goal, backend, cwd, base_command())
-    name = tabname.tab_name(backend, goal, cwd, a.name)  # W40 U2
+    name = tabname.tab_name(backend, goal, cwd, a.name)
     claude_tab = (a.agent or 'claude') == 'claude' \
         and os.path.basename(shlex.split(a.agent_cmd or 'claude')[0]) == 'claude'
     untrusted = claude_tab and not trust.trusted(cwd)

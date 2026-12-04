@@ -1,7 +1,7 @@
-"""`nightlane mcp`: a stdlib MCP server over stdio (v3 U24), so any agent or IDE can watch and steer lanes.
+"""`nightlane mcp`: a stdlib MCP server over stdio, so any agent or IDE can watch and steer lanes.
 
 Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout, one message per line, logs on stderr
-(https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Two eras on one process (U37):
+(https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Two eras on one process:
 - legacy (2025-11-25 and older): `initialize` → `notifications/initialized`, version negotiation as in
   .../basic/lifecycle;
 - stateless 2026-07-28: no handshake, each request carries `_meta["io.modelcontextprotocol/protocolVersion"]` and
@@ -25,7 +25,7 @@ from nightlane import __version__
 # legacy (handshake) revisions, newest first; an unknown requested version gets the newest (the spec: reply with one
 # we support)
 PROTOCOL_VERSIONS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
-# stateless revisions (v3 U37): no handshake, every request names its version in _meta
+# stateless revisions: no handshake, every request names its version in _meta
 # (https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
 MODERN_VERSIONS = ('2026-07-28',)
 SUPPORTED_VERSIONS = MODERN_VERSIONS + PROTOCOL_VERSIONS

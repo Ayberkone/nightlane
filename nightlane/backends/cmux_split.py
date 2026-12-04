@@ -1,4 +1,4 @@
-"""W40 U5 (`cmux_layout = "stack"`; the default is now "tile", see cmux_tile): lanes open inside the tab they were started from ("split, then stack"), not as new sidebar items.
+"""The stack layout (`cmux_layout = "stack"`; the default is now "tile", see cmux_tile): lanes open inside the tab they were started from ("split, then stack"), not as new sidebar items.
 
 The first lane started from a cmux tab splits that tab to the right; every later lane started from the same tab opens
 as a new tab in that right-hand pane, so panes never shrink. Which pane belongs to which starting tab is kept in
@@ -23,7 +23,7 @@ TREE_TRIES, TREE_WAIT = 10, 0.1  # wait up to ~1 s for a new split to show in `c
 
 
 def layout():
-    """W94: 'tile' (default, see cmux_tile), 'stack' (this module's "split, then stack"; the old value 'split' means
+    """'tile' (default, see cmux_tile), 'stack' (this module's "split, then stack"; the old value 'split' means
     it too) or 'workspace' (one sidebar item per lane)."""
     v = str(config.get('NIGHTLANE_CMUX_LAYOUT', 'tile')).strip().lower()
     if v in ('workspace', 'off', '0', 'no', 'false'):

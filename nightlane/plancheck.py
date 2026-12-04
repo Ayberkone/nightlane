@@ -1,4 +1,4 @@
-"""wave6-oneshot U4 (W51): the plan of `nightlane "<task>"` is checked before anything starts.
+"""The plan of `nightlane "<task>"` is checked before anything starts.
 
 What a lane would only find out at 3 a.m. is caught here, on the base (the user's checkout, before the worktree):
 
@@ -7,7 +7,7 @@ What a lane would only find out at 3 a.m. is caught here, on the base (the user'
   is new may fail on the base, but for the right reason (test not found, an assertion), not a broken command
   (exit 126/127, `python -m <missing module>`, a missing npm script / make target). A broken unit verify is fixed
   (it falls back to Verify-all); a broken Verify-all stops the start;
-- the last unit is "Review: …" (a self-review of the whole diff against the task; the review cycle proper is W53);
+- the last unit is "Review: …" (a self-review of the whole diff against the task; the review cycle proper is);
 - more open units than the budget has cycles → the cut is proposed (the rest goes under `## Later`);
 - an agent plan's units name the files they touch and their AC (a note when they don't).
 
@@ -35,7 +35,7 @@ BROKEN_RE = re.compile(r'Missing script|No rule to make target|command not found
                        re.I)
 QUESTION_RE = re.compile(r'^\s*(?:[-*]\s*|\d+[.)]\s*)?QUESTION:\s*(.+?)\s*\[default:\s*(.*?)\]\s*$', re.M | re.I)
 UNIT_LINE_RE = re.compile(r'^- \[[ xX]\] (U[\w.]+)')
-# fix-long-turn U3: a unit that waits on / polls a deploy or CI run (an outside job) keeps the reply open for hours.
+# A unit that waits on / polls a deploy or CI run (an outside job) keeps the reply open for hours.
 # "check the deploy once" is fine; "wait until the deploy is live", "poll CI", "until CI is green" are not.
 OUTSIDE_JOB = r'(?:deploy\w*|re-?deploy\w*|CI|CI run|pipeline|rollout|GitHub Actions?|workflow run|checks? on the PR)'
 OUTSIDE_WAIT_RE = re.compile(
@@ -59,7 +59,7 @@ AGENT_ASK = (
     '`QUESTION: <question> [default: <the answer you would pick>]`.')
 
 
-# fix-first-run U3: a goal straight from the template ("# <Goal title>", "U1 First unit.") would run all night on
+# A goal straight from the template ("# <Goal title>", "U1 First unit.") would run all night on
 # nothing. Only the template's own slot shapes count, because real goals use `<…>` as prose variables
 # ("PLAN-<wave>-lanes.md", "needs you: <question>"): a `# <…>` title, `Goal: <…>`, the HARD RULES line
 # "Work only in `<repo>` on branch `<branch>`", a unit sub-bullet whose value starts with a slot (`- AC: <…>`,
@@ -189,7 +189,7 @@ def _module(cmd):
     return m.group(1).split('.')[0] if m else None
 
 
-# W72: why a command fails on the base, in plain words. A test the unit has not written yet (pytest exit 5 / all
+# Why a command fails on the base, in plain words. A test the unit has not written yet (pytest exit 5 / all
 # deselected / file not found, unittest "Ran 0 tests" / module or test missing) is the usual case.
 NO_TEST = 'no test with that name yet (the unit writes it first)'
 NO_TEST_RE = re.compile(r"no tests ran|^Ran 0 tests|^=+ \d+ deselected in [\d.]+s =+$|"
@@ -235,10 +235,10 @@ def run_problem(cmd, cwd, timeout=VERIFY_TIMEOUT, runner=subprocess.run):
     for k in ('NIGHTLANE_LANE', 'CMUX_SURFACE_ID', 'TMUX_PANE', 'HERDR_PANE_ID'):
         env.pop(k, None)
     from nightlane import worktree
-    env = worktree.dep_env(cwd, env)  # W64: the checkout's venv first, as the lane will have it
+    env = worktree.dep_env(cwd, env)  # the checkout's venv first, as the lane will have it
     env['PYTHONDONTWRITEBYTECODE'] = '1'  # the check must not leave __pycache__ in the user's checkout
     chain = _chain(cmd)
-    run = f"PS4='{STEP}'; set -x; {cmd}" if chain else cmd  # W72: trace a chain to name the part that failed
+    run = f"PS4='{STEP}'; set -x; {cmd}" if chain else cmd  # trace a chain to name the part that failed
     try:
         p = runner(run, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                    timeout=timeout)
@@ -271,13 +271,13 @@ def check_command(cmd, cwd, which=shutil.which, runner=subprocess.run, run=True)
 
 
 
-# ------------------------------------------------------------------ realrepo U4 (W66): what a verify line must be
+# ------------------------------------------------------------------ What a verify line must be
 READ_ONLY = frozenset('grep egrep fgrep rg ag test [ [[ cat ls head tail wc find stat file echo printf true diff cmp '
                       'cd !'.split())
 
 
 def read_only(cmd):
-    """True when every command of the line only reads files (grep, test -f, cat …): that is not a test (W66c)."""
+    """True when every command of the line only reads files (grep, test -f, cat …): that is not a test."""
     segs = segments(cmd)
     if not segs:
         return False
@@ -296,7 +296,7 @@ INLINE_MAX = 80  # a `python -c` program longer than this is not a smoke check b
 
 
 def bad_verify(cmd):
-    """Why a verify line is not one test command from the repo's suite, or None (W66c, W71a): it only reads files
+    """Why a verify line is not one test command from the repo's suite, or None: it only reads files
     (grep, test -f, cat …), or it is a `python -c` program that checks source text or is too long for a smoke check."""
     if read_only(cmd):
         return 'only reads files (grep, test -f, cat …); that is not a test'
@@ -316,7 +316,7 @@ def bad_verify(cmd):
 
 
 def bad_verifies(text):
-    """[(unit id, verify line, why)] for the plan's verify lines that are not one test from the suite (W71b)."""
+    """[(unit id, verify line, why)] for the plan's verify lines that are not one test from the suite."""
     out = []
     for u in goalfile.parse_goal_text(text or '')['units']:
         why = u.get('verify') and bad_verify(u['verify'])
@@ -326,7 +326,7 @@ def bad_verifies(text):
 
 
 def test_command(files, verify_all, root):
-    """The command that runs just these test files with the repo's runner, or None (W66c)."""
+    """The command that runs just these test files with the repo's runner, or None."""
     tests = [f for f in files if plan.is_test_file(f)]
     if not tests or not verify_all:
         return None
@@ -461,8 +461,8 @@ def test_place_notes(text, root):
 
 
 def agent_ask(root):
-    """AGENT_ASK plus what this repo documents: its check and where its tests go (W66a/b), and the tests-first and
-    real-test rules (W66c/d)."""
+    """AGENT_ASK plus what this repo documents: its check and where its tests go, and the tests-first and
+    real-test rules."""
     extra = ['- a `verify:` is one test command from the repo\'s suite (the unit\'s own test file with the repo\'s '
              'runner, e.g. `pytest tests/test_x.py -k name`), never only grep / test -f / cat on the source and never '
              'a `python -c` program (no asserts on source text): the plan check replaces those;',
@@ -585,10 +585,10 @@ def budget_cycles(hours):
 def check(text, root, hours=10.0, source='template', which=shutil.which, runner=subprocess.run, run=True,
           install=None):
     """The plan as it will start (fixed where it can be), the lines to show, or why it must not start.
-    `install` (W64): the checkout has a lockfile but no dependencies and the lane will run this first, so a command
+    `install`: the checkout has a lockfile but no dependencies and the lane will run this first, so a command
     that can't run yet is a note, not a stop."""
     c = Checked(text)
-    hit = placeholder(text)  # fix-first-run U3: first, it is the real cause when the template was never filled in
+    hit = placeholder(text)  # first, it is the real cause when the template was never filled in
     if hit:
         c.stop = (f'the plan still has a template placeholder, {hit[1]!r} on line {hit[0]} — fix: fill it in, '
                   'then run this again')
@@ -600,20 +600,20 @@ def check(text, root, hours=10.0, source='template', which=shutil.which, runner=
     va = goalfile.VERIFY_ALL_RE.search(text)
     verify_all = va.group(1).strip().strip('`') if va else None
     doc = plan.documented_check(root)
-    if verify_all and doc:  # W66a: the check the repo documents, not the full suite it leaves to CI
+    if verify_all and doc:  # the check the repo documents, not the full suite it leaves to CI
         better = use_documented(verify_all, doc)
         if better != verify_all:
             c.text = c.text.replace(f'`{verify_all}`', f'`{better}`', 1)
             c.lines.append(f'fixed: Verify-all `{verify_all}` runs the full suite, which the repo leaves to CI; it runs '
                            f'`{better}` instead, the check the repo documents ({doc["why"]})')
             verify_all = better
-    c.text, moved = tests_first(c.text)  # W66d
+    c.text, moved = tests_first(c.text)
     for tid, bid in moved:
         c.lines.append(f'fixed: {tid} (its tests) now comes before {bid}, the change it pins: tests first')
     files = unit_files(c.text)
     units = goalfile.parse_goal_text(c.text)['units']
     by_id = {u['id']: u for u in units if u['id']}
-    for u in units:  # W66c: grep is not a test; W71a: nor is a `python -c` program in the plan
+    for u in units:  # grep is not a test; nor is a `python -c` program in the plan
         if u['done'] or not u['verify'] or u['verify'] == plan.UNKNOWN_VERIFY:
             continue
         cmd = use_documented(u['verify'], doc)
@@ -632,8 +632,8 @@ def check(text, root, hours=10.0, source='template', which=shutil.which, runner=
             c.stop = (f"{u['id']}'s verify `{u['verify']}` {how}, and there is no test command to use instead — fix: "
                       'give the repo a test command (or pass --verify), then run the same nightlane command again')
             return c
-    c.lines += test_place_notes(c.text, root)  # W66b
-    for uid, words in outside_waits(c.text):  # fix-long-turn U3
+    c.lines += test_place_notes(c.text, root)
+    for uid, words in outside_waits(c.text):
         c.lines.append(f'note: {uid} says "{words}" — a cycle must not wait on a deploy or CI run (the reply never '
                        'ends and the lane sits for hours); write it as: start it, note `pending: <what> <id>` in the '
                        'progress file, end the cycle, check it once next cycle')

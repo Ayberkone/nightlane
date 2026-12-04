@@ -1,4 +1,4 @@
-"""v3 U16b: the Gemini CLI headless adapter (`--agent gemini`). A fake `gemini` prints what Gemini CLI 0.71.1 prints:
+"""The Gemini CLI headless adapter (`--agent gemini`). A fake `gemini` prints what Gemini CLI 0.71.1 prints:
 one pretty-printed `{session_id, response, stats}` object on stdout, or `{session_id, error: {type, message, code}}` on
 stderr with the code as the exit status. When the real `gemini` is installed, one test runs it in a temp HOME with no
 credentials and checks that its auth error parks the lane as blocked (no network: it fails before any request)."""
@@ -177,7 +177,7 @@ class Adapter(unittest.TestCase):
         self.assertIsNone(self.g.reset('You have exhausted your daily quota on this model.', base)[0])
 
     def test_run_passes_gemini_to_headless_and_refuses_it_for_tabs(self):
-        import shutil, tempfile  # fix-first-run U3: the raw template is refused now; a filled-in goal
+        import shutil, tempfile  # the raw template is refused now; a filled-in goal
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         goal = os.path.join(d, 'NIGHTLANE-x.md')

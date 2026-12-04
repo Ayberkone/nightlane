@@ -8,7 +8,7 @@ nightlane puts every running lane of a project on one screen next to the tab you
  │ nightlane ★         │       │                  │ fix-tabs · 5/8   │ docs-pass · 2/6  │
  │  nightlane ★ talk … │       │   the manager    │                  │                  │
  │  2 lanes running ·  │       │   (you talk      ├──────────────────┴──────────────────┤
- │  1 question for you │       │    here)         │ wave6-gate · 1/4                    │
+ │  1 question for you │       │    here)         │ api-gate · 1/4                      │
  │  ▰▰▰▱▱ 8/18 units   │       │                  │                                     │
  └─────────────────────┘       └──────────────────┴─────────────────────────────────────┘
 ```
@@ -41,9 +41,9 @@ The start's last line and every notification end with ``talk here: `nightlane go
 
 **One manager per project.** If you start a lane from a second Claude tab of the same project, nightlane names the current manager. At a terminal it asks once whether this tab should take over (`[y/N]`). On a yes, the old workspace loses the `★ talk here` name and the new one gets it.
 
-**For the manager: suggest, don't leave it in your pane.** A next step that waits for the owner's yes (land a
+**For the manager: suggest, don't leave it in your pane.** A next step that waits for your yes (land a
 lane, start the next goal, change a plan) goes out as `nightlane suggest "<text>" [--cmd "nightlane …"]`, one per
-decision. The owner approves or skips it on the page (`nightlane inbox`) without opening this tab. Approved with
+decision. You approve or skip it on the page (`nightlane inbox`) without opening this tab. Approved with
 `--cmd`, nightlane runs that command; without it, this tab gets "Owner approved: <text>". See
 [`nightlane suggest`](../reference/cli.md).
 

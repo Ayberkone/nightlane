@@ -1,4 +1,4 @@
-"""W53: a fresh review before a lane is called done.
+"""A fresh review before a lane is called done.
 
 When every unit is ticked (the plan's own last unit "Review: …" aside, which this review stands in for), nightlane
 runs one review round in a fresh context: a new agent process on headless (optionally another agent or model,
@@ -12,9 +12,9 @@ and answers in a fixed format, one line per finding:
 
 Must-fix findings become new units `R<n>` (the finding is their AC) the lane works like any other; nits are kept for
 the report. At most MAX_ROUNDS rounds: must-fix findings in the last round are recorded as open and the lane ends.
-W144: an answer with neither a FINDING line nor `REVIEW: CLEAN` gets the prompt once more with a one-line format
+An answer with neither a FINDING line nor `REVIEW: CLEAN` gets the prompt once more with a one-line format
 reminder (a round of its own); still off-format after MAX_ROUNDS, the plan's own "Review: …" unit stays open and the
-lane works it as a normal unit (`review.fallback`) — it never finishes DONE with that unit open. W144 R1: a "Review: …"
+lane works it as a normal unit (`review.fallback`) — it never finishes DONE with that unit open. A "Review: …"
 unit with a check of its own (`own_check`: a verify line that is not Verify-all and not a no-op) is not stood in for.
 `--no-review` (or `[lane] review = "off"`, NIGHTLANE_LANE_REVIEW) turns it off. Everything goes to the lane's events (kind `review`) and `st['review']`.
 
@@ -63,7 +63,7 @@ REMINDER = ("Your last answer had no `FINDING:` line and no `REVIEW: CLEAN` line
 
 
 def own_check(u, verify_all=None):
-    """W144 R1: the unit's verify checks something of its own — not missing, not the goal's Verify-all, not a no-op
+    """The unit's verify checks something of its own — not missing, not the goal's Verify-all, not a no-op
     like `true` or `echo` (a shell builtin) — so the unit has work the review round cannot stand in for (a
     walk-through, a test module to write)."""
     v = (u.get('verify') or '').strip()
@@ -86,7 +86,7 @@ def _verify_all(goal):
 
 
 def open_review_units(goal):
-    """The ids of the goal's unticked "Review: …" units the review stands in for (W144)."""
+    """The ids of the goal's unticked "Review: …" units the review stands in for."""
     g = goalfile.parse_goal(goal)
     va = _verify_all(goal)
     return [goalfile.unit_id(u['title']) or verify._short(u['title'])
@@ -94,7 +94,7 @@ def open_review_units(goal):
 
 
 def fallback_open(st):
-    """W144: after an unreadable review the plan's Review unit is worked as a normal unit; while it is open the lane
+    """After an unreadable review the plan's Review unit is worked as a normal unit; while it is open the lane
     may not finish DONE. Returns the ids still open (empty when there is no such fallback)."""
     if not ((st.get('review') or {}).get('fallback')):
         return []
@@ -154,7 +154,7 @@ CHECKLIST = '\n'.join('- ' + x for x in (
 
 
 def doc_lag_lines(st):
-    """W108: nightlane's mechanical hint for the reviewer, one '- … changed; … names it and did not' line each."""
+    """nightlane's mechanical hint for the reviewer, one '- … changed; … names it and did not' line each."""
     from nightlane import report, rules
     repo, base = st.get('repo'), base_ref(st)
     if not repo or not base:
@@ -188,7 +188,7 @@ def prompt(st):
         f"below; open any file in the repo you need. Do NOT edit files, commit or start other agents.\n\n"
         f"Look for: a unit's AC not met, bugs, missing or weak tests, broken rules from the goal, unclear names or "
         f"words a first-time user would trip on.\n\n"
-        f"Then check the spots agents often miss (W108), each one on purpose:\n{CHECKLIST}\n\n"
+        f"Then check the spots agents often miss, each one on purpose:\n{CHECKLIST}\n\n"
         f"Answer with one line per finding, exactly:\n"
         f"FINDING: must-fix | <file>:<line> | <what is wrong> | <why it matters>\n"
         f"FINDING: nit | <file>:<line> | <what> | <why>\n"
@@ -325,7 +325,7 @@ def record(st, s, text, agent=None):
     if not readable:
         r['unreadable'] = True
         off_ = "the reviewer's answer had no FINDING line and no REVIEW: CLEAN"
-        if n < MAX_ROUNDS:  # W144: once more, with the format reminder at the top of the prompt
+        if n < MAX_ROUNDS:  # once more, with the format reminder at the top of the prompt
             core.event('review', st, s, f"round {n}: {off_} — asking once more with the format")
             return 'CONTINUE'
         r['done'] = True
@@ -362,13 +362,13 @@ def record(st, s, text, agent=None):
 
 
 def hold_done(st, s, marker):
-    """W144: a DONE while the fallback Review unit is open becomes CONTINUE (with an event): the lane only finishes
+    """A DONE while the fallback Review unit is open becomes CONTINUE (with an event): the lane only finishes
     DONE with every unit ticked. Returns the marker to use."""
     left = fallback_open(st) if marker == 'DONE' else []
     from nightlane import core
     r = st.get('review') or {}
     if marker == 'DONE' and r.get('fallback') and not left and not r.get('fallback_done'):
-        r['fallback_done'] = True  # U3: the report's Review line says plainly how the lane ended
+        r['fallback_done'] = True  # the report's Review line says plainly how the lane ended
         one = len(r['fallback']) == 1
         core.event('review', st, s, f"the reviewer's answer could not be read in {len(r.get('rounds') or [])} rounds "
                                     f"— {', '.join(r['fallback'])} {'was' if one else 'were'} worked by the lane as "

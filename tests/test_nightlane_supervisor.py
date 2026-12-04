@@ -167,14 +167,14 @@ class Supervisor(unittest.TestCase):
         self.assertEqual(self.calls(), '')
 
     def test_finished_lane_without_a_chain_wakes_the_manager_once(self):
-        # 27 Nov: feat243 lanes + W9 finished, manager never heard → owner "u act dead"
+        # a finished lane without a chain once never reached the manager
         self.start(self.mkgoal('NIGHTLANE-full.md', '- [x] a\n')); self.finish(); self.sup('manager', 'MGR')
         self.sup('tick'); self.sup('tick')
         self.assertEqual(self.calls().count('NIGHTLANE-full.md finished'), 1)
         self.assertNotIn('/clear', self.calls())
 
     def test_lane_stopped_by_command_never_wakes_the_manager(self):
-        # 27 Nov 23:5x: manager stopped the dead W10 tab by hand, v2 then woke the manager about its own stop
+        # 27 Nov 23:5x: manager stopped a dead lane tab by hand, v2 then woke the manager about its own stop
         self.start(self.mkgoal('NIGHTLANE-full.md', '- [ ] a\n')); self.finish(); self.sup('manager', 'MGR')
         self.patch(finished_reason='stopped by command')
         self.sup('tick')
@@ -227,7 +227,7 @@ class Supervisor(unittest.TestCase):
             self.start(self.goal, '--max-cycles', '1'); self.sup('tick')  # tick = confirms the restart it typed
             self.finish('NIGHTLANE: CONTINUE')
             self.assertIn('max cycles', self.st()['finished_reason'])
-            # finished_at has 1 s resolution: give each ending its own earlier second instead of sleeping 1.1 s (U40)
+            # finished_at has 1 s resolution: give each ending its own earlier second instead of sleeping 1.1 s
             back = dt.datetime.now().replace(microsecond=0) - dt.timedelta(seconds=10 * (i + 1))
             self.patch(finished_at=back.isoformat())
             self.sup('tick')
@@ -263,12 +263,12 @@ class Supervisor(unittest.TestCase):
         self.assertNotIn('RESUME by command', self.lane_log())
         self.assertEqual(self.st()['status'], 'paused')
 
-    # ---- closing finished tabs (owner 29 Nov: "i also closed 5-6 session of yours … you had to do it auto")
+    # ---- closing finished tabs (they used to stay open until closed by hand)
     def summarized(self, verdict='Safe to /clear — next: nothing'):
         self.start(self.mkgoal('NIGHTLANE-full.md', '- [x] a\n')); self.finish()
         self.ap('hook-prompt', stdin=json.dumps({'prompt': 'NIGHTLANE SUMMARY — nightlane finished'}))
         self.screen('LANE', f'⏺ summary\n  {verdict}\n❯ \n  ⏵⏵ bypass permissions on\n')
-        self.patch(launcher='run')  # W130: only a tab `nightlane run` opened closes by itself
+        self.patch(launcher='run')  # only a tab `nightlane run` opened closes by itself
         self.env['NIGHTLANE_SUP_CLOSE_GRACE'] = '0'
 
     def test_finished_safe_tab_is_closed_once_after_its_screen_settles(self):

@@ -1,4 +1,4 @@
-"""`nightlane remind` (W121): reminders that survive a crash or a reboot.
+"""`nightlane remind`: reminders that survive a crash or a reboot.
 
 A manager's "check the lanes at 08:00" made with a session-only timer dies with its `claude` process (the 1 Dec
 22:58 crash lost a manager's timers for the next day). A reminder here is a line in

@@ -1,4 +1,4 @@
-"""`nightlane plan` (v3 U23): turn a one-line idea or a GitHub issue into a goal file with ids, deps and verify lines.
+"""`nightlane plan`: turn a one-line idea or a GitHub issue into a goal file with ids, deps and verify lines.
 
 Writing the goal file is a newcomer's hardest step, so this writes a working one:
 
@@ -8,7 +8,7 @@ Writing the goal file is a newcomer's hardest step, so this writes a working one
     nightlane plan "…" --agent codex          # ask this headless agent to fill it in, then validate the result
     nightlane plan "…" --template             # the offline template, even when claude is logged in
 
-- fix-first-run U5: when claude is installed and logged in (preflight's login check), it writes the plan, the same
+- When claude is installed and logged in (preflight's login check), it writes the plan, the same
   way the one-command start does (`oneshot.agent_plan`); when it can't, the template is used and the reason is said.
   `--template` (or NIGHTLANE_PLAN_AGENT=off) always writes the template, which says so on the first line it prints.
 - The template is **deterministic**: no API call, same input → same file. An issue's own task list
@@ -77,7 +77,7 @@ def guess_verify(repo):
 
 
 
-# ------------------------------------------------------------------ realrepo U4 (W66): the repo's own check, its tests
+# ------------------------------------------------------------------ The repo's own check, its tests
 DOC_FILES = ('CLAUDE.md', 'AGENTS.md', 'CONTRIBUTING.md', os.path.join('.github', 'CONTRIBUTING.md'),
              os.path.join('docs', 'CONTRIBUTING.md'))
 CI_JOB_RE = re.compile(r"\bCI(?:'s)?\s+job\b|\b(?:only|runs?)\s+(?:in|on)\s+CI\b|\bleave\b[^.\n]*?\bto\s+(?:the\s+)?CI\b"
@@ -149,7 +149,7 @@ def documented_check(repo):
 
 
 def repo_verify(repo):
-    """Verify-all for a new plan: the check the repo documents (W66a), else the guessed test command."""
+    """Verify-all for a new plan: the check the repo documents, else the guessed test command."""
     doc = documented_check(repo)
     return doc['cmd'] if doc else guess_verify(repo)
 
@@ -188,7 +188,7 @@ def _test_home(path):
 
 
 def test_homes(repo, top=3):
-    """[(where, how many test files)] most first: where the repo's tests are, so new ones go there too (W66b)."""
+    """[(where, how many test files)] most first: where the repo's tests are, so new ones go there too."""
     counts = {}
     for f in _repo_files(repo):
         if is_test_file(f) and re.search(r'\.(?:[cm]?[jt]sx?|py|go|rb)$', f) and not f.split('/')[0] in SKIP_DIRS:
@@ -208,7 +208,7 @@ def main_test_homes(repo):
 
 
 def repo_rules(repo):
-    """The planning prompt's lines about this repo (W66a/b): its documented check and where its tests live."""
+    """The planning prompt's lines about this repo: its documented check and where its tests live."""
     out = []
     doc = documented_check(repo)
     if doc:
@@ -223,13 +223,13 @@ def repo_rules(repo):
     return out
 
 
-# wave6 U3: an idea of several steps becomes one unit per step
+# An idea of several steps becomes one unit per step
 VERBS = frozenset('add fix remove delete drop rename update change document write support show print make let allow '
                   'handle refactor move replace test cover create implement build use keep log expose report '
                   'validate check wire deprecate extract improve port migrate emit return accept read store save '
                   'load send cache limit retry parse sort filter list display speed clean bump upgrade split merge '
                   'translate warn hide enable disable configure set run publish ship'.split())
-# fix-first-run U5: a one-step idea that is a bug fix gets reproduce → fix → review instead of edge cases + docs
+# A one-step idea that is a bug fix gets reproduce → fix → review instead of edge cases + docs
 BUG_RE = re.compile(r'\b(fix(?:es|ed|ing)?|bugs?|buggy|fail(?:s|ed|ing|ure)?|broken|breaks?|crash\w*|regression|wrong)\b', re.I)
 DOCS_RE = re.compile(r'\b(docs?|document\w*|readme|changelog|usage)\b', re.I)
 MAX_STEPS = 8
@@ -321,18 +321,18 @@ def git_branch(repo):
         return None
 
 
-# v3 U38: words that carry no meaning in a file name ("Add a CLI that greets the user" -> cli-greets-user)
+# Words that carry no meaning in a file name ("Add a CLI that greets the user" -> cli-greets-user)
 STOP = frozenset('a an the and or but of to for in on at by with from into onto as is are be that this these those '
                  'it its so then than via make add create build implement write new please let lets we our my i '
                  'can should will would must additional'.split())
-# W69b: issue-title filler in front of the subject ("Proposal for …", "Suggestion: …", "Feature request: …")
+# Issue-title filler in front of the subject ("Proposal for …", "Suggestion: …", "Feature request: …")
 LEAD_FILLER = re.compile(r'^\W*(?:(?:proposal|suggestion|feature\s+request|request|idea|rfc|enhancement)\b\W*'
                          r'(?:(?:for|to|of|about)\b\W*)?)+', re.I)
 
 
 def slug(text, words=5, limit=40):
     """A short file-name slug: lower-case ASCII words, stop-words dropped, at most `words` words and `limit` chars,
-    cut at a word boundary (never mid-word). Leading issue filler ("Proposal for", "Suggestion:") goes too (W69b).
+    cut at a word boundary (never mid-word). Leading issue filler ("Proposal for", "Suggestion:") goes too.
     Falls back to the plain words when every word is a stop-word."""
     ws = [w for w in re.split(r'[^a-z0-9]+', text.lower()) if w]
     ws = [w for w in re.split(r'[^a-z0-9]+', LEAD_FILLER.sub('', text).lower()) if w not in STOP and w] or ws
@@ -389,7 +389,7 @@ def issue_tasks(body):
 
 
 def issue_steps(body):
-    """W20: the open task-list items as (task, ordered), like split_steps: an item comes after the ones before it
+    """The open task-list items as (task, ordered), like split_steps: an item comes after the ones before it
     when it says so ("then …", "after that …", "once …, …"; the order words are dropped) or the list is numbered
     (`1. [ ] …`). The rest can run in parallel."""
     out = []
@@ -411,7 +411,7 @@ def issue_steps(body):
     return out
 
 
-# ------------------------------------------------------------------ milestones (v3 U41)
+# ------------------------------------------------------------------ milestones
 GH_REPO_RE = re.compile(r'[\w.-]+/[\w.-]+')
 DEPENDS_RE = re.compile(r'^\W*(?:depends\s+on|blocked\s+by)\b:?(.*)$', re.I | re.M)
 
@@ -508,18 +508,18 @@ def _unit(n, title, verify, after=(), par=False, ac=None):
     return out
 
 
-# fix-long-turn U3: an agent that waits on a deploy/CI inside a cycle never ends its reply, so the Stop hook never
+# An agent that waits on a deploy/CI inside a cycle never ends its reply, so the Stop hook never
 # fires and the lane sits for hours (1 Dec: 2 h+ of `Waiting for background work`). The same words go in core.RULES,
-# the goal templates and render's HARD RULES (tests/test_long_turn_u3.py keeps them in step).
+# the goal templates and render's HARD RULES (tests/test_long_turn_no_deploy_wait.py keeps them in step).
 OUTSIDE_WAIT = ('Never wait on a deploy, CI run or other slow outside job inside a cycle (no polling loop, no `sleep`, '
                 'no background wait): write `pending: <what> <id>` in the progress file, end the cycle with '
                 '`NIGHTLANE: CONTINUE`, and check it ONCE next cycle.')
 
 
-# fix-first-run U6: a goal is for one lane by default. The rules that only matter when several lanes of one repo run
+# A goal is for one lane by default. The rules that only matter when several lanes of one repo run
 # at once (other lanes' progress files and the handoff file, the manager, `nightlane-test-` tab names) live in an
 # opt-in block: render(multi=True), and in the goal template between the LANES_START/LANES_END comment lines, which
-# `for_lanes` keeps or drops (tests/test_first_run_u6.py keeps the template block and LANES_RULES in step).
+# `for_lanes` keeps or drops (tests/test_goal_template_solo.py keeps the template block and LANES_RULES in step).
 LANES_HEAD = '### Several lanes at once'
 LANES_RULES = (
     decide.ALREADY_DONE_LANES,
@@ -553,7 +553,7 @@ def for_lanes(text, multi):
 
 def render(idea, verify, branch=None, repo_name='this repo', issue=None, milestone=None, multi=False):
     """The deterministic goal file for `idea` (and `issue` or `milestone`, if given); `multi` adds the "Several
-    lanes at once" rules (fix-first-run U6)."""
+    lanes at once" rules."""
     idea = (' '.join((idea or '').split()) or (issue or {}).get('title') or (milestone or {}).get('title')
             or 'the change')
     title = idea if len(idea) <= 80 else idea[:77].rstrip() + '…'
@@ -595,7 +595,7 @@ def render(idea, verify, branch=None, repo_name='this repo', issue=None, milesto
         lines += _unit(n, 'Final check: Verify-all passes, the diff is reviewed, the milestone can be closed.',
                        verify, after=range(1, n))
     elif tasks:
-        for i, (t, after, par) in enumerate(step_groups(tasks), 1):  # W20: see issue_steps
+        for i, (t, after, par) in enumerate(step_groups(tasks), 1):  # see issue_steps
             lines += _unit(i, t.rstrip('.') + '.', verify, after=after, par=par)
         n = len(tasks) + 1
         lines += _unit(n, 'Final check: Verify-all passes, the diff is reviewed, the issue can be closed.', verify,
@@ -604,7 +604,7 @@ def render(idea, verify, branch=None, repo_name='this repo', issue=None, milesto
         pins = 'a new test fails without this change and passes with it'
         steps = split_steps(idea)
         if len(steps) == 1 and BUG_RE.search(idea):
-            # fix-first-run U5: a one-line bug fix is reproduce → fix → review; no docs or edge-cases unit
+            # A one-line bug fix is reproduce → fix → review; no docs or edge-cases unit
             lines += _unit(1, f'Reproduce: a test that shows the bug ({idea.rstrip(".!")}), marked as an expected '
                               'failure (unittest.expectedFailure / pytest.mark.xfail / test.failing) so the suite '
                               'stays green.', verify,
@@ -753,7 +753,7 @@ def ask_agent(name, idea, skeleton, repo, issue=None, agent_cmd=None, model=None
 
 
 def default_agent(env=None, which=None):
-    """fix-first-run U5: the agent `plan` uses when none is named — claude when it is installed and logged in (the
+    """The agent `plan` uses when none is named — claude when it is installed and logged in (the
     one-command start's own check), else None (the template). NIGHTLANE_PLAN_AGENT=off always means the template."""
     from nightlane import config, preflight
     if str(config.get('NIGHTLANE_PLAN_AGENT', 'auto')).lower() in ('off', 'template', '0', 'no', 'false'):
@@ -844,9 +844,9 @@ def cli(argv, out=None):
         goal_dir = os.path.expanduser(config.get('NIGHTLANE_GOAL_DIR', '.claude/plans/active'))
         goal = os.path.join(repo, goal_dir, f'NIGHTLANE-{name}.md')
     from nightlane import run, worktree
-    # fix-first-run U1: on a protected branch `run` needs --worktree, and the lane works on nightlane/<goal>
+    # On a protected branch `run` needs --worktree, and the lane works on nightlane/<goal>
     branch = worktree.branch_for(goal) if run.on_protected(repo) else git_branch(repo)
-    multi = a.multi or run.project_lane_live(repo)  # U6: solo by default
+    multi = a.multi or run.project_lane_live(repo)  # solo by default
     text = render(idea, verify, branch=branch, repo_name=f'`{os.path.basename(repo)}`', issue=issue,
                   milestone=milestone, multi=multi)
     source = 'template'
@@ -863,7 +863,7 @@ def cli(argv, out=None):
             return 1
         text, source = got, a.agent
     elif not a.template and not milestone and default_agent():
-        # fix-first-run U5: the same agent planning as the one-command start; the template is the named fallback
+        # The same agent planning as the one-command start; the template is the named fallback
         from nightlane import oneshot
         task = oneshot.Task('text', idea) if not issue else oneshot.Task('issue', a.from_issue)
 
@@ -888,7 +888,7 @@ def cli(argv, out=None):
         return 1
     progress = (goal[:-3] if goal.endswith('.md') else goal) + '-PROGRESS.md'
     wrote_progress = not os.path.exists(progress)
-    try:  # bug-bash U1: an --out folder that cannot be made is one line, not a traceback
+    try:  # an --out folder that cannot be made is one line, not a traceback
         os.makedirs(os.path.dirname(goal), exist_ok=True)
         with open(goal, 'w', encoding='utf-8') as f:
             f.write(text)
@@ -901,7 +901,7 @@ def cli(argv, out=None):
     g = goalfile.parse_goal_text(text)
     rel = os.path.relpath(goal)
     note = TEMPLATE_NOTE if source == 'template' else 'next: edit its units, then commit it (steps below)'
-    out.write(f'goal file written: {rel} — {note}\n')  # U5: a template plan says so on the first line
+    out.write(f'goal file written: {rel} — {note}\n')  # a template plan says so on the first line
     out.write(f'+ {rel} ({g["total"]} units, {source}; ready now: {", ".join(g["ready"]) or "none"})\n')
     out.write(f'+ {os.path.relpath(progress)}\n' if wrote_progress else f'= {os.path.relpath(progress)} exists, kept\n')
     if multi:

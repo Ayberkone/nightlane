@@ -33,7 +33,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0          # required: see below
       - uses: Ayberkone/nightlane@v3  # replace Ayberkone/nightlane with the published repo
@@ -100,7 +100,7 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: verify
@@ -151,7 +151,7 @@ jobs:
       NIGHTLANE_NO_CAFFEINATE: '1'
       BRANCH: nightlane/nightly-${{ github.run_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v4

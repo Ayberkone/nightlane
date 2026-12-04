@@ -1,4 +1,4 @@
-"""Terminal backends (v3 U6): the one seam between nightlane and whatever hosts the agent's tab.
+"""Terminal backends: the one seam between nightlane and whatever hosts the agent's tab.
 
 Every call is failure-tolerant: a backend never raises, it returns False / None ("could not tell") instead, so a
 missing binary, a closed tab or a timeout degrades to "do nothing" rather than crashing a hook or the supervisor.
@@ -12,13 +12,13 @@ Protocol (see `Backend`):
     is_busy(target, workspace=None) -> bool | None  readiness() folded to a yes/no
     has_draft(target) -> bool | None                text sits unsent in the prompt (None = cannot tell)
     tab_exists(target) -> bool | None
-    agent_state(target) -> 'agent' | 'shell' | 'gone' | None   what runs in the tab (W116: never type into a shell)
+    agent_state(target) -> 'agent' | 'shell' | 'gone' | None   what runs in the tab (never type into a shell)
     new_tab(cwd=None, command=None, name=None) -> str | None   the new tab's id
     close_tab(target, workspace=None) -> bool       close a finished lane's tab (its agent process is killed)
     set_status(workspace, text, icon=None, color=None, progress=None, label=None, target=None) -> bool   the pill
     clear_status(workspace, target=None) -> bool
     log_line(workspace, text, level='info', target=None) -> bool
-        (`target` = the lane's tab: cmux gives lanes that share a workspace their own pill, W40 U5)
+        (`target` = the lane's tab: cmux gives lanes that share a workspace their own pill)
 
 Selection: `get(name)` → explicit name, else `NIGHTLANE_BACKEND` (env / config.toml `backend = …`), else
 auto-detect (`$CMUX_SURFACE_ID` → cmux, `$HERDR_ENV`+`$HERDR_PANE_ID` → herdr, `$TMUX` → tmux), else cmux (the v2
@@ -30,26 +30,26 @@ import os
 import re
 import time
 
-# Claude Code's "working" footer, plus (fix-long-turn U1) its `Waiting for background work… (2h 10m)` line: a reply
+# Claude Code's "working" footer, plus its `Waiting for background work… (2h 10m)` line: a reply
 # that waits on a background shell — that timer shows no seconds once it passes an hour, so it needs its own words
 BACKGROUND_RE = re.compile(r'Waiting for background work')
 BUSY_RE = re.compile(r'esc to interrupt|Waiting for background work|…\s*\((\d+h\s*)?(\d+m\s*)?\d+s')
 
 
 def screen_busy(screen):
-    """fix-long-turn U1: what a screen says about the reply → 'background' (waiting on a background shell), 'busy'
+    """What a screen says about the reply → 'background' (waiting on a background shell), 'busy'
     (the working footer) or None (no reply running: a prompt, a dialog, an empty screen)."""
     tail = '\n'.join((screen or '').splitlines()[-25:])
     if BACKGROUND_RE.search(tail):
         return 'background'
     return 'busy' if BUSY_RE.search(tail) else None
-# W25: what a terminal program prints when it is not there at all (vs. a refusal, e.g. a draft in the prompt)
+# What a terminal program prints when it is not there at all (vs. a refusal, e.g. a draft in the prompt)
 DOWN_RE = re.compile(r'connection refused|failed to connect|could not connect|cannot connect|no server running|'
                      r'error connecting to', re.I)
 
 
 def down_reason(proc, missing=False):
-    """W25: why the backend program did not answer, or None when it answered (even with "no").
+    """Why the backend program did not answer, or None when it answered (even with "no").
     `missing` = the binary could not be run at all."""
     if missing:
         return 'not found'
@@ -62,7 +62,7 @@ def down_reason(proc, missing=False):
     return next((w for w in ('Connection refused', 'no server running') if w.lower() in low), 'cannot connect')
 
 
-# W116: what may sit in front of a tab. An agent (or the interpreter running one) → 'agent'; nothing but a login shell
+# What may sit in front of a tab. An agent (or the interpreter running one) → 'agent'; nothing but a login shell
 # → 'shell' (the agent died: a crash of the terminal app brings tabs back like this); anything else → cannot tell.
 AGENT_NAMES = ('claude', 'codex', 'gemini')
 SHELL_NAMES = ('zsh', 'bash', 'sh', 'fish', 'dash', 'ksh', 'tcsh', 'csh', 'nu', 'login')
@@ -89,7 +89,7 @@ def program_kind(words):
 
 
 def classify_foreground(ps_out):
-    """W116: `ps -t <tty> -o pid=,pgid=,tpgid=,args=` → 'agent' (an agent is in the foreground process group),
+    """`ps -t <tty> -o pid=,pgid=,tpgid=,args=` → 'agent' (an agent is in the foreground process group),
     'shell' (only shells / login there), or None (something else runs in front, or nothing could be read)."""
     kinds = []
     for line in (ps_out or '').splitlines():
@@ -108,11 +108,11 @@ def classify_foreground(ps_out):
 class Backend:
     """Base class: generic screen heuristics on top of read_screen(); subclasses override what they know better."""
     name = 'base'
-    down = None  # W25: why the last call found the backend program not answering (None = it answered)
+    down = None  # why the last call found the backend program not answering (None = it answered)
     snap_wait = 8  # seconds between the two screenshots of the "unchanged screen = idle" heuristic
 
     def ping(self):
-        """W25/U3: a cheap read-only "are you there?" → None when the backend program answers, else why not."""
+        """A cheap read-only "are you there?" → None when the backend program answers, else why not."""
         return None
 
     def send_text(self, target, text, submit=False):
@@ -140,7 +140,7 @@ class Backend:
         return None if b is None else b == a
 
     def turn_state(self, target):
-        """fix-long-turn U1: one screen read → screen_busy() of it; False when the screen says no reply is running,
+        """One screen read → screen_busy() of it; False when the screen says no reply is running,
         None when it cannot be read. Never the workspace signals: they called a background wait idle."""
         a = self.read_screen(target)
         return None if a is None else (screen_busy(a) or False)
@@ -159,7 +159,7 @@ class Backend:
         return None
 
     def agent_state(self, target):
-        """W116: 'agent' | 'shell' (only a bare shell in the tab) | 'gone' (no such tab) | None (cannot tell)."""
+        """'agent' | 'shell' (only a bare shell in the tab) | 'gone' (no such tab) | None (cannot tell)."""
         return None
 
     def new_tab(self, cwd=None, command=None, name=None, description=None):
@@ -196,7 +196,7 @@ def detect(env=None):
     if env.get('CMUX_SURFACE_ID'):
         return 'cmux'
     if env.get('HERDR_ENV') == '1' and env.get('HERDR_PANE_ID'):
-        return 'herdr'  # v3 U7h; before tmux: a herdr pane is the agent host even when $TMUX leaked in
+        return 'herdr'  # before tmux: a herdr pane is the agent host even when $TMUX leaked in
     if env.get('TMUX') and env.get('TMUX_PANE'):
         return 'tmux'
     return 'cmux'  # the v2 default (U8 adds headless)

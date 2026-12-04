@@ -1,4 +1,4 @@
-"""v3 U8: the headless backend — no terminal at all.
+"""The headless backend — no terminal at all.
 
 `nightlane headless <goal.md> [--for 8h | --until HH:MM] [--max-cycles N] [--model M]` runs the lane in the
 foreground: every cycle is a fresh `claude -p <resume prompt> --output-format json` process (a fresh process is a
@@ -11,11 +11,11 @@ What the runner does instead of the hooks:
 - marker + progress check: the Stop hook's checks run here on the JSON `result`. A cycle that did not touch the
   progress file gets ONE follow-up turn in the same session (`--resume <session_id>`) asking for the entry.
 - tokens + cost: from the JSON `usage` / `total_cost_usd` (no transcript parsing). `--max-tokens` / `--max-cost`
-  (v3 U32) stop the lane between cycles once it spent that much (`budget cap reached: …`), with a notification.
+  stop the lane between cycles once it spent that much (`budget cap reached: …`), with a notification.
 - usage limits: a limit reply (`You've hit your … limit · resets 3am`, `usage limit reached|<epoch>`) parks the lane
   until the reset (+ a little jitter, never past the deadline) and then re-runs the SAME cycle. A spend / billing /
   auth error blocks the lane (`nightlane resume` lifts it).
-- fallback agent (v3 U33): with `--fallback-agent codex|gemini`, a usage limit does not park the lane. The SAME cycle
+- fallback agent: with `--fallback-agent codex|gemini`, a usage limit does not park the lane. The SAME cycle
   re-runs on the fallback adapter (same goal + PROGRESS contract, its own `--fallback-model`), and so do the next
   ones, until the main agent's reset time; then the lane switches back. A limit on the fallback too parks the lane
   until the sooner reset; a fallback that is blocked (auth, billing) is switched off for the run and the lane waits
@@ -101,7 +101,7 @@ def pid_alive(pid):
 
 
 def hb_path(s):
-    """v3 U27: the runner's own heartbeat file. A touch (mtime) instead of a state save, so the runner can beat
+    """The runner's own heartbeat file. A touch (mtime) instead of a state save, so the runner can beat
     every few seconds (during a cycle, a limit wait, a pause) without racing the hooks that write the state JSON."""
     return os.path.join(core.STATE_DIR, f'{s}.runner.hb')
 
@@ -127,9 +127,10 @@ def last_beat(st, s=None):
 
 
 def cmdline(pid):
-    """The command line of a pid via `ps` (macOS + Linux procps), or None when it can't be read."""
+    """The command line of a pid via `ps` (macOS + Linux procps), or None when it can't be read. `-ww`: procps cuts
+    the line at $COLUMNS even into a pipe, and a runner's `-m nightlane headless` past that cut read as pid reuse."""
     try:
-        r = subprocess.run(['ps', '-p', str(int(pid)), '-o', 'command='], capture_output=True, text=True, timeout=5)
+        r = subprocess.run(['ps', '-ww', '-p', str(int(pid)), '-o', 'command='], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError, TypeError, ValueError):
         return None
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
@@ -146,7 +147,7 @@ def stale_after():
 
 
 def runner_state(st, s=None, at=None, stale=None):
-    """v3 U27: 'dead' | 'alive' | 'hung' for a lane's runner.
+    """'dead' | 'alive' | 'hung' for a lane's runner.
     - dead: `kill(pid, 0)` fails, or it succeeds but the heartbeat is stale and the pid is not an nightlane runner
       (pid reuse after a reboot: the number now belongs to some other process).
     - alive: the pid exists and the heartbeat is fresh (a live runner beats every few seconds, waits included).
@@ -163,7 +164,7 @@ def runner_state(st, s=None, at=None, stale=None):
 
 
 def respawn_argv(st):
-    """v3 U20: the command that continues a lane from its state (the supervisor's runner watchdog). `start` picks a
+    """The command that continues a lane from its state (the supervisor's runner watchdog). `start` picks a
     live lane up at its cycle and keeps its deadline, so only the per-run flags have to be carried over."""
     from nightlane import SAFE_PATH
     argv = [sys.executable, *SAFE_PATH, '-m', 'nightlane', 'headless', st['goal'], '--max-cycles', str(st.get('max_cycles') or 25),
@@ -175,15 +176,15 @@ def respawn_argv(st):
             argv += ['--' + k.replace('_', '-'), str(st[k])]
     if st.get('allow_push'):
         argv.append('--allow-push')
-    if st.get('via') == 'claude-bg':  # fix-claude-bg U3
+    if st.get('via') == 'claude-bg':
         argv.append('--claude-bg')
-    if st.get('pr'):  # wave6-decide U5
+    if st.get('pr'):
         argv.append('--pr')
     if st.get('max_tokens'):
         argv += ['--max-tokens', str(st['max_tokens'])]
     if st.get('max_cost_usd'):
         argv += ['--max-cost', str(st['max_cost_usd'])]
-    if st.get('max_weekly'):  # W104
+    if st.get('max_weekly'):
         argv += ['--max-weekly', f"{float(st['max_weekly']):g}"]
     return argv
 
@@ -219,7 +220,7 @@ def parse_result(out):
 
 
 def unpriced_agents(st):
-    """The lane's agents whose output has no price, when the lane has a --max-cost (v3 U39): [] otherwise."""
+    """The lane's agents whose output has no price, when the lane has a --max-cost: [] otherwise."""
     if not st.get('max_cost_usd'):
         return []
     out = []
@@ -246,7 +247,7 @@ def classify(res, rc, ad=None):
     """'ok' | 'limit' | 'blocked' | 'error' for one agent run (`ad`: the agent adapter, default Claude Code)."""
     if res is None:
         return 'error'
-    if res.get('_kind'):  # fix-claude-bg U3: a bg session's runner classified it from the session state already
+    if res.get('_kind'):  # a bg session's runner classified it from the session state already
         return res['_kind']
     ad = ad or agents.get('claude')
     err = str(res.get('error') or '')
@@ -268,7 +269,7 @@ class Runner:
         self.out = out or sys.stdout
         self.ran = self.ran_model = None  # the agent (and model) of the last cycle run
 
-    # ------------------------------------------------------------ which agent (v3 U33)
+    # ------------------------------------------------------------ which agent
     def on_fallback(self, st):
         fb = st.get('fallback')
         if not (fb and st.get('fallback_agent')):
@@ -343,7 +344,7 @@ class Runner:
         e = dict(os.environ, NIGHTLANE_LANE=self.s, NIGHTLANE_HEADLESS='1')
         if cwd:
             from nightlane import worktree
-            e = worktree.dep_env(cwd, e)  # W64: the worktree's venv first on PATH
+            e = worktree.dep_env(cwd, e)  # the worktree's venv first on PATH
         for k in ('CMUX_SURFACE_ID', 'TMUX_PANE', 'HERDR_PANE_ID'):
             e.pop(k, None)  # the agent must not think it owns a tab
         return e
@@ -377,7 +378,7 @@ class Runner:
                     pass
                 return ad.parse(out, errtext or ''), p.returncode
             except subprocess.TimeoutExpired:
-                touch(self.s)  # U27: alive while the agent works, whatever agent it is (no hooks for codex/gemini)
+                touch(self.s)  # alive while the agent works, whatever agent it is (no hooks for codex/gemini)
                 cur = self.load() or {}
                 stopped = guard and cur.get('status') not in core.LIVE
                 if stopped or time.time() - t0 > timeout:
@@ -398,8 +399,8 @@ class Runner:
         st['ack'] = f"{self.s}:{st['cycle']}:{st['status']}"
         st['agents_this_cycle'] = 0
         st['heartbeat'] = int(time.time())
-        core.rules_snapshot(st)  # W52 U3: a lane from before the tick checks starts its snapshot here
-        core.set_doing(st, f"agent working on cycle {st['cycle']}", 'agent at work')  # W76
+        core.rules_snapshot(st)  # a lane from before the tick checks starts its snapshot here
+        core.set_doing(st, f"agent working on cycle {st['cycle']}", 'agent at work')
         core.save(st, self.s)
         core.event('resume', st, self.s, f"headless cycle {st['cycle']}")
         self.switch_back(st)
@@ -431,14 +432,14 @@ class Runner:
             texts.insert(0, str(first.get('result') or ''))
         marks = re.findall(r'NIGHTLANE:\s*(CONTINUE|DONE)', '\n'.join(texts))
         marker = marks[-1] if marks else None
-        if '_marker' in res:  # fix-claude-bg U3: a bg session's marker, read from its own line of `claude logs`
+        if '_marker' in res:  # a bg session's marker, read from its own line of `claude logs`
             marker = res['_marker'] or (first or {}).get('_marker') or None
         core.ensure_repo(st, st.get('cwd'))
         if st.get('repo'):
             st['head_sha'] = core.head_sha(st['repo'])
         core.event('cycle_end', st, self.s, f"{marker or 'no marker'} head={(st.get('head_sha') or '-')[:12]}")
         core.record_cycle(st, marker or 'NONE')
-        handoff.write_asks(self.s, st)  # W44 U3: questions for the manager, each once
+        handoff.write_asks(self.s, st)  # questions for the manager, each once
         usage = usage_of(res)
         cost = res.get('total_cost_usd') or 0
         if first:
@@ -446,33 +447,33 @@ class Runner:
             cost += first.get('total_cost_usd') or 0
         st['cycles'][-1]['tokens'] = usage
         if self.ran:
-            st['cycles'][-1]['agent'] = self.ran  # v3 U33: which agent (and model) ran this cycle
+            st['cycles'][-1]['agent'] = self.ran  # which agent (and model) ran this cycle
             if self.ran_model:
                 st['cycles'][-1]['model'] = self.ran_model
             if self.ran == st.get('fallback_agent'):
                 st['cycles'][-1]['fallback'] = True
         st['tokens'] = core.add_usage(st.get('tokens'), usage)
         if res.get('total_cost_usd') is None:
-            st['cycles'][-1]['unpriced'] = True  # v3 U39: --max-cost can't see this cycle (codex, gemini)
+            st['cycles'][-1]['unpriced'] = True  # --max-cost can't see this cycle (codex, gemini)
         if isinstance(cost, (int, float)) and cost:
             st['cycles'][-1]['cost_usd'] = round(cost, 4)
             st['cost_usd'] = round((st.get('cost_usd') or 0) + cost, 4)
         st['session_id'] = res.get('session_id')
-        if res.get('bg_id'):  # fix-claude-bg U3: the cycle's background session (`claude attach <id>`)
+        if res.get('bg_id'):  # the cycle's background session (`claude attach <id>`)
             st['cycles'][-1]['session'] = res['bg_id']
         st['heartbeat'] = int(time.time())
         core.save(st, self.s)
         return marker
 
     def check_ticks(self, st, marker):
-        """W52 U3: nightlane's own checks of this cycle's ticks (core.check_ticks), beating while they run (Verify-all
+        """nightlane's own checks of this cycle's ticks (core.check_ticks), beating while they run (Verify-all
         takes minutes). Returns the marker, DONE turned into CONTINUE when a rejected unit left work to do."""
         if not core.rules_pending(st):
             return marker
         label = self.check_label(st)
         self.say(f"cycle {st['cycle']}: checking the ticked units (commit, tests, verify, Verify-all on {label})")
         core.set_doing(st, f"checking cycle {st['cycle']} ({label})",
-                       'checking ticks')  # W76: minutes of Verify-all must not look like a stuck lane
+                       'checking ticks')  # minutes of Verify-all must not look like a stuck lane
         core.save(st, self.s)
         box = self.beating(lambda: core.check_ticks(st, self.s))
         actions = box.get('result') or []
@@ -487,7 +488,7 @@ class Runner:
         return core.rules_marker(st, marker, actions)
 
     def check_label(self, st):
-        """W134 U3: `picked tests` | `all tests` — what the tick check's Verify-all will run (read before it runs)."""
+        """`picked tests` | `all tests` — what the tick check's Verify-all will run (read before it runs)."""
         try:
             b = st.get('baseline') if isinstance(st.get('baseline'), dict) else None
             kind = rules.next_check_kind(st['goal'], os.path.join(core.STATE_DIR, f'{self.s}.gate.log'), b)
@@ -513,7 +514,7 @@ class Runner:
         return box
 
     def final_check(self, st):
-        """W134 U3: a DONE lane whose last full Verify-all is older than its last commit runs the whole suite at that
+        """A DONE lane whose last full Verify-all is older than its last commit runs the whole suite at that
         commit before it finishes (a picked-only pass is never the final word). Returns 'DONE', or 'CONTINUE' when
         the run found a new failure (the last ticked unit is unticked with the REJECTED(nightlane) note)."""
         try:
@@ -523,7 +524,7 @@ class Runner:
         if not sha:
             return 'DONE'
         self.say(f"cycle {st['cycle']}: DONE — the whole Verify-all at {sha[:7]} first (the last full run is older)")
-        core.set_doing(st, f"checking cycle {st['cycle']} (all tests)", 'checking all tests')  # W76
+        core.set_doing(st, f"checking cycle {st['cycle']} (all tests)", 'checking all tests')
         core.save(st, self.s)
         box = self.beating(lambda: rules.final_gate(st, self.s, core.STATE_DIR, head=sha))
         if 'error' in box:
@@ -545,7 +546,7 @@ class Runner:
         return 'CONTINUE' if actions else 'DONE'
 
     def review(self, st):
-        """W53: every unit is ticked → one review round in a fresh agent process (--review-agent / --review-model).
+        """Every unit is ticked → one review round in a fresh agent process (--review-agent / --review-model).
         Returns the marker: 'CONTINUE' when it added R units, else 'DONE'."""
         n = len(review.state(st)['rounds']) + 1
         v = review.view(st)
@@ -553,7 +554,7 @@ class Runner:
         self.say(f"cycle {st['cycle']}: every unit is ticked — review round {n}/{review.MAX_ROUNDS} by {name}"
                  + (f" ({v['model']})" if v.get('model') else '') + ' in a fresh process')
         core.event('review', st, self.s, f"round {n}: every unit is ticked — a fresh review of the whole diff by {name}")
-        core.set_doing(st, f'review round {n} of the whole diff by {name}', f'review round {n}')  # W76
+        core.set_doing(st, f'review round {n} of the whole diff by {name}', f'review round {n}')
         core.save(st, self.s)
         res, rc = self.call(v, review.prompt(st))
         st = self.load() or st
@@ -570,7 +571,7 @@ class Runner:
         marker = review.record(st, self.s, text, agent=name)
         core.save(st, self.s)
         row = review.state(st)['rounds'][-1]
-        if not row['readable']:  # W144: once more with the format reminder, else the plan's Review unit is worked
+        if not row['readable']:  # once more with the format reminder, else the plan's Review unit is worked
             if review.due(st):
                 self.say(f"review round {n}: the answer had no FINDING line and no REVIEW: CLEAN — asking once more")
                 return self.review(st)
@@ -604,7 +605,7 @@ class Runner:
         st['limit'] = {'until': until, 'kind': kind, 'raw': text[:300], 'parsed': parsed,
                        'since': core.now().isoformat(timespec='seconds')}
         core.set_doing(st, f'waiting for the {kind} limit to reset at {until[11:16]}',
-                       f'limit until {until[11:16]}')  # W76
+                       f'limit until {until[11:16]}')
         core.save(st, self.s)
         core.event('limit', st, self.s, f"{kind} until {until[11:16]}{'' if parsed else ' (fallback)'}")
         core.notify(core.t('core.limit', goal=os.path.basename(st['goal']), cycle=st['cycle'], kind=kind,
@@ -614,7 +615,7 @@ class Runner:
             core.finish(st, self.s, f'usage limit until {until[11:16]} runs past the deadline')
             return False
         secs = max(0.0, (at - core.now()).total_seconds()) + random.uniform(*jitter())  # lanes don't stampede
-        label = kind if kind in ('session', 'weekly', 'opus', 'sonnet') else 'usage'  # not "legacy limit" (U12)
+        label = kind if kind in ('session', 'weekly', 'opus', 'sonnet') else 'usage'  # not "legacy limit"
         self.say(f'{label} limit — waiting until {until[11:16]} (+jitter), then re-running cycle {st["cycle"]}')
         if not self.sleep_live(secs):
             return False
@@ -631,7 +632,7 @@ class Runner:
             st = self.load()
             if not st or st.get('status') not in core.LIVE + core.HELD:
                 return False
-            touch(self.s)  # U27: a limit wait or a retry wait is not a dead runner
+            touch(self.s)  # a limit wait or a retry wait is not a dead runner
             left = end - time.time()
             if left <= 0:
                 return True
@@ -679,7 +680,7 @@ class Runner:
             why = core.budget_left(st)
             if why:
                 core.finish(st, self.s, why)
-                if not why.startswith(core.NO_SUMMARY):  # U32: a spend cap means no extra summary run
+                if not why.startswith(core.NO_SUMMARY):  # a spend cap means no extra summary run
                     self.summarize(self.load())
                 return 0
             self.say(f"cycle {st['cycle']}/{st['max_cycles']} — {os.path.basename(st['goal'])}")
@@ -714,7 +715,7 @@ class Runner:
                              f'run the same command again to continue')
                     return 1
                 core.set_doing(st, f"waiting to retry cycle {st['cycle']} (agent run failed {failures}/{RETRIES})",
-                               'retry wait')  # W76
+                               'retry wait')
                 core.save(st, self.s)
                 self.sleep_live(_num('NIGHTLANE_HEADLESS_RETRY_WAIT', 60) * failures)
                 continue
@@ -727,7 +728,7 @@ class Runner:
             st = self.load()
             if not st or st.get('status') not in core.LIVE:
                 continue
-            waiting = decide.end_of_cycle(st, self.s)  # wave6-decide U2: only waiting units left → "needs you: <q>"
+            waiting = decide.end_of_cycle(st, self.s)  # only waiting units left → "needs you: <q>"
             core.save(st, self.s)
             if waiting:
                 core.finish(st, self.s, waiting)
@@ -738,7 +739,7 @@ class Runner:
                 st = self.load()
                 if not st or st.get('status') not in core.LIVE:
                     continue
-            marker = review.hold_done(st, self.s, marker)  # W144: never DONE with the fallback Review unit open
+            marker = review.hold_done(st, self.s, marker)  # never DONE with the fallback Review unit open
             core.save(st, self.s)
             if marker == 'DONE':
                 marker = self.final_check(st)
@@ -760,7 +761,7 @@ class Runner:
 
 
 class BgRunner(Runner):
-    """fix-claude-bg U3: the same lane loop, but every Claude Code run is a background session (`claude --bg`), so
+    """The same lane loop, but every Claude Code run is a background session (`claude --bg`), so
     nothing is ever typed into a terminal. One fresh session per cycle; the missing-progress nudge and the final
     summary are one more session each (the nudge resumes the cycle's session). The runner polls
     `claude agents --json` every POLL seconds until the session is done, failed, waiting or gone, then reads its
@@ -879,7 +880,7 @@ class BgRunner(Runner):
 
 
 def runner_for(st, s, out=None):
-    """fix-claude-bg U3: the lane's runner class: claude-bg lanes (`--claude-bg`) poll background sessions."""
+    """The lane's runner class: claude-bg lanes (`--claude-bg`) poll background sessions."""
     return (BgRunner if st.get('via') == 'claude-bg' else Runner)(s, out)
 
 
@@ -936,7 +937,7 @@ def start(a, out=None):
               'start_sha': core.head_sha(repo) if repo else None, 'start_units': core.units_done(goal),
               'start_next': core.progress_next(progress)}
         core.record_branch(st)
-        from nightlane import baseline  # W43 U1: only a new lane; a continued one keeps the baseline it has
+        from nightlane import baseline  # only a new lane; a continued one keeps the baseline it has
         base_line = baseline.begin(st, s, core.STATE_DIR, no_flag=getattr(a, 'no_baseline', False))
         msg = f"lane {s} until {st['deadline'][11:16]}, ≤{a.max_cycles} cycles"
         core.event('start', st, s, f"{os.path.basename(goal)} headless until {st['deadline'][11:16]} "
@@ -946,14 +947,14 @@ def start(a, out=None):
         v = getattr(a, k, None)
         if v:
             st[k] = v
-    if getattr(a, 'claude_bg', False):  # fix-claude-bg U3: kept on a continued lane, so a respawn stays bg
+    if getattr(a, 'claude_bg', False):  # kept on a continued lane, so a respawn stays bg
         st['via'] = 'claude-bg'
-    review.remember_args(st, a)  # W53
+    review.remember_args(st, a)
     if getattr(a, 'fallback_agent', None):
         st.pop('fallback_off', None)  # a new command with a fallback gives it another chance
     if getattr(a, 'max_tokens', None) or getattr(a, 'max_cost', None) or 'max_tokens' not in st and 'max_cost_usd' not in st:
-        core.set_caps(st, a)  # v3 U32: flags win; a continued lane keeps its caps unless new flags are given
-    core.note_base(st)  # W33: where the goal's Base: branch stood when this lane started (kept when continuing)
+        core.set_caps(st, a)  # flags win; a continued lane keeps its caps unless new flags are given
+    core.note_base(st)  # where the goal's Base: branch stood when this lane started (kept when continuing)
     st['runner_pid'] = os.getpid()
     st['heartbeat'] = int(time.time())
     touch(s)
@@ -971,7 +972,7 @@ def start(a, out=None):
           f'control it from any shell: NIGHTLANE_LANE={s} nightlane status|pause|unpause|stop', file=out or sys.stdout)
     if base_line:
         print(base_line, file=out or sys.stdout)
-    news = core.base_news(st)  # W33: the continued lane's base moved under the files it changed
+    news = core.base_news(st)  # the continued lane's base moved under the files it changed
     if news:
         print(news, file=out or sys.stdout)
     try:
@@ -980,7 +981,7 @@ def start(a, out=None):
         cur = core.load(s)
         if cur:
             core.release_awake(cur)
-            cur['interrupted'] = int(time.time())  # U20: the owner stopped it on purpose → no watchdog restart
+            cur['interrupted'] = int(time.time())  # the owner stopped it on purpose → no watchdog restart
             core.save(cur, s)
         core.log('runner interrupted (ctrl-c) — run the same command again to continue', s)
         print(f'\ninterrupted — run the same command again to continue lane {s}', file=out or sys.stdout)
@@ -1011,9 +1012,9 @@ def cli(argv, out=None):
                    help="don't run the goal's Verify-all once at the start to learn which tests already fail")
     core.add_budget_args(p)
     agents.add_fallback_args(p)
-    review.add_args(p)  # W53
+    review.add_args(p)
     a = p.parse_args(argv)
-    if sys.stdin.isatty():  # W39 U2: typed in a tab (not the detached runner `run` spawns, nor a respawn)
+    if sys.stdin.isatty():  # typed in a tab (not the detached runner `run` spawns, nor a respawn)
         from nightlane import run
         run.adopt_manager(out or sys.stdout, lane_id(a.goal))
     return start(a, out)

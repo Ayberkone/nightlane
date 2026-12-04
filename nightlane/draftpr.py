@@ -1,4 +1,4 @@
-"""wave6-decide U5: `nightlane "<task>" --pr` opens a draft PR when the lane ends. nightlane opens it, not the agent.
+"""`nightlane "<task>" --pr` opens a draft PR when the lane ends. nightlane opens it, not the agent.
 
 You choose it at the start (`--pr`); the lane's state then carries `pr: true`. The never-push guard still denies
 the agent's own `git push`. When the lane ends "ready to merge" or "partial", nightlane itself pushes the lane's

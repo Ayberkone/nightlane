@@ -1,4 +1,4 @@
-"""W134: pick the tests a cycle's change touches, so the per-cycle Verify-all check need not run the whole suite.
+"""Pick the tests a cycle's change touches, so the per-cycle Verify-all check need not run the whole suite.
 
 `pick(repo, base, sha, cmd)` reads the diff base..sha and returns a `Pick`:
 
@@ -288,7 +288,7 @@ def _scan(repo, rel, mod, top_only=False):
 def _is_test(rel, runner):
     base = posixpath.basename(rel)
     if runner['kind'] == 'unittest':
-        return _under(rel, runner['start']) and fnmatch.fnmatch(base, runner['pattern'])
+        return _under(rel, runner['start']) and _glob_match(base, runner['pattern'])
     return (any(_under(rel, p) for p in runner['paths'])
             and (fnmatch.fnmatch(base, 'test_*.py') or fnmatch.fnmatch(base, '*_test.py')))
 
@@ -387,6 +387,15 @@ def _doc_outside_code(rel, files, runner, test_dirs):
     return True
 
 
+def _glob_match(name, pattern):
+    """fnmatch that treats a string which is not a valid glob (a pytest id such as `test_p[a-1]`: Python < 3.12
+    raises re.error on its bad range) as no match."""
+    try:
+        return fnmatch.fnmatch(name, pattern)
+    except re.error:
+        return False
+
+
 def _reads_doc(strings, rel):
     base = posixpath.basename(rel)
     ext = posixpath.splitext(base)[1].lower()
@@ -394,7 +403,7 @@ def _reads_doc(strings, rel):
     for v in strings:
         if v in (rel, base, ext, ext[1:]) or v in folders or v.rstrip('/') in folders:
             return True
-        if _GLOB.search(v) and fnmatch.fnmatch(base, posixpath.basename(v)):
+        if _GLOB.search(v) and _glob_match(base, posixpath.basename(v)):
             return True
     return False
 

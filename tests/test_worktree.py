@@ -1,4 +1,4 @@
-"""v3 U19b: `nightlane run --worktree` — the lane works in its own git worktree on branch nightlane/<goal>; the
+"""`nightlane run --worktree` — the lane works in its own git worktree on branch nightlane/<goal>; the
 state, report, `verify` and `doctor` name the branch; the owner's checkout is never touched."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane

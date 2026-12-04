@@ -1,4 +1,4 @@
-"""v3 U22: the GitHub Action for `nightlane verify` — Markdown renderer, the gha wrapper (inputs, outputs,
+"""The GitHub Action for `nightlane verify` — Markdown renderer, the gha wrapper (inputs, outputs,
 job summary, annotations, exit codes), shallow-clone detection, and the action.yml / CI dogfood shape."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
@@ -145,7 +145,7 @@ class Wrapper(Repo):
         self.assertEqual(self.run_main(AP_RUN_VERIFY='true')[0], 1)
 
     def test_bad_inputs_exit_2(self):
-        for kw, msg in (({'AP_GOAL': ''}, 'no plan found'),  # easy-verify U4: empty goal → found like verify
+        for kw, msg in (({'AP_GOAL': ''}, 'no plan found'),  # empty goal → found like verify
                         ({'AP_RUN_VERIFY': 'maybe'}, 'run-verify must be true or false'),
                         ({'AP_FAIL_ON_CLAIMED': 'nope'}, 'fail-on-claimed must be true or false'),
                         ({'AP_TIMEOUT': 'soon'}, 'timeout must be a number'),
@@ -178,7 +178,7 @@ class ActionShape(Repo):
             self.assertIn(f'AP_{name.upper().replace("-", "_")}: ${{{{ inputs.{name} }}}}', t)
             if default:
                 self.assertRegex(t, rf'\n  {name}:\n(    .*\n)*?    default: {re.escape(default)}\n')
-        self.assertRegex(t, r'\n  goal:\n(    .*\n)*?    required: false\n')  # easy-verify U4: may be empty
+        self.assertRegex(t, r'\n  goal:\n(    .*\n)*?    required: false\n')  # may be empty
         for o in ('ok', 'verified', 'claimed', 'open', 'suspicious', 'shallow', 'comment', 'comment-file',
                   'json-file'):
             self.assertIn(f'  {o}:\n', t)

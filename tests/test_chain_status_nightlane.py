@@ -1,4 +1,4 @@
-"""Unit tests for the nightlane section of nightlane/chain_status_page.py (owner 27 Nov).
+"""Unit tests for the nightlane section of nightlane/chain_status_page.py.
 Run: python3 -m unittest tests/test_chain_status_nightlane.py"""
 import importlib.util, json, os, tempfile, time, unittest
 from unittest import mock
@@ -10,14 +10,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location('csp', os.path.join(HERE, '..', 'nightlane', 'chain_status_page.py'))
 csp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(csp)
-FUTURE = time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(time.time() + 8 * 3600))  # v3 U1: never a fixed date
+FUTURE = time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(time.time() + 8 * 3600))  # never a fixed date
 
 
 class NightlaneSection(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.d, 'supervisor'))
-        env = mock.patch.dict(os.environ, {'NIGHTLANE_LANG': 'en'})  # v3 U5b: English is the default
+        env = mock.patch.dict(os.environ, {'NIGHTLANE_LANG': 'en'})  # English is the default
         env.start()
         self.addCleanup(env.stop)
 
@@ -159,7 +159,7 @@ class NightlaneSection(unittest.TestCase):
         finally:
             os.environ.pop('NIGHTLANE_STATE_DIR')
         self.assertIn('<span class="brand"><i></i>Nightlane</span>', page)
-        # Wave 6: one project at a time; a running lane sits under "Running now", keyed by its lane id
+        # One project at a time; a running lane sits under "Running now", keyed by its lane id
         self.assertLess(page.index('id="tabs"'), page.index('id="projects"'))
         self.assertIn('<section class="s-now">', page)
         self.assertIn('data-key="R"', page)

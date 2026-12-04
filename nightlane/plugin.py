@@ -1,4 +1,4 @@
-"""Claude Code plugin glue (v3 U14).
+"""Claude Code plugin glue.
 
 The plugin in `plugins/nightlane/` wires the same hooks as `nightlane init`, but through
 `scripts/nightlane-hook <sub>` → `nightlane plugin-hook <sub>`. A user may have both: hooks from `nightlane init`

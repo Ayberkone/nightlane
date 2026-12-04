@@ -1,4 +1,4 @@
-"""Goal-file and PROGRESS-file conventions (v2 U9) — one parser shared by the hooks, the supervisor and the dashboard.
+"""Goal-file and PROGRESS-file conventions — one parser shared by the hooks, the supervisor and the dashboard.
 
 Goal file: every markdown checkbox line is a unit. The indented lines under it (until the next checkbox or heading)
 are its body. Conventions, all optional (an old-style `- [ ] text` goal keeps parsing):
@@ -8,10 +8,10 @@ are its body. Conventions, all optional (an old-style `- [ ] text` goal keeps pa
       - BLOCKED(owner): which API key? — since 2026-11-27     owner question; the unit is not actionable
       - BLOCKED(dep:U2)                       waits on another unit
     - [x] U1 Title. done: a43ee02             a tick with its commit sha
-      - REJECTED(nightlane): tests: … — 2026-11-30   W52 U3: nightlane's own tick checks unticked it (not a question)
+      - REJECTED(nightlane): tests: … — 2026-11-30   nightlane's own tick checks unticked it (not a question)
       - BLOCKED(nightlane): rejected twice, see above  not retried by the lane; a morning item, not an owner question
-      - ACCEPTED(owner) a43ee02: …            W149: `nightlane accept` settled the rejections above it (history now)
-    - [ ] U4 Hard refactor model:opus          `model:` on the unit line = the model for that unit's cycle (v3 U33)
+      - ACCEPTED(owner) a43ee02: …            `nightlane accept` settled the rejections above it (history now)
+    - [ ] U4 Hard refactor model:opus          `model:` on the unit line = the model for that unit's cycle
 
 Cheat check: when the goal uses ids, a `[x]` unit without `done: <sha>` is flagged `unverified`.
 
@@ -25,18 +25,18 @@ import re
 CHECK_RE = re.compile(r'^(\s*)[-*]\s*\[([ xX])\]\s?(.*)$')
 HEAD_RE = re.compile(r'^#{1,6}\s')
 ID_RE = re.compile(r'^\s*(?:\*\*)?U(\d+[a-z]?)\b')  # U3, or a split unit U5a / U7h
-R_ID_RE = re.compile(r'^\s*(?:\*\*)?R(\d+)\b')  # W53: R1, a unit the fresh review added (review.py)
+R_ID_RE = re.compile(r'^\s*(?:\*\*)?R(\d+)\b')  # R1, a unit the fresh review added (review.py)
 AFTER_RE = re.compile(r'\bafter:\s*(U\d+[a-z]?(?:\s*,\s*U\d+[a-z]?)*)', re.I)
 PAR_RE = re.compile(r'\[P\]')
 # `verify:` written in backticks (prose that names the convention) is not a command
 VERIFY_RE = re.compile(r'(?<!`)\bverify:(?!`)\s*`?([^`\n]+?)`?\s*$', re.I | re.M)
 VERIFY_ALL_RE = re.compile(r'^Verify-all:\s*`([^`\n]+)`', re.I | re.M)
-# W33: `Base: <branch>` (one line, like Verify-all) = the branch this lane's work lands on; other sessions commit there
+# `Base: <branch>` (one line, like Verify-all) = the branch this lane's work lands on; other sessions commit there
 BASE_RE = re.compile(r'^Base:[ \t]*`?([^\s`]+)`?', re.I | re.M)
 # `verify: run Verify-all` (the goal template's wording) means the goal's own Verify-all command
 RUN_VERIFY_ALL_RE = re.compile(r'^(?:run\s+)?(?:the\s+)?Verify-all\.?$', re.I)
 DONE_RE = re.compile(r'\bdone:\s*`?([0-9a-f]{7,40})\b', re.I)
-# W149: a tick's whole `done:` note — `done: <sha>` and the sha refs a lane chains to it (`, tests <sha>`,
+# A tick's whole `done:` note — `done: <sha>` and the sha refs a lane chains to it (`, tests <sha>`,
 # `; verify `<sha>``) with its closing period — so an untick leaves no fragment such as ", tests ccde4df."
 _SHA = r'`?[0-9a-f]{7,40}\b`?'
 DONE_NOTE_RE = re.compile(r'[ \t]*(\(\s*)?(?:\balready\s+)?\bdone:\s*' + _SHA + r'(?:\s*[,;/+&]\s*(?:[A-Za-z][\w-]*:?\s+)?' + _SHA
@@ -47,40 +47,40 @@ BARE_BULLET_RE = re.compile(r'^\s*[-*]\s*$')  # a body line left with only its b
 
 
 def strip_done(text):
-    """`text` without its `done:` note(s) (see DONE_NOTE_RE), trailing blanks dropped. W149."""
+    """`text` without its `done:` note(s) (see DONE_NOTE_RE), trailing blanks dropped."""
     return DONE_NOTE_RE.sub('', text).rstrip()
-# W75: `already done: <sha>`: the unit's work was on the base before the lane started (another lane or a person did
+# `already done: <sha>`: the unit's work was on the base before the lane started (another lane or a person did
 # it). The tick names that older commit instead of redoing the work; rules/verify accept it when the commit is in the
 # lane's history.
 ALREADY_RE = re.compile(r'\balready\s+done:\s*`?([0-9a-f]{7,40})\b', re.I)
 # BLOCKED only counts at the start of a body line (after its bullet) and outside `code` — prose that merely
-# describes the convention (as this repo's own goal file does) must not block the unit. W47: the colon is required
+# describes the convention (as this repo's own goal file does) must not block the unit. the colon is required
 # (a wrapped description line that starts "BLOCKED(owner) on the unit…" is prose) and `answered` closes it.
 BLOCK_OWNER_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(owner\)\**\s*:\**\s*(?!\s|answered\b)(.*)', re.I)
 BULLET_RE = re.compile(r'^[-*]\s')
 BLOCK_DEP_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(dep:\s*(U\d+[a-z]?)\s*\)', re.I | re.M)
 CODE_RE = re.compile(r'`[^`\n]*`')
-# W52 U3: nightlane's own tick checks write these under a unit (rules.apply); same "start of a body line" rule
+# nightlane's own tick checks write these under a unit (rules.apply); same "start of a body line" rule
 NL_REJECTED_RE = re.compile(r'^(?:[-*]\s+)?\**REJECTED\(nightlane\)\**\s*:\**\s*(\S.*)', re.I)
 BLOCK_NL_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(nightlane\)\**\s*:\**\s*(\S.*)', re.I)
-# W149: `nightlane accept` on a unit the checks rejected writes `- ACCEPTED(owner) <sha>: …`; the REJECTED lines above
+# `nightlane accept` on a unit the checks rejected writes `- ACCEPTED(owner) <sha>: …`; the REJECTED lines above
 # it stay as history but no longer count (no BLOCKED, and the gate's count of rejections starts again after it)
 ACCEPTED_RE = re.compile(r'^(?:[-*]\s+)?\**ACCEPTED\(owner\)', re.I)
 
 
 def since_accepted(lines):
-    """W149: the body lines after the unit's last `ACCEPTED(owner)` line (all of them when there is none)."""
+    """The body lines after the unit's last `ACCEPTED(owner)` line (all of them when there is none)."""
     last = max((i for i, line in enumerate(lines) if ACCEPTED_RE.match(_mask_code(line.strip()))), default=-1)
     return lines[last + 1:]
 
 
 def _mask_code(text):
     """`code` spans blanked to the same length: match on this, then read the words from the original text, so a
-    marker inside `code` never counts but the `code` inside a real question is kept (W19)."""
+    marker inside `code` never counts but the `code` inside a real question is kept."""
     return CODE_RE.sub(lambda m: '\0' * len(m.group(0)), text)
 
 
-# v3 U33: `model:<name>` on the unit line (outside `code`) picks the headless agent's model for that unit's cycle
+# `model:<name>` on the unit line (outside `code`) picks the headless agent's model for that unit's cycle
 MODEL_RE = re.compile(r'(?<![\w`])model:\s*([A-Za-z0-9][\w.:/\[\]-]*)', re.I)
 REJECTED_RE = re.compile(r'^[-*]\s+rejected \d{4}-\d{2}-\d{2}\b', re.I | re.M)  # settle.reject's note
 SINCE_RE = re.compile(r'\s*[—–-]+\s*since\s+(\S+)\s*$', re.I)
@@ -100,14 +100,14 @@ def entry_heads(text):
         return two
     return list(ENTRY_RE.finditer(text or ''))
 UNIT_IN_HEAD_RE = re.compile(r'\bU(\d+[a-z]?)\b')
-# W77/W80: a field that wraps onto following lines (indented or not) is one text. A continuation line is not blank,
+# A field that wraps onto following lines (indented or not) is one text. A continuation line is not blank,
 # not a bullet, not a heading, not `**…`, and does not start a new `Word:` field (Evidence:, Decided:, Learned: …).
 WRAPPED = r'(?:\n(?![ \t]*(?:[-*+] |\d+[.)] |\*\*|#|[A-Z][\w-]*(?:\([\w ]*\))?:(?:[ \t]|$)))[ \t]*\S.*)*'
 NEXT_RE = re.compile(r'\*\*Next:\*\*[ \t]*(.*' + WRAPPED + ')')
 
 
 def joined(raw):
-    """W80: a wrapped field's text on one line."""
+    """A wrapped field's text on one line."""
     return ' '.join(str(raw).split())
 
 
@@ -115,8 +115,8 @@ def _next_text(raw):
     return ' '.join(raw.split())[:300]
 # like BLOCKED: an ask only counts at the start of a line (after its bullet), never inside `code` prose
 ASK_RE = re.compile(r'^\s*(?:[-*]\s+)?\*\*Ask:\*\*\s*(.*)', re.M)
-RESULT_RE = re.compile(r'^Result:[ \t]*(.*' + WRAPPED + ')', re.M)  # W80: wrapped lines too
-# W44 U3: a question for the manager (another lane's files or work), never sent to the owner
+RESULT_RE = re.compile(r'^Result:[ \t]*(.*' + WRAPPED + ')', re.M)  # wrapped lines too
+# A question for the manager (another lane's files or work), never sent to the owner
 MANAGER_ASK_RE = re.compile(r'^\s*(?:[-*]\s+)?\*\*Ask\(manager\):\*\*\s*(.*)', re.M | re.I)
 
 
@@ -129,7 +129,7 @@ def read_text(path):
 
 
 def goal_base(path):
-    """W33: the goal file's `Base:` branch, or None (no line, unreadable file)."""
+    """The goal file's `Base:` branch, or None (no line, unreadable file)."""
     m = BASE_RE.search(read_text(path) or '')
     return m.group(1) if m else None
 
@@ -139,7 +139,7 @@ def _ids(s):
 
 
 def unit_id(title):
-    """`U3` / `U5a`, or `R2` for a unit the review added (W53); None when the title has no id."""
+    """`U3` / `U5a`, or `R2` for a unit the review added; None when the title has no id."""
     m = ID_RE.match(title)
     if m:
         return f'U{m.group(1)}'
@@ -186,7 +186,7 @@ def _annotate(u):
     body = _mask_code(raw)
     u['rejected'] = not u['done'] and bool(REJECTED_RE.search(body))  # open again after `nightlane reject`
     dep = BLOCK_DEP_RE.search(body)
-    live = since_accepted(u['body_lines'])  # W149: rejections the owner accepted past are history
+    live = since_accepted(u['body_lines'])  # rejections the owner accepted past are history
     u['rules_rejected'] = [line[m.start(1):].strip() for line in live
                            for m in [NL_REJECTED_RE.match(_mask_code(line))] if m]
     nl = next((line[m.start(1):].strip() for line in live
@@ -210,7 +210,7 @@ def _annotate(u):
 
 
 def _owner_question(lines):
-    """W47: the unit's own `BLOCKED(owner): <q>` marker line, whole: unbulleted lines right under it are the rest of
+    """The unit's own `BLOCKED(owner): <q>` marker line, whole: unbulleted lines right under it are the rest of
     a wrapped question. None when there is no real marker (quoted in `code`, no colon, or `answered`)."""
     for i, line in enumerate(lines):
         m = BLOCK_OWNER_RE.match(_mask_code(line))
@@ -227,7 +227,7 @@ def _owner_question(lines):
 
 def _ask_lines(body, rx=None):
     """`**Ask:**` lines outside `code`, whole line each (a line under an Ask is prose, not more of the question).
-    `rx=MANAGER_ASK_RE` → the `**Ask(manager):**` lines, the same way (W44)."""
+    `rx=MANAGER_ASK_RE` → the `**Ask(manager):**` lines, the same way."""
     out = []
     for line in body.splitlines():
         m = (rx or ASK_RE).match(_mask_code(line))
@@ -290,7 +290,7 @@ def _summarise(units):
         'unverified': [u['id'] for u in units if u['unverified']],
         'owner_questions': [{'id': u['id'], 'question': u['blocked']['question'], 'since': u['blocked']['since']}
                             for u in open_ if u['blocked'] and u['blocked']['kind'] == 'owner'],
-        # W52 U3: units nightlane's checks rejected twice — a morning item, never an owner question
+        # Units nightlane's checks rejected twice — a morning item, never an owner question
         'rules_blocked': [{'id': u['id'], 'reason': u['blocked']['reason'], 'rejections': u['rules_rejected']}
                           for u in open_ if u['blocked'] and u['blocked']['kind'] == 'nightlane'],
     }
@@ -329,7 +329,7 @@ def parse_progress_text(text):
             break
     out = {'entries': entries, 'next': nxt, 'asks': entries[-1]['asks'] if entries else [],
            'manager_asks': entries[-1]['manager_asks'] if entries else [], 'next_repeats': repeats}
-    out['asks'], out['ask_info'] = ask_history(entries)  # W44 U4: one entry per question, with how often it was asked
+    out['asks'], out['ask_info'] = ask_history(entries)  # one entry per question, with how often it was asked
     return out
 
 
@@ -338,8 +338,8 @@ def parse_progress(path):
     return None if text is None else parse_progress_text(text)
 
 
-# ---------------------------------------------------------------- W44 U3: questions for the manager
-# A goal's HARD RULES name the files and lanes this lane must leave alone ("Lanes run in parallel: `wave6-x`
+# ---------------------------------------------------------------- Questions for the manager
+# A goal's HARD RULES name the files and lanes this lane must leave alone ("Lanes run in parallel: `fix-x`
 # (supervisor.py, …)"). A question about them, or about another lane's work, is for the manager, not the owner.
 RULES_HEAD_RE = re.compile(r'^#{1,3}\s*HARD RULES\b.*$', re.I | re.M)
 TOP_HEAD_RE = re.compile(r'^#{1,3}\s', re.M)
@@ -406,7 +406,7 @@ def split_for_manager(questions, g, p, goal_path):
     return owner, manager
 
 
-# ---------------------------------------------------------------- W44 U4: an open question is asked once
+# ---------------------------------------------------------------- An open question is asked once
 # Lanes copy an open **Ask:** into every later block, often reworded ("(still open from cycle 1) …"). The same question
 # = the same text once normalised, the same first 60 characters, or mostly the same words.
 STILL_OPEN_RE = re.compile(r'^\s*\((?:still\s+open|open|again|repeat(?:ed)?|unchanged)\b[^)]*\)\s*:?\s*', re.I)

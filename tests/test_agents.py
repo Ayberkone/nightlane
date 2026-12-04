@@ -1,4 +1,4 @@
-"""v3 U16: agent adapters. Claude Code stays the default (its argv is unchanged); Codex CLI runs a headless lane via
+"""Agent adapters. Claude Code stays the default (its argv is unchanged); Codex CLI runs a headless lane via
 `codex exec --json`, driven here by a fake `codex` that speaks the documented JSONL events in a temp git repo."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
@@ -175,7 +175,7 @@ class Adapters(unittest.TestCase):
 
     def test_run_passes_agent_to_headless_and_refuses_it_for_tabs(self):
         out = io.StringIO()
-        import shutil, tempfile  # fix-first-run U3: the raw template is refused now; a filled-in goal
+        import shutil, tempfile  # the raw template is refused now; a filled-in goal
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         goal = os.path.join(d, 'NIGHTLANE-x.md')

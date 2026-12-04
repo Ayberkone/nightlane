@@ -1,4 +1,4 @@
-"""W107 lessons across nights. When a lane finishes or lands, the `Learned:` lines of its progress file are merged
+"""Lessons across nights. When a lane finishes or lands, the `Learned:` lines of its progress file are merged
 into `.nightlane/LESSONS.md` in the repo's main checkout (shared by every worktree): deduped, newest first, at most
 MAX lines. The file is kept out of git with a line in the repo's `info/exclude`, unless the user tracks it. Every
 cycle prompt of a later lane tells the agent to read it first."""

@@ -11,7 +11,7 @@
       "name": "nightlane",
       "source": "./plugins/nightlane",
       "description": "Run coding agents unattended overnight and keep only the progress git can prove: lane hooks plus /nightlane:start, status, report and verify. Needs the nightlane CLI (pipx install).",
-      "version": "3.2.1-dev0",
+      "version": "3.3.0",
       "license": "MIT",
       "keywords": [
         "autonomous",

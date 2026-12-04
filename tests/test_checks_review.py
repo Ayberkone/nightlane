@@ -1,4 +1,4 @@
-"""W134 review: a picked test module that holds no tests is dropped from the pick. Narrowed to only such modules,
+"""A picked test module that holds no tests is dropped from the pick. Narrowed to only such modules,
 unittest exits 5 ("NO TESTS RAN") and pytest 5 ("no tests collected"), which the gate would read as a red run and
 reject a lane whose baseline is green. When nothing with tests is left, the pick is 'none'."""
 import os, subprocess, sys, tempfile, unittest

@@ -1,4 +1,4 @@
-"""v3 U17: the herdr plugin (integrations/herdr) — manifest shape, the launcher's goal picking and argv, and a
+"""The herdr plugin (integrations/herdr) — manifest shape, the launcher's goal picking and argv, and a
 real link + action + pane run against an isolated throwaway herdr server."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane

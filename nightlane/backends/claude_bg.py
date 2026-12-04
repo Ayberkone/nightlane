@@ -1,4 +1,4 @@
-"""claude-bg backend (fix-claude-bg U2, experimental): a lane's cycles run as Claude Code background sessions.
+"""claude-bg backend (experimental): a lane's cycles run as Claude Code background sessions.
 
 Claude Code 2.1.x starts a session in the background with `claude --bg … -- "<prompt>"` and prints
 `backgrounded · <short id> · <name>`; `claude agents --json --all [--cwd P]` lists sessions without a terminal;
@@ -13,7 +13,7 @@ The lane's "tab" is the session's short id. Mapping onto the Backend protocol:
     close_tab(id)                         → `claude stop <id>`
     send_text / paste / send_key          → always False: this backend never types
 The finer state ('working' | 'waiting' | 'done' | 'failed' | 'stopped' | 'gone') is `session_state(id)`; the driver
-(U3) uses it with `limit_in(logs)` and `marker(logs)`.
+uses it with `limit_in(logs)` and `marker(logs)`.
 
 Every bg session gets its settings through `--settings` JSON, because the session is spawned by Claude Code's own
 supervisor and does not inherit our environment: `env` (NIGHTLANE_LANE / NIGHTLANE_HEADLESS so the hooks find the
@@ -174,7 +174,7 @@ END_MARKER_RE = re.compile(r'^[\s>*`•⏺]*NIGHTLANE:\s*(CONTINUE|DONE)[\s`*.]*
 
 
 def end_marker(text):
-    """U3: the last marker that stands on a line of its own → 'CONTINUE' | 'DONE' | None. `claude logs` is terminal
+    """The last marker that stands on a line of its own → 'CONTINUE' | 'DONE' | None. `claude logs` is terminal
     output that may still show the prompt, whose `… NIGHTLANE: CONTINUE … or NIGHTLANE: DONE …` is mid-sentence."""
     found = END_MARKER_RE.findall(ANSI_RE.sub('', text or ''))
     return found[-1] if found else None
@@ -243,7 +243,7 @@ class ClaudeBgBackend(Backend):
         return None if st is None else st != 'gone'
 
     def agent_state(self, target):
-        """W116: a live session (working / waiting / done) → 'agent'; stopped, failed or not listed → 'gone'. Never
+        """A live session (working / waiting / done) → 'agent'; stopped, failed or not listed → 'gone'. Never
         'shell': there is no terminal to fall back to."""
         st = self.state(target)
         return None if st is None else ('agent' if st in ('working', 'waiting', 'done') else 'gone')
@@ -267,7 +267,7 @@ class ClaudeBgBackend(Backend):
 
 
 def run_refusal(a, cwd, out, dry=False):
-    """U3: why `nightlane run --backend claude-bg` cannot start here (a line to print), or None. A checkout nightlane
+    """Why `nightlane run --backend claude-bg` cannot start here (a line to print), or None. A checkout nightlane
     made (--worktree) is trusted in Claude Code first: `claude --bg` refuses an untrusted folder outright."""
     if (getattr(a, 'agent', None) or 'claude') != 'claude' or getattr(a, 'agent_cmd', None):
         return '--backend claude-bg runs Claude Code itself: drop --agent / --agent-cmd (or use --backend headless)'

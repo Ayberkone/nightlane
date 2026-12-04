@@ -1,6 +1,6 @@
-"""`nightlane ask` (W126): a lane's question for the owner, kept as data instead of prose in scrollback.
+"""`nightlane ask`: a lane's question for the owner, kept as data instead of prose in scrollback.
 
-On 2 Dec the owner had nine panes open and two real questions buried in them. A question asked this way lands in the
+With nine panes open, it is easy to have two real questions buried in them. A question asked this way lands in the
 lane's state, where the page (`nightlane inbox`) and the hand-off show it with its options:
 
     nightlane ask "<question>" --option "<a>" --option "<b>" [--recommend N] [--lane L]
@@ -115,11 +115,11 @@ def _count_ids():
         return ''
 
 
-NOTIFY_GAP = 300  # U6: at most one "new question" message per lane per 5 minutes
+NOTIFY_GAP = 300  # at most one "new question" message per lane per 5 minutes
 
 
 def notify_new(lane, st, qid, question, at=None):
-    """U6: one message with the page's link for a new question, through the configured notifiers (core.notify:
+    """One message with the page's link for a new question, through the configured notifiers (core.notify:
     NIGHTLANE_NO_NOTIFY and [notify] apply). A lane that asks again within NOTIFY_GAP s is not sent again (its
     question is on the page anyway). Returns True when sent. Never raises."""
     try:
@@ -192,7 +192,7 @@ def cli(argv, at=None):
     except ValueError as e:
         print(f'nightlane ask: {e}', file=sys.stderr)
         return 2
-    if _count_ids() != n0:  # U6: a new question (not the same one asked again) → one message with the page's link
+    if _count_ids() != n0:  # a new question (not the same one asked again) → one message with the page's link
         lane = a.lane or ap.surface()
         notify_new(lane, ap.load(lane), qid, a.question, at)
     print(f"{qid}  {t('ask.recorded')}")
@@ -200,7 +200,7 @@ def cli(argv, at=None):
 
 
 
-# ---------------------------------------------------------------- U2 (W127): nightlane answer
+# ---------------------------------------------------------------- nightlane answer
 ANSWER_USAGE = ('usage: nightlane answer <id> "<text>"   or   nightlane answer <id> <option number>\n'
                 '  answers a lane\'s question and gets it to the agent: an idle agent has it typed, a busy one gets it\n'
                 '  with its next cycle, a finished lane has it written into its progress file and is resumed.\n'
@@ -436,7 +436,7 @@ def answer_cli(argv, at=None):
 
 
 
-# ---------------------------------------------------------------- U3 (W128): nightlane suggest
+# ---------------------------------------------------------------- nightlane suggest
 SUGGEST_USAGE = ('usage: nightlane suggest "<text>" [--cmd "<nightlane command>"] [--project P]\n'
                  '       nightlane suggest --list [--all]\n'
                  '       nightlane suggest approve <id>   |   nightlane suggest skip <id>\n'

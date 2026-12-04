@@ -1,4 +1,4 @@
-"""W94: tile, don't stack. Every running lane of a project gets its own pane in that project's manager workspace.
+"""Tile, don't stack. Every running lane of a project gets its own pane in that project's manager workspace.
 
 Where a lane opens (`cmux_layout = "tile"`, the default):
   1. the workspace of the registered manager tab of the lane's project (the project is the main checkout of the
@@ -71,7 +71,7 @@ def managers(start=None):
         h = q.get('handoff')
         if isinstance(h, str) and h:
             out.append((s, cmux_group.project_of(os.path.dirname(h))))
-        elif isinstance(q.get('manager_project'), str) and q['manager_project']:  # U10: adopted by `run`
+        elif isinstance(q.get('manager_project'), str) and q['manager_project']:  # adopted by `run`
             out.append((s, q['manager_project']))
         elif s == start:
             out.append((s, cmux_group.project_of(_here_cwd())))
@@ -245,12 +245,12 @@ def _open(b, start, cwd, command, name):
         d['lanes'][i] = rec
     cmux_split.save(d)
     t = lane_title(rec)
-    if t:  # W103: the tile says what it is from the start (Claude retitles it; the supervisor tick puts it back)
+    if t:  # the tile says what it is from the start (Claude retitles it; the supervisor tick puts it back)
         b.run('rename-tab', '--workspace', ws['ref'], '--surface', surf, '--', t)
     return surf
 
 
-# ---- W102: the progress bar. cmux has one bar per workspace, so the manager workspace's bar shows the COMBINED units
+# ---- The progress bar. cmux has one bar per workspace, so the manager workspace's bar shows the COMBINED units
 # of its tiled lanes; each tiled lane's own pill carries a text bar instead.
 BAR_CELLS = 5
 
@@ -319,7 +319,7 @@ def note_units(target, units):
     return done / total, label
 
 
-# ---- W103: a tiled lane's tab title starts with its short name and units (`mailtester-4 · 5/8`), so every tile says
+# ---- A tiled lane's tab title starts with its short name and units (`mailtester-4 · 5/8`), so every tile says
 # what it is even after Claude retitles the tab after its topic. The supervisor tick puts it back (lane tabs only).
 def lane_name(rec):
     """The lane's short name (the tab name `run` gave it, kept in the pill key), or None."""
@@ -342,7 +342,7 @@ def lane_title(rec):
 
 
 def final_title(b, target, done, total):
-    """W143: a finished tiled lane's tab is renamed once to `name · d/t done` (`name · done` without units).
+    """A finished tiled lane's tab is renamed once to `name · d/t done` (`name · done` without units).
     keep_titles stops at the finish, so the title used to keep the last running count (3 Dec: "7/8" on a lane that
     ended 8/8). → True when renamed. Tabs nightlane did not tile are never touched."""
     rec = cmux_split.lane(target)
@@ -399,11 +399,11 @@ def keep_titles(b, tree=None):
     return done
 
 
-# ---- W98: self-heal. On a supervisor tick (and `nightlane tabs tile`), lanes stacked as tabs while a pane slot is free
+# ---- Self-heal. On a supervisor tick (and `nightlane tabs tile`), lanes stacked as tabs while a pane slot is free
 # are split off into their own pane (`split-off`: the surface id is kept, so the typer still reaches the lane), and a
 # lane sitting in ANOTHER project's manager workspace moves to its own project's (`move-surface`), or to a workspace
 # of its own when its project has no manager. Only lane surfaces from cmux_split.json are ever moved, and splitting off
-# / adopting happens only in workspaces nightlane owns (fix-tidy U5, `owned_workspaces`).
+# / adopting happens only in workspaces nightlane owns (`owned_workspaces`).
 def layout_sig(tree):
     """What heal looks at, as one string: workspace → panes → surfaces (titles left out). Same string → nothing to do."""
     out = []
@@ -448,7 +448,7 @@ def _running_lanes(d, tree):
 
 
 def owned_workspaces(tree, d):
-    """fix-tidy U5 (W131 Q2): refs and ids of the workspaces nightlane owns — W98 heals lanes only there:
+    """Refs and ids of the workspaces nightlane owns — self-heal moves lanes only there:
     one holding a registered manager tab (any project), or one nightlane opened for a lane (a lane moved to a
     workspace of its own, or the workspace a `nightlane run` lane state records when that lane was not tiled into
     someone's workspace). A helper chat or other owner workspace a lane was tiled into is never one."""
@@ -485,10 +485,10 @@ def _mark(d, rec, **kw):
 
 
 def heal(b, tree=None, cap=None, retry=False, dry_run=False):
-    """Fix lanes that are not where W94 puts them → [{'name', 'surface', 'kind': 'pane'|'project'|'own', 'ok'}].
+    """Fix lanes that are not where the tile layout puts them → [{'name', 'surface', 'kind': 'pane'|'project'|'own', 'ok'}].
     A move cmux refused is not tried again on later ticks (`retry=True`, from `nightlane tabs tile`, tries again).
     dry_run: the same list (every move ok), but nothing is moved and no record is changed.
-    After the moves, a running lane left alone in a pane next to others counts as tiled (U11): its record becomes
+    After the moves, a running lane left alone in a pane next to others counts as tiled: its record becomes
     layout 'tile', so it gets its `name · d/t` title and joins its workspace's combined bar."""
     if cmux_split.layout() != 'tile':
         return []
@@ -557,7 +557,7 @@ def heal(b, tree=None, cap=None, retry=False, dry_run=False):
             ids |= set(rec.get('ids') or ())
     owned = owned_workspaces(tree, d)
     for ws in _workspaces(tree):
-        if not _ours(ws, owned):  # U5: never re-tile a helper chat or other owner workspace
+        if not _ours(ws, owned):  # never re-tile a helper chat or other owner workspace
             continue
         panes = [p for p in ws['panes'] if isinstance(p, dict)]
         mine = [(rec, p, x) for rec, w, p, x in lanes if w is ws and rec.get('layout') != 'own']
@@ -584,7 +584,7 @@ def heal(b, tree=None, cap=None, retry=False, dry_run=False):
             done(rec, x, 'pane', ok)
     if dry_run:
         return moves
-    # 3. U11: a lane that ends up alone in a pane (the one left in an old stack pane) is a tile too
+    # 3. A lane that ends up alone in a pane (the one left in an old stack pane) is a tile too
     if moves:
         tree = cmux_split._tree(b) or {}
     adopted = _adopt_lone(d, tree)

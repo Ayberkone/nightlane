@@ -1,4 +1,4 @@
-"""Notifiers: Telegram, ntfy, a generic webhook (Slack/Discord-compatible JSON) and desktop notifications (v3 U18).
+"""Notifiers: Telegram, ntfy, a generic webhook (Slack/Discord-compatible JSON) and desktop notifications.
 
 One `[notify]` section in `~/.nightlane/config.toml` (or the matching NIGHTLANE_NOTIFY_* env vars):
 
@@ -193,7 +193,7 @@ def _spawn_http(chs, text):
 
 
 def _cmux(lane):
-    """W46: post on the lane's own cmux tab → a result row, or None when `lane` is None."""
+    """Post on the lane's own cmux tab → a result row, or None when `lane` is None."""
     if not lane:
         return None
     try:

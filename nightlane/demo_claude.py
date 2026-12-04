@@ -1,4 +1,4 @@
-"""fix-claude-bg U4: a fake `claude` CLI for `nightlane demo --backend claude-bg` — no model, no API key, no network.
+"""A fake `claude` CLI for `nightlane demo --backend claude-bg` — no model, no API key, no network.
 
 It speaks just enough of Claude Code's background sessions for the claude-bg runner:
 

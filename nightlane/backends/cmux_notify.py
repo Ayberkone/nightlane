@@ -1,4 +1,4 @@
-"""W46: cmux notifications on a lane's own tab (`cmux notify --surface …`), kept apart from backends/cmux.py.
+"""cmux notifications on a lane's own tab (`cmux notify --surface …`), kept apart from backends/cmux.py.
 
 What cmux build 113 does (checked 30 Nov 2026, see docs/reference/backends.md):
 - `cmux notify --surface S --title T [--subtitle U] --body B [--reply] [--desktop false] --json` prints
@@ -73,7 +73,7 @@ def probe(run, surface=None):
     return True, parse_list(r.stdout, surface)
 
 
-# --- W46 U2: a lane's owner messages on its own tab -------------------------------------------------------------------
+# --- A lane's owner messages on its own tab -------------------------------------------------------------------
 
 OFF = ('off', 'false', 'no', '0')
 SENT_FILE = 'cmux-notified.json'
@@ -102,7 +102,7 @@ def project(goal):
 
 
 def short_name(goal):
-    """`NIGHTLANE-wave6-notify.md` → `wave6-notify`."""
+    """`NIGHTLANE-fix-notify.md` → `fix-notify`."""
     name = os.path.basename(str(goal or ''))
     name = name[:-3] if name.endswith('.md') else name
     return name[len('NIGHTLANE-'):] if name.startswith('NIGHTLANE-') and len(name) > len('NIGHTLANE-') else name
@@ -186,7 +186,7 @@ def post(msg, desktop=True, run=None):
 
 
 def questions(goal):
-    """Every open owner question of `goal`, whole (W34: never cut), joined by ' · '; '' when there is none."""
+    """Every open owner question of `goal`, whole (never cut), joined by ' · '; '' when there is none."""
     try:
         from nightlane import goalfile
         g = goalfile.parse_goal(goal) if goal else None

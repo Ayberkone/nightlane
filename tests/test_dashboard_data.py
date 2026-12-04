@@ -166,7 +166,7 @@ class Attention(Fixture):
         items = self.build()['attention']
         kinds = [i['kind'] for i in items]
         # severity first; inside severity 1 oldest first: owner question (since 27 Nov) → quarantined (70 s) → ask (now)
-        # W1: an unproven tick needs the owner (severity 2), ahead of a limit that waits by itself
+        # An unproven tick needs the owner (severity 2), ahead of a limit that waits by itself
         self.assertEqual(kinds, ['needs_input', 'blocked', 'owner_question', 'quarantined', 'owner_question',
                                  'unverified', 'stalled', 'limit'])
         self.assertEqual([i['severity'] for i in items], sorted(i['severity'] for i in items))
@@ -182,7 +182,7 @@ class Attention(Fixture):
         self.assertTrue(any('which key?' in m for m in msgs) and any('prod or staging?' in m for m in msgs))
         unv = next(i for i in items if i['kind'] == 'unverified')
         self.assertIn('U2', unv['message']); self.assertIn('nightlane verify ', unv['command'])
-        self.assertIn('nightlane reject ', unv['then']); self.assertTrue(unv['then'].endswith(' U2'))  # W11
+        self.assertIn('nightlane reject ', unv['then']); self.assertTrue(unv['then'].endswith(' U2'))
         self.assertEqual(len({i['key'] for i in items}), len(items))  # stable unique keys for DOM patching
 
     def test_oldest_first_within_a_severity(self):
@@ -244,7 +244,7 @@ class Output(Fixture):
         self.assertEqual(sorted(f for f in os.listdir(out)), ['status.js', 'status.json'])  # no tmp left
 
     def test_write_finds_dashboard_page_when_loaded_by_path_alone(self):
-        # v3 U1: write() imported its sibling by bare name, so the views line silently vanished unless another test
+        # write() imported its sibling by bare name, so the views line silently vanished unless another test
         # had already put scripts/ on sys.path — the suite passed, the test alone failed (order-dependent)
         self.lane('X')
         out = tempfile.mkdtemp()

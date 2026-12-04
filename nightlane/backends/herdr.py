@@ -1,9 +1,9 @@
-"""herdr backend (v3 U7h): the agent runs in a herdr pane; nightlane talks to herdr's socket API directly.
+"""herdr backend: the agent runs in a herdr pane; nightlane talks to herdr's socket API directly.
 
 Protocol (checked against `herdr api schema --json`, herdr 0.9.5 / protocol 22): one NDJSON request per connection,
 `{"id", "method", "params"}` → `{"id", "result": {"type", ...}}` or `{"id", "error": {"code", "message"}}`.
 Methods used: `pane.get`, `pane.read`, `pane.send_text`, `pane.send_keys`, `agent.prompt`, `agent.wait`,
-`tab.create`, `pane.report_metadata`, and (v3 U31, `watch`) `events.subscribe` for `pane.agent_status_changed`,
+`tab.create`, `pane.report_metadata`, and (`watch`) `events.subscribe` for `pane.agent_status_changed`,
 the one call that keeps its connection open: herdr streams events on it. Nothing else is assumed.
 
 Targets are herdr pane ids (`w1:p1`, what `$HERDR_PANE_ID` holds). The server: `socket` (a path), else
@@ -19,7 +19,7 @@ caller can block until an agent settles or asks for input instead of polling.
 Mirrors cmux/tmux: typing refuses while the owner's draft sits in the prompt, and also while herdr reports `blocked`
 (an approval dialog is up: typed text would answer it). The pill: `pane.report_metadata` with source `nightlane`
 sets the pane title and an `nightlane` token. `log_line` has nowhere to go → False. Nothing raises.
-W29: like cmux/tmux (W25), every request sets `self.down` to why herdr's socket did not answer (None = it answered),
+like cmux/tmux, every request sets `self.down` to why herdr's socket did not answer (None = it answered),
 so `type` exits 3 and the lane waits for herdr instead of calling it a draft/dialog and spending stall retries.
 """
 import json
@@ -70,7 +70,7 @@ def socket_from_env(env=None):
 
 
 def _down(err):
-    """W29: why herdr's socket did not answer (like backends.down_reason for cmux/tmux), or None when it may just be
+    """Why herdr's socket did not answer (like backends.down_reason for cmux/tmux), or None when it may just be
     slow (a timeout) or the request itself was bad."""
     if isinstance(err, FileNotFoundError):
         return 'its socket is gone'
@@ -121,7 +121,7 @@ class HerdrBackend(Backend):
             finally:
                 s.close()
         except (OSError, ValueError) as e:
-            self.down = _down(e)  # W29/W25: a dead herdr is named, never taken for a draft or a dialog
+            self.down = _down(e)  # a dead herdr is named, never taken for a draft or a dialog
             raise HerdrError('unreachable', self.down or str(e))
         self.down = None  # any reply, even an error or garbage, means herdr answers
         try:
@@ -198,7 +198,7 @@ class HerdrBackend(Backend):
 
     def watch(self, panes, until=('blocked', 'idle', 'done'), timeout=60.0, stop=None, step=1.0,
               clock=time.monotonic):
-        """v3 U31: one `events.subscribe` connection for `pane.agent_status_changed` on `panes`; block until one of
+        """One `events.subscribe` connection for `pane.agent_status_changed` on `panes`; block until one of
         them reports a status in `until` → (pane_id, status). None on timeout, when `stop()` turns true (checked
         every `step` s), or when the server is unreachable / refuses (the caller then just sleeps). Never raises.
         Unlike every other call this connection stays open: herdr streams one NDJSON event per line on it."""

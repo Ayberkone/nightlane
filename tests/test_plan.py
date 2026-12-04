@@ -1,4 +1,4 @@
-"""v3 U23: `nightlane plan` — idea/issue → goal file, the deterministic template, --agent with validation."""
+"""`nightlane plan` — idea/issue → goal file, the deterministic template, --agent with validation."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, shlex, stat, subprocess, sys, tempfile, textwrap, unittest
@@ -60,7 +60,7 @@ class Template(unittest.TestCase):
         titles = [u['title'] for u in g['units']]
         self.assertEqual(len(titles), 3)  # 2 open tasks + final check; the ticked task and the quoted body are not units
         self.assertIn('add the flag', titles[0])
-        # W20: unrelated task-list items are not chained; both may run in parallel, the final check waits for both
+        # Unrelated task-list items are not chained; both may run in parallel, the final check waits for both
         self.assertEqual(g['units'][1]['after'], [])
         self.assertIn('- [ ] U1 [P] add the flag', text)
         self.assertEqual(g['units'][2]['after'], ['U1', 'U2'])
@@ -189,7 +189,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(rc, 0)
         goal = os.path.join(self.repo, '.claude/plans/active/NIGHTLANE-json-flag-export.md')
         self.assertEqual(plan.validate(read(goal)), [])
-        self.assertIn('on branch `nightlane/json-flag-export`', read(goal))  # fix-first-run U1: main is protected
+        self.assertIn('on branch `nightlane/json-flag-export`', read(goal))  # main is protected
         self.assertIn('python3 -m unittest discover -s tests', read(goal))
         self.assertTrue(os.path.exists(goal[:-3] + '-PROGRESS.md'))
         self.assertIn('4 units, template; ready now: U1', out)

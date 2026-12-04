@@ -94,7 +94,7 @@ class Nightlane(unittest.TestCase):
         self.start()
         out = self.run_('hook-prompt', stdin=json.dumps({'prompt': 'NIGHTLANE RESUME cycle 2/12 — goal'})).stdout
         self.assertIn('NIGHTLANE RULES', out)
-        self.assertIn('never end the cycle just to check it again', out)  # W10 c18–20 polled a chain 3 cycles in 3 min
+        self.assertIn('never end the cycle just to check it again', out)  # a lane once polled a chain 3 cycles in 3 min
 
     def test_progress_not_written_blocks_stop_once(self):
         self.start()
@@ -309,7 +309,7 @@ class SpawnScript(unittest.TestCase):
         """U40: wait until every detached spawn script of this lane has exited (its argv names the goal in self.tmp),
         instead of a fixed sleep: the observation window ends when nothing can type any more."""
         def none_left():
-            ps = subprocess.run(['ps', '-A', '-o', 'command='], capture_output=True, text=True).stdout
+            ps = subprocess.run(['ps', '-ww', '-A', '-o', 'command='], capture_output=True, text=True).stdout  # -ww: COLUMNS
             return not any(self.tmp in line and line.lstrip().startswith(('sh ', '/bin/sh ')) for line in ps.splitlines())
         return self.wait_for(none_left, secs)
 

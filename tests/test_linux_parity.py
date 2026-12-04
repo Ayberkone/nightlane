@@ -1,4 +1,4 @@
-"""v3 U20: Linux parity — `supervisor install-systemd` (the launchd twin), `systemd-inhibit` in place of
+"""Linux parity — `supervisor install-systemd` (the launchd twin), `systemd-inhibit` in place of
 `caffeinate`, and the supervisor's watchdog that restarts a live headless lane whose runner process died."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
@@ -147,7 +147,7 @@ class Watchdog(WatchdogBase):
     def test_respawn_argv_carries_the_lane_flags(self):
         st = self.lane(model='sonnet', permission_mode='acceptEdits', agent='codex', allow_push=True)
         argv = headless.respawn_argv(st)
-        from nightlane import SAFE_PATH  # W61: `-P` on 3.11+
+        from nightlane import SAFE_PATH  # `-P` on 3.11+
         n = len(SAFE_PATH)
         self.assertEqual(argv[1:5 + n], SAFE_PATH + ['-m', 'nightlane', 'headless', self.goal])
         for pair in (['--max-cycles', '7'], ['--max-agents', '2'], ['--cwd', self.repo], ['--model', 'sonnet'],

@@ -1,6 +1,6 @@
-"""v3 U10: `nightlane demo` — a whole night with no API key.
+"""`nightlane demo` — a whole night with no API key.
 
-fix-demo-night U2: by default a night of three lanes (docs/launch/demo-story.md): a toy repo `tinyshop` and three real
+By default a night of three lanes: a toy repo `tinyshop` and three real
 headless lanes run at once, each in its own worktree and branch off `main` (`nightlane/<lane>`), driven by the fake
 agent's night scripts (`demo_agent.NIGHT`). `--lanes 1` is the single-lane demo below.
 
@@ -132,7 +132,7 @@ def write(path, text):
 
 
 def setup_night(root):
-    """fix-demo-night U2: the toy repo `tinyshop` on `main`, and one worktree + branch + committed goal file per lane.
+    """The toy repo `tinyshop` on `main`, and one worktree + branch + committed goal file per lane.
     Returns (repo, [(lane, worktree, goal)])."""
     repo = os.path.join(root, 'tinyshop')
     os.makedirs(repo)
@@ -190,12 +190,12 @@ def short_name(path, home=None):
     return os.path.basename(path) or path
 
 
-COMMAND_LINE = re.compile(r'\s*cd |.*\bgit -C |.*\bnightlane [a-z]+ /')  # U7: `nightlane reject /…` too
+COMMAND_LINE = re.compile(r'\s*cd |.*\bgit -C |.*\bnightlane [a-z]+ /')  # `nightlane reject /…` too
 
 
 def shorten(text, root, home=None, real=None):
     """`text` with every mention of the demo folder (its path, or its real path) replaced by `short_name`.
-    W81: a copy-pastable command line (`cd …`, `git -C …`) keeps the full path unless the short name is a runnable
+    A copy-pastable command line (`cd …`, `git -C …`) keeps the full path unless the short name is a runnable
     `~/…`: a bare temp-folder name works from nowhere the user is."""
     name = short_name(root, home)
     real = real if real is not None else os.path.realpath(root)
@@ -215,7 +215,7 @@ def step(out, text):
 
 
 def dashboard_copy(page):
-    """U7: the dashboard folder copied to one fixed temp folder (replaced each run), so the page the browser opens
+    """The dashboard folder copied to one fixed temp folder (replaced each run), so the page the browser opens
     outlives the demo folder that is removed on exit."""
     dst = os.path.join(tempfile.gettempdir(), 'nightlane-demo-dashboard')
     shutil.rmtree(dst, True)
@@ -224,7 +224,7 @@ def dashboard_copy(page):
 
 
 def fake_claude(root, env):
-    """fix-claude-bg U4: a `claude` script in <root>/bin that runs nightlane.demo_claude (background sessions played
+    """A `claude` script in <root>/bin that runs nightlane.demo_claude (background sessions played
     by the fake agent); NIGHTLANE_CLAUDE_BIN points at it, so the real Claude Code is never called."""
     path = os.path.join(root, 'bin', 'claude')
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -237,7 +237,7 @@ def fake_claude(root, env):
 
 def run(root, out=None, pace=1.0, open_dash=False, keep=True, backend='headless', lanes=1):
     """keep=False: the caller removes root afterwards, so the closing lines say so instead of pointing into it.
-    lanes=3: the night of three lanes (fix-demo-night U2); 1: the single-lane demo."""
+    lanes=3: the night of three lanes; 1: the single-lane demo."""
     out = out or sys.stdout
     os.makedirs(root, exist_ok=True)
     env = demo_env(root, pace)
@@ -283,7 +283,7 @@ def story_line(line):
 
 
 def run_night(root, out, env, bg, open_dash, keep):
-    """fix-demo-night U2: three headless lanes at once on tinyshop, each line of their output prefixed with its lane."""
+    """Three headless lanes at once on tinyshop, each line of their output prefixed with its lane."""
     repo, lanes = setup_night(root)
     t0 = time.time()
     short = lambda text: shorten(text, root)  # noqa: E731
@@ -334,10 +334,10 @@ def run_night(root, out, env, bg, open_dash, keep):
 
 def morning(root, repo, env, out, open_dash, keep, t0, story, try_cmd, status=False):
     """The report, the dashboard and the closing lines. Returns the report's exit code.
-    status=True (the night): `nightlane status` after the report, every lane in one table (fix-demo-night U4)."""
+    status=True (the night): `nightlane status` after the report, every lane in one table."""
     short = lambda text: shorten(text, root)  # noqa: E731
     step(out, 'The morning report (VERIFIED by git vs CLAIMED by the agent)')
-    # U7: run from `/`, so the report's commands name absolute paths (they work from any folder)
+    # Run from `/`, so the report's commands name absolute paths (they work from any folder)
     rep = subprocess.run(PY + ['report', '--since', '1h'], cwd=os.sep, env=env, capture_output=True, text=True,
                          timeout=60)
     print(short(rep.stdout.rstrip() or rep.stderr.rstrip()), file=out)
@@ -354,7 +354,7 @@ def morning(root, repo, env, out, open_dash, keep, t0, story, try_cmd, status=Fa
             webbrowser.open('file://' + opened)
         except Exception:
             opened = None
-    # U10: never name a page inside the folder that is removed on exit
+    # Never name a page inside the folder that is removed on exit
     if not page:
         where = 'not written: ' + dash.stderr.strip()[-200:]
     elif keep or opened:
@@ -362,7 +362,7 @@ def morning(root, repo, env, out, open_dash, keep, t0, story, try_cmd, status=Fa
     else:
         where = 'written, and removed with the demo folder (nightlane demo --keep keeps it)'
     step(out, f'Dashboard (offline HTML): {where}')
-    # W78: the lines above use short paths; these are the full, copy-pastable ones
+    # The lines above use short paths; these are the full, copy-pastable ones
     closing = [f'\nDone in {time.time() - t0:.0f} s. {story}']
     if keep:
         closing += [f'Files are in: {root}', f'  try it:     {try_cmd}']
@@ -392,7 +392,7 @@ def cli(argv, out=None):
                     help='do not open the dashboard in the browser (it opens only when run from a terminal)')
     ap.add_argument('--fast', action='store_true', help='no pauses between the fake agent\'s steps')
     ap.add_argument('--keep', action='store_true', help='keep the temp folder (repo, state, dashboard) to look around')
-    ap.add_argument('--clean', action='store_true', help=argparse.SUPPRESS)  # U7: removing is the default now
+    ap.add_argument('--clean', action='store_true', help=argparse.SUPPRESS)  # removing is the default now
     ap.add_argument('--backend', choices=('headless', 'claude-bg'), default='headless',
                     help='claude-bg (experimental): each cycle is a background session of a fake `claude`')
     ap.add_argument('--lanes', type=int, choices=(1, 3), default=3,
@@ -405,7 +405,7 @@ def cli(argv, out=None):
     if not shutil.which('git'):
         print('nightlane demo: needs git on PATH', file=sys.stderr)
         return 2
-    if a.dir:  # bug-bash U1: a --dir that cannot be made is one line, not a traceback
+    if a.dir:  # a --dir that cannot be made is one line, not a traceback
         try:
             os.makedirs(a.dir, exist_ok=True)
         except OSError as e:

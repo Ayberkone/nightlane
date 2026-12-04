@@ -1,4 +1,4 @@
-"""`nightlane recover [--dry-run]` (W117): bring lanes back after the terminal app (or the Mac) crashed.
+"""`nightlane recover [--dry-run]`: bring lanes back after the terminal app (or the Mac) crashed.
 
 A crash of cmux brings every tab back as a bare shell: lane state, worktrees and tab ids survive, the agents do not.
 Per live lane (running / stalled / paused, deadline not passed, in a terminal tab):
@@ -10,7 +10,7 @@ Per live lane (running / stalled / paused, deadline not passed, in a terminal ta
              new tab id, then the same wait + resume
     None   → cannot tell what runs there: left alone
 The registered manager tab: shell → `claude --resume <manager_session>` (else `--continue`). One line per tab.
-`--chats` (W120, by hand only): the owner's other shell tabs with a cmux resume binding — listed, asked once (y/N),
+`--chats` (by hand only): the owner's other shell tabs with a cmux resume binding — listed, asked once (y/N),
 then each gets its own recorded resume command.
 
 SAFETY (section P): the relaunch line is the only thing ever typed into a shell, and only into a tab nightlane
@@ -158,7 +158,7 @@ def move_lane(old, new):
 
 def resume_lane(tab, crash_at=None):
     """The normal `nightlane resume` for lane `tab` (the same command the supervisor runs) → its output.
-    W119: `crash_at` (epoch) → a cycle the crash cut mid-way gets the crash note in its resume prompt."""
+    `crash_at` (epoch) → a cycle the crash cut mid-way gets the crash note in its resume prompt."""
     env = dict(os.environ, NIGHTLANE_LANE=tab, CMUX_SURFACE_ID=tab)
     if crash_at:
         env[ap.CRASH_ENV] = str(int(crash_at))
@@ -210,16 +210,16 @@ def run_step(step, wait=WAIT_PROMPT, clock=time.time, sleep=time.sleep, resume=r
     ws = step['st'].get('workspace')
     if not wait_prompt(b, tab, ws, wait=wait, clock=clock, sleep=sleep):
         return t('recover.no_prompt', name=n, s=wait) + cont
-    step['ok'] = True  # the agent is back (W118 counts these)
+    step['ok'] = True  # the agent is back (counts these)
     if step['status'] == 'paused':
         return t('recover.paused', name=n) + cont
-    # W119: the crash time — the supervisor knows when the terminal went down; by hand, the lane's last sign of life
+    # The crash time — the supervisor knows when the terminal went down; by hand, the lane's last sign of life
     resume(tab, step.get('crash_at') or step['st'].get('heartbeat'))
     return t('recover.resumed', name=n, cycle=step['cycle']) + cont
 
 
 def app_pid(run=subprocess.run):
-    """W118: pid of the running cmux app (`…/cmux.app/Contents/MacOS/cmux`), or None. Read-only `ps`."""
+    """Pid of the running cmux app (`…/cmux.app/Contents/MacOS/cmux`), or None. Read-only `ps`."""
     try:
         r = run(['ps', '-axo', 'pid=,comm='], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
@@ -232,7 +232,7 @@ def app_pid(run=subprocess.run):
 
 
 def boot_time(run=subprocess.run, proc='/proc/stat'):
-    """W122: when this computer last booted (epoch s), or None. macOS/BSD `sysctl -n kern.boottime`
+    """When this computer last booted (epoch s), or None. macOS/BSD `sysctl -n kern.boottime`
     (`{ sec = 1795824069, usec = 980804 } …`), Linux /proc/stat `btime`. Read-only."""
     try:
         with open(proc) as f:
@@ -269,12 +269,12 @@ def last_beat(st):
 
 
 def before_boot(boot, at=None):
-    """W122: [(tab, state)] of live tab lanes whose last heartbeat predates the boot (their agents died with it)."""
+    """[(tab, state)] of live tab lanes whose last heartbeat predates the boot (their agents died with it)."""
     return [(s, st) for s, st in live_lanes(at) if (last_beat(st) or boot) < boot]
 
 
 def tree(b):
-    """W118: every terminal surface (dicts with a tty) in the backend's tree, or None when it cannot be read
+    """Every terminal surface (dicts with a tty) in the backend's tree, or None when it cannot be read
     (or the backend has no tree: only cmux has one)."""
     if getattr(b, 'name', None) != 'cmux' or not hasattr(b, 'run'):
         return None
@@ -290,7 +290,7 @@ def tree(b):
 
 
 def tree_print(b, surfaces=None):
-    """W118: a short fingerprint of the tabs and their ttys — the tabs have settled when it stops changing."""
+    """A short fingerprint of the tabs and their ttys — the tabs have settled when it stops changing."""
     found = tree(b) if surfaces is None else surfaces
     if not found:
         return None
@@ -299,7 +299,7 @@ def tree_print(b, surfaces=None):
 
 
 def other_shells(b, skip, surfaces=None):
-    """W118: how many tabs that are not nightlane's (not in `skip`) have only a shell left — the owner's other
+    """How many tabs that are not nightlane's (not in `skip`) have only a shell left — the owner's other
     chats. Counted only; `nightlane recover --chats` is the one that may touch them."""
     found = tree(b) if surfaces is None else surfaces
     n = 0
@@ -312,7 +312,7 @@ def other_shells(b, skip, surfaces=None):
 
 
 def resume_command(b, tab):
-    """W120: the restart command cmux recorded for a tab (`cmux surface resume get --json` → resume_binding.command),
+    """The restart command cmux recorded for a tab (`cmux surface resume get --json` → resume_binding.command),
     or None (no binding, cleared, unreadable). Read-only."""
     if not hasattr(b, 'run'):
         return None
@@ -336,7 +336,7 @@ def nightlane_tabs():
 
 
 def chats(b, surfaces=None):
-    """W120: the owner's other tabs that came back as a bare shell and have a cmux resume binding →
+    """The owner's other tabs that came back as a bare shell and have a cmux resume binding →
     [{'tab', 'title', 'command'}]. Lane tabs and the manager are `recover`'s, never listed here. Reads only."""
     found = tree(b) if surfaces is None else surfaces
     skip = nightlane_tabs()
@@ -363,7 +363,7 @@ def ask_yes(question, out):
 
 
 def recover_chats(dry=False, out=None, ask=ask_yes, surfaces=None):
-    """`nightlane recover --chats` (W120): list the shell chats, ask once, on y type each tab's own recorded resume
+    """`nightlane recover --chats`: list the shell chats, ask once, on y type each tab's own recorded resume
     command. Only ever run by hand — the supervisor never calls this. → exit code."""
     out = out or sys.stdout
     b = sup.bk(None)

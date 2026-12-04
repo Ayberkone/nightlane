@@ -1,8 +1,8 @@
-"""W40 U2: short, telling lane tab names.
+"""Short, telling lane tab names.
 
 In cmux the lane tab sits under its project's group header, so the tab only needs the goal's short name:
-`NIGHTLANE-wave6-tabs.md` → "wave6-tabs". When another live lane already has that short name (the same goal file in
-two worktrees), the branch is added: "wave6-tabs (wave6-tabs-b)". Other backends have no group header and keep
+`NIGHTLANE-fix-tabs.md` → "fix-tabs". When another live lane already has that short name (the same goal file in
+two worktrees), the branch is added: "fix-tabs (fix-tabs-b)". Other backends have no group header and keep
 "nightlane <goal file name>". `--name` always wins. The cmux workspace also gets a description
 "<branch> · <goal file>".
 """
@@ -15,7 +15,7 @@ PREFIX = re.compile(r'^(?:NIGHTLANE|AUTOPILOT)[-_]', re.I)
 
 
 def short_goal(goal):
-    """'…/NIGHTLANE-wave6-tabs.md' → 'wave6-tabs'; a goal without the prefix keeps its name minus '.md'."""
+    """'…/NIGHTLANE-fix-tabs.md' → 'fix-tabs'; a goal without the prefix keeps its name minus '.md'."""
     base = os.path.basename(str(goal))
     if base.lower().endswith('.md'):
         base = base[:-3]

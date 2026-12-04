@@ -1,17 +1,17 @@
-"""`nightlane dashboard --serve` (v3 U25): the dashboard over HTTP, re-rendered on every request.
+"""`nightlane dashboard --serve`: the dashboard over HTTP, re-rendered on every request.
 
-The use case is a phone on the LAN or a Tailscale tailnet (read-only), and the owner's own Mac (fix-inbox U5, W129:
+The use case is a phone on the LAN or a Tailscale tailnet (read-only), and your own Mac (where
 answers and suggestions are sent from the page). Rules:
 - GET and HEAD everywhere. POST only on a loopback bind and only to /answer, /suggest/approve, /suggest/skip, with
   all of: the per-page write token (random per server run, in a <meta> of the page, compared in constant time) in
   `X-Nightlane-Token`, a loopback Host, an Origin equal to `http://<Host>` (no CSRF, no DNS rebinding), a JSON body
   (an HTML form cannot send one) of at most 16 KB, and the access token too when one is set. A non-loopback server
   answers every POST with 405 as before: nothing there can change a lane, and its cards say "answer on the Mac";
-- `/ping` is the health check (fix-inbox-server U1): {nightlane, pid, state_dir}, no lane reading, so it answers at
+- `/ping` is the health check: {nightlane, pid, state_dir}, no lane reading, so it answers at
   once however big the state is; on a loopback server it needs no token (only this Mac can reach it);
 - `/` (or `/index.html`) is the page, `/status.js` is what the page polls every 15 s, `/status.json` is the raw model;
   each request builds a fresh model from the state dir while that is quick; once a build takes SLOW_BUILD or longer
-  (a big state, fix-inbox-server U3) a request gets the last built model at once and one background rebuild starts
+  (a big state) a request gets the last built model at once and one background rebuild starts
   (at most one at a time, REBUILD_GAP s apart at least; an answer or approval starts the next one without the gap);
 - a token is required for any non-loopback host (`--token`, `NIGHTLANE_DASHBOARD_TOKEN`, else a random one that is
   printed once). It is accepted as `?token=` (which sets an HttpOnly SameSite=Strict cookie and redirects to the clean
@@ -35,7 +35,7 @@ WRITE_ROUTES = ('/answer', '/suggest/approve', '/suggest/skip')
 MAX_BODY = 16 * 1024
 WRITE_HEADER = 'X-Nightlane-Token'
 MODEL_ROUTES = ('/', '/index.html', '/status.js', '/status.json')
-SLOW_BUILD = 1.0   # s: a model build this slow or slower → serve the last one and rebuild in the background (U3)
+SLOW_BUILD = 1.0   # s: a model build this slow or slower → serve the last one and rebuild in the background
 REBUILD_GAP = 5.0  # s: no background rebuild starts within this long of the end of the last build
 
 
@@ -58,7 +58,7 @@ def _host_name(header):
 
 
 class ModelCache:
-    """The dashboard model of one server (fix-inbox-server U3, W138). While a build is quick, get() builds a fresh one
+    """The dashboard model of one server. While a build is quick, get() builds a fresh one
     every time (nothing goes stale). Once a build took `slow` s or longer, get() returns the last model at once and
     starts one background rebuild — never two at a time, and not within `gap` s of the end of the last build unless
     invalidate() was called (a write happened). A request never waits for a rebuild that is running, except the very
@@ -395,7 +395,7 @@ def cli(argv):
         sd = a.state_dir and os.path.expanduser(a.state_dir)
         if sd:
             core.STATE_DIR = sd  # answers and suggestions are written where the page reads
-        if is_loopback(a.host):  # W138: one loopback server per state dir; a second one does not serve
+        if is_loopback(a.host):  # one loopback server per state dir; a second one does not serve
             live = running()
             if live and live.get('pid') != os.getpid():
                 print(f"nightlane dashboard: this state dir is already served by pid {live.get('pid')} at "
@@ -406,8 +406,8 @@ def cli(argv):
         print(f'nightlane dashboard: cannot serve on {a.host}:{a.port}: {e}', file=sys.stderr)
         return 2
     port = srv.server_address[1]
-    srv.cache.warm()  # U3: the first model is built while the server starts listening
-    if is_loopback(a.host):  # U6: `nightlane inbox` and doctor find this server, and do not start a second one
+    srv.cache.warm()  # the first model is built while the server starts listening
+    if is_loopback(a.host):  # `nightlane inbox` and doctor find this server, and do not start a second one
         record(a.host, port, token)
     how = ('read-only' if not is_loopback(a.host)
            else 'answers and approvals from this Mac only')
@@ -432,7 +432,7 @@ def cli(argv):
     return 0
 
 
-# ---------------------------------------------------------------- fix-inbox U6: `nightlane inbox`
+# ---------------------------------------------------------------- `nightlane inbox`
 INBOX_USAGE = ('usage: nightlane inbox [--no-open] [--port P]\n'
                '  the page where you answer the lanes\' questions and approve the manager\'s suggestions: serves it on\n'
                '  this Mac only (127.0.0.1) in the background and opens it in the browser; already running → just opens it.\n'
@@ -485,7 +485,7 @@ PROBE_TIMEOUT = 2.0
 
 def _probe(info):
     """Does the nightlane dashboard of this state dir answer on info's port? GET /ping: no lane reading, so it answers
-    at once on any state (W138: /status.json took ~5.7 s on a big one and a 2 s probe of it missed)."""
+    at once on any state (/status.json took ~5.7 s on a big one and a 2 s probe of it missed)."""
     import http.client
     c = http.client.HTTPConnection('127.0.0.1', int(info['port']), timeout=PROBE_TIMEOUT)
     try:
@@ -530,7 +530,7 @@ def serves_here(cmd, state=None):
 
 def running(probe=None, alive=None, cmdline=None):
     """The record of a live loopback server of this state dir, or None (a stale record is ignored). A recorded pid
-    that is alive must answer /ping, or be a dashboard serving this state dir by its command line (W138: a probe that
+    that is alive must answer /ping, or be a dashboard serving this state dir by its command line (a probe that
     misses once must not start a second server)."""
     try:
         with open(server_file()) as f:
@@ -612,13 +612,13 @@ def extras(keep, procs=None):
 
 
 def servers(procs=None):
-    """U4: the pids of every `nightlane dashboard --serve` of this state dir (spawned or started by hand, any host),
+    """The pids of every `nightlane dashboard --serve` of this state dir (spawned or started by hand, any host),
     never this process."""
     return [pid for pid, cmd in (procs or _procs)() if pid != os.getpid() and serves_here(cmd)]
 
 
 def stop_extras(keep, procs=None, kill=None):
-    """W138: SIGTERM the extra servers of this state dir (each drops nothing: server.json is the kept one's).
+    """SIGTERM the extra servers of this state dir (each drops nothing: server.json is the kept one's).
     → the pids signalled."""
     import signal
     done = []
@@ -638,7 +638,7 @@ def keep_up(at=None, starter=None, alive=None, probe=None, cmdline=None, procs=N
     """The supervisor's call each tick: keep the loopback inbox server of this state dir running, so the page's
     Answer / Approve buttons send instead of copying a command (the static file hands off to it). Never waits for
     the start; a server that will not come up is tried again after KEEP_UP_RETRY s. While the recorded server lives,
-    the extra servers of this state dir that a spawn started are stopped (W138: one server per state dir). NIGHTLANE_INBOX_SERVER=0 turns
+    the extra servers of this state dir that a spawn started are stopped (one server per state dir). NIGHTLANE_INBOX_SERVER=0 turns
     it off. → the server's record, or None."""
     import time
     if os.environ.get('NIGHTLANE_INBOX_SERVER', '1') == '0':

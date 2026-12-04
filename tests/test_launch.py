@@ -1,7 +1,6 @@
-"""Launch kit (U15): the README GIF, the tape that records it, and the drafts stay consistent and private."""
+"""The README GIF and the VHS tape that records it stay consistent."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
-import _names  # noqa: E402
 import os
 import re
 import unittest
@@ -25,18 +24,10 @@ class LaunchKit(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(ROOT, rel)), rel)
 
     def test_tape_writes_the_readme_gif(self):
-        tape = _read('docs', 'launch', 'demo.tape')
+        tape = _read('docs', 'assets', 'demo.tape')
         self.assertRegex(tape, r'(?m)^Output docs/assets/demo\.gif$')
         self.assertIn('nightlane demo', tape)
         self.assertIn('NIGHTLANE_CONFIG=/dev/null', tape)  # no personal config in the recording
-
-    def test_drafts_are_private_and_marked(self):
-        d = os.path.join(ROOT, 'docs', 'launch')
-        for name in os.listdir(d):
-            text = _read('docs', 'launch', name)
-            self.assertNotIn('/Users/', text, name)
-            self.assertNotRegex(text.lower(), _names.PRIVATE_RE, name)
-        self.assertIn('nothing posted', _read('docs', 'launch', 'README.md'))
 
 
 if __name__ == '__main__':

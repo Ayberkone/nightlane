@@ -1,4 +1,4 @@
-"""v3 U13: `nightlane verify` — VERIFIED vs CLAIMED ticks for any repo + goal file, suspicious flags, --run-verify."""
+"""`nightlane verify` — VERIFIED vs CLAIMED ticks for any repo + goal file, suspicious flags, --run-verify."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import io, json, os, shutil, subprocess, sys, tempfile, unittest
@@ -222,7 +222,7 @@ class Cli(Repo):
         self.assertEqual(data['units'][0]['status'], 'VERIFIED')
 
     def test_usage_errors(self):
-        empty = os.path.join(self.tmp, 'empty')  # easy-verify U1: no argument finds a plan; nothing to find → 2
+        empty = os.path.join(self.tmp, 'empty')  # no argument finds a plan; nothing to find → 2
         os.makedirs(empty)
         here = os.getcwd()
         os.chdir(empty)

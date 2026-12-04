@@ -34,7 +34,7 @@ docker run --rm -it \
 - **Foreground:** run headless lanes with `--foreground`. A detached runner would exit with the container. `docker run -d` keeps it running after you close the terminal.
 - **Worktrees** live under the state volume (`<state>/worktrees`), not in your checkout, so `git worktree` entries point at paths that only exist in the container. Prefer a work branch in the mounted repo. If you do use `--worktree`, also mount the repo's parent or merge the branch from inside the box.
 - `NIGHTLANE_NO_CAFFEINATE=1` is set: there is no `caffeinate`/`systemd-inhibit` in the box. Keep the host awake yourself.
-- **Not built in CI here.** The `Dockerfile`'s shape is tested statically (`tests/test_sandbox_u35.py`). Build it once on your machine before an overnight run.
+- **Not built in CI here.** The `Dockerfile`'s shape is tested statically (`tests/test_sandbox.py`). Build it once on your machine before an overnight run.
 
 ## Dev container
 

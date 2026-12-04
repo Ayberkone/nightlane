@@ -1,10 +1,10 @@
-"""W95 + W97: the manager's workspace is easy to find in the cmux sidebar.
+"""The manager's workspace is easy to find in the cmux sidebar.
 
 The registered manager tab's workspace is named `<project> ★ talk here` and is the first workspace (the header) of
 its project's group, which is titled `<project> ★` and pinned. Its description (the sidebar's second line) is live:
 `2 lanes running · 1 question for you`, or `all quiet`. The supervisor puts all of that back when it drifts, on the
 manager's workspace and its group only: other workspaces, groups and tabs are never renamed or moved.
-fix-tidy U4 (W131 Q1): a group is renamed, pinned or re-ordered only when it is surely this project's (`sure_group`).
+A group is renamed, pinned or re-ordered only when it is surely this project's (`sure_group`).
 Anything going wrong (an older cmux, a refused call, garbage output) → that fix is skipped; nothing raises.
 `cmux_home = "off"` in the config (or NIGHTLANE_CMUX_HOME=off) leaves the manager's workspace alone.
 """
@@ -42,7 +42,7 @@ def describe(running, questions):
 
 def manager_project(q):
     """The project (main checkout) of this supervisor's registered manager, from its hand-off file, else the
-    project saved when the tab became the manager (U10); else None."""
+    project saved when the tab became the manager; else None."""
     h = (q or {}).get('handoff')
     if isinstance(h, str) and h:
         return cmux_group.project_of(os.path.dirname(h))
@@ -57,7 +57,7 @@ def _ok(r):
 def keep_home(b, q, running, questions, tree=None, lanes=(), project_of=None):
     """Put the manager workspace's name, description and group (name, first place, pinned) back where they drifted
     → the list of fixes made, e.g. ['name', 'description', 'group-first']. [] when there is no manager in cmux.
-    fix-tidy U4 (W131 Q1): the group is changed only when it is surely this project's (see `sure_group`); else the
+    The group is changed only when it is surely this project's (see `sure_group`); else the
     list ends with 'group-left: <why>' and the group is left as it is. `lanes`: [(surface, lane state)] (tell which
     project a workspace is); `project_of`: folder → project (default cmux_group.project_of)."""
     mgr = (q or {}).get('manager_surface')
@@ -174,7 +174,7 @@ def _keep_group(b, project, W, known=None):
     return done
 
 
-# W96: `nightlane go [project]` brings the manager tab of this (or the named) project to the front, from any shell.
+# `nightlane go [project]` brings the manager tab of this (or the named) project to the front, from any shell.
 
 def _window_of(tree, ws_ref):
     for w in (tree or {}).get('windows') or []:
@@ -242,7 +242,7 @@ def go(argv, b=None, cwd=None):
     return 1
 
 
-# W99: one manager per project. When another tab takes over, the old manager's workspace gives up the name.
+# One manager per project. When another tab takes over, the old manager's workspace gives up the name.
 
 def hand_over(b, q, old, running, questions):
     """Tab `old` is no longer the manager (q's manager_surface is the new one): its workspace, when it still carries

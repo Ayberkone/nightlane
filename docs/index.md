@@ -24,7 +24,7 @@ nightlane checks what any agent did: a ticked unit counts only when its commit i
 | [Configuration](reference/configuration.md) | `~/.nightlane/config.toml` and every `NIGHTLANE_*` variable |
 | [Goal file](reference/goal-file.md) | Unit ids, `after:` deps, `verify:`, `BLOCKED(owner)`, `done: <sha>`, the PROGRESS format |
 | [Claude Code plugin](reference/claude-plugin.md) | Install from the marketplace, the four `/nightlane:*` skills, how its hooks and `nightlane init`'s live together |
-| [herdr plugin](reference/herdr-plugin.md) | `herdr plugin install`, the run/status/report/verify popups, key bindings, the awesome-herdr draft |
+| [herdr plugin](reference/herdr-plugin.md) | `herdr plugin install`, the run/status/report/verify popups, key bindings, the herdr.dev listing |
 | [GitHub Action](reference/github-action.md) | `nightlane verify` in CI: inputs, outputs, the job-summary table, posting a PR comment, `fetch-depth: 0` |
 | [MCP server](reference/mcp.md) | `nightlane mcp`: status, report, verify, pause, resume and queue tools for Claude Code, Cursor, Codex, Gemini and any MCP client |
 | [Safety](reference/safety.md) | Permission modes per agent, the never-push guard (`--allow-push`), git-level backstops |
@@ -35,5 +35,4 @@ nightlane checks what any agent did: a ticked unit counts only when its commit i
 
 - [Contributing](../CONTRIBUTING.md) (running the tests: `python3 -m unittest discover -s tests -p 'test_*.py'`)
 - [Changelog](../CHANGELOG.md) · [Security](../SECURITY.md) · [Code of conduct](../CODE_OF_CONDUCT.md)
-- [Launch kit](launch/README.md): the VHS tape behind the README GIF, how to re-record it, and post drafts
-- [Research notes, 2026-11-27](RESEARCH-2026-11-27.md): the failure modes and patterns behind v2
+- The README GIF is recorded from [`docs/assets/demo.tape`](assets/demo.tape) with [VHS](https://github.com/charmbracelet/vhs); the tape's header says how to re-record and shrink it

@@ -1,4 +1,4 @@
-"""W46 U1: cmux notifications — the argv nightlane posts and the JSON shapes cmux build 113 answered with."""
+"""cmux notifications — the argv nightlane posts and the JSON shapes cmux build 113 answered with."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import os, subprocess, sys, unittest
@@ -114,7 +114,7 @@ class Probe(unittest.TestCase):
         self.assertEqual(why, 'Error: socket gone')
 
 
-# --- W46 U2: a lane's owner messages on its own tab ----------------------------------------------------------------
+# --- a lane's owner messages on its own tab ----------------------------------------------------------------------
 
 import json, shutil, tempfile  # noqa: E402
 from unittest import mock  # noqa: E402
@@ -177,7 +177,7 @@ class LaneOnTab(unittest.TestCase):
         self.assertEqual(post[post.index('--title') + 1], 'nightlane · shop')
         self.assertEqual(post[post.index('--subtitle') + 1], 'checkout')
         body = post[post.index('--body') + 1]
-        self.assertIn(LONG_Q, body)  # never cut (W34)
+        self.assertIn(LONG_Q, body)  # never cut
         self.assertEqual(body, 'nightlane finished — model reported DONE · Questions for you: U1: ' + LONG_Q)
         self.assertNotIn('\n', body)  # cmux keeps only the first line of a body
         self.assertNotIn('--reply', post)

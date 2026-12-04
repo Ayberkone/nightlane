@@ -35,7 +35,7 @@ Every setting is an environment variable. The same settings can live in `~/.nigh
 | `NIGHTLANE_TELEGRAM_ENV` | `~/.claude/secrets/telegram.env` | File with `TG_BOT_TOKEN` and `TG_CHAT_ID` (Telegram is on when it exists). See [Notifications](#notifications) |
 | `NIGHTLANE_NO_NOTIFY` | unset | `1`: send nothing on any channel (tests) |
 | `NIGHTLANE_CMUX_SIDEBAR` | on | `0`: no sidebar status pill, progress bar or log lines |
-| `NIGHTLANE_CMUX_LAYOUT` | `tile` | Since W94 the default is `tile`: every lane of a project opens as its own pane in that project's manager workspace, tiled as a grid; `stack` (the old `split`): a lane opens beside the tab it was started from, then new tabs in that pane. `workspace`: every lane gets its own sidebar item. See [Your tabs in cmux](../guides/tabs.md) |
+| `NIGHTLANE_CMUX_LAYOUT` | `tile` | The default is `tile`: every lane of a project opens as its own pane in that project's manager workspace, tiled as a grid; `stack` (the old `split`): a lane opens beside the tab it was started from, then new tabs in that pane. `workspace`: every lane gets its own sidebar item. See [Your tabs in cmux](../guides/tabs.md) |
 | `NIGHTLANE_CMUX_MAX_PANES` | `6` | `tile`: lane panes per manager workspace; past it a new lane opens as a tab in the lane pane with the fewest tabs (`cmux_max_panes = 8`) |
 | `NIGHTLANE_CMUX_HOME` | `auto` | `off`: the supervisor leaves the manager's workspace alone (no `<project> ★ talk here` name, live description, group order or pin) |
 | `NIGHTLANE_CMUX_GROUP` | `auto` | `auto`: a lane with its own cmux workspace joins its project's workspace group. `off`: loose tabs, no group calls |

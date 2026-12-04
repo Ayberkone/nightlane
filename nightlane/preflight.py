@@ -1,4 +1,4 @@
-"""wave6-oneshot U2: the checks `nightlane "<task>"` runs before it shows the plan.
+"""The checks `nightlane "<task>"` runs before it shows the plan.
 
 What can be caught at the start must not stop the lane at 3 a.m. So, in this order:
 
@@ -9,13 +9,13 @@ What can be caught at the start must not stop the lane at 3 a.m. So, in this ord
   then call it by its full path);
 - say, without stopping: uncommitted changes are not in the lane (it works on its own copy of HEAD), and, for a tab
   lane with claude in a folder Claude Code never trusted, that the lane's own copy is trusted when it starts (`run
-  --worktree` does that; the user's own folder is left alone), once per folder (W73).
+  --worktree` does that; the user's own folder is left alone), once per folder.
 
-Reuses doctor's checks and init's merge; writes only the project's `.claude/settings.local.json` (W59: the hooks hold
+Reuses doctor's checks and init's merge; writes only the project's `.claude/settings.local.json` (the hooks hold
 paths in the user's home folder, so never the committed settings.json; backup first, kept out of git like init does),
 and nothing at all with `dry_run`.
 
-W65: when the repo tracks `.claude/settings.local.json`, the user's copy is never written (what an earlier nightlane
+When the repo tracks `.claude/settings.local.json`, the user's copy is never written (what an earlier nightlane
 wrote into it is put back); `wire_lane` wires the lane worktree's own copy instead, marked `--skip-worktree` there so
 the agent can't commit it. `run` calls it for every checkout it starts a lane in.
 """
@@ -144,7 +144,7 @@ def _git_out(root, *args):
 
 
 def restore_tracked(root, dry_run=False):
-    """W65: an earlier nightlane wrote its hooks into the user's tracked settings.local.json. Put the committed copy
+    """An earlier nightlane wrote its hooks into the user's tracked settings.local.json. Put the committed copy
     back when that is provably all that changed: the newest `.nightlane-bak-*` next to it is the committed copy, and
     the file now has the nightlane Stop hook. Anything else is the user's own edit and is left alone. → a line or
     None."""
@@ -184,7 +184,7 @@ def restore_tracked(root, dry_run=False):
 
 
 def wire_lane(path, env=None, which=shutil.which, whose="the lane's own "):
-    """W65: wire the nightlane hooks and allow rules into the settings.local.json of the checkout a lane works in.
+    """Wire the nightlane hooks and allow rules into the settings.local.json of the checkout a lane works in.
     When git tracks that file there, it is marked `--skip-worktree`, so `git add -A` and `git status` don't see the
     change and the agent can't commit it; when it doesn't, it is kept out of git (.git/info/exclude). No backup file
     (it would be an untracked file the agent could commit). → (lines, error line or None)."""
@@ -229,7 +229,7 @@ def _base(env, which):
 
 def check(cwd, env=None, which=shutil.which, dry_run=False, backend=None, pr=False):
     """Run the preflight in `cwd`. Returns a Result: `.stop` set means do not plan or start. `pr`: the task asked
-    for a draft PR at the end, so `gh` must be there and logged in, and the repo must have a remote (U5)."""
+    for a draft PR at the end, so `gh` must be there and logged in, and the repo must have a remote."""
     env = os.environ if env is None else env
     res = Result()
     would = 'would fix' if dry_run else 'fixed'
@@ -252,7 +252,7 @@ def check(cwd, env=None, which=shutil.which, dry_run=False, backend=None, pr=Fal
     if a['status'] == doctor.FAIL:
         res.stop = f"{a['detail'].split(';')[0]} — fix: {a['fix']}"
         return res
-    login = doctor.c_login(env, which)  # U2: the one login check (doctor shows the same line)
+    login = doctor.c_login(env, which)  # the one login check (doctor shows the same line)
     if login and login['status'] == doctor.FAIL:
         res.stop = f"{login['detail']}, then {login['fix']}, then run this again"
         return res
@@ -287,7 +287,7 @@ def check(cwd, env=None, which=shutil.which, dry_run=False, backend=None, pr=Fal
     project = os.path.join(root, init.LOCAL)
     if (hooks_missing or allow) and path_line:
         res.lines.append(path_line if not dry_run else path_line.replace('fixed:', 'would fix:', 1))
-    if (hooks_missing or allow) and local_tracked:  # W65: never the user's tracked file
+    if (hooks_missing or allow) and local_tracked:  # never the user's tracked file
         what = ' and '.join(w for w, on in (('the nightlane hooks', hooks_missing), ('the allow rules', allow)) if on)
         res.lines.append(f"note: your {init.LOCAL} is in git, so {what} go into the lane's own copy when it starts "
                          '(marked so git ignores the change); yours is left as it is')
@@ -323,7 +323,7 @@ TRUST_SEEN = 'trust-note-seen.json'
 
 
 def trust_note_seen(root, remember=True):
-    """W73: the "never trusted this folder" note is said once per folder, not on every start. → True when it was
+    """The "never trusted this folder" note is said once per folder, not on every start. → True when it was
     already said for `root`; otherwise records it (unless `remember` is False, as in a dry run) and returns False.
     The folders live in a small JSON list in the state dir; an unreadable file counts as empty."""
     from nightlane import worktree

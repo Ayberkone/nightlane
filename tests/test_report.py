@@ -1,4 +1,4 @@
-"""U12: morning report — `nightlane.py report`, nightlane/report.py, and the supervisor's one-shot Telegram send."""
+"""Morning report — `nightlane.py report`, nightlane/report.py, and the supervisor's one-shot Telegram send."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import datetime as dt, json, os, subprocess, sys, tempfile, time, unittest
@@ -128,7 +128,7 @@ class ReportModel(unittest.TestCase):
         _w(os.path.join(self.state, 'junk.json'), '{nope')
         _wj(os.path.join(self.state, 'list.json'), [1, 2])
         self.assertEqual(report.build(self.state, at=self.now), [])
-        self.assertIn('bu aralıkta çalışan hat yok', report.render([], 'tr', self.now))  # W9: in the header
+        self.assertIn('bu aralıkta çalışan hat yok', report.render([], 'tr', self.now))  # in the header
         self.lane('OK', '- [x] U1 a\n', goal='/nonexistent/goal.md')
         self.assertEqual(list(self.build()), ['OK'])
 
@@ -140,7 +140,7 @@ class ReportModel(unittest.TestCase):
         self.assertIn('   - keep the old API?', report.render([r], 'tr', self.now))
 
     def test_inline_code_in_an_ask_survives(self):
-        # W19: "plain `status` changed" printed as "plain  changed"; an Ask inside `code` prose still never counts
+        # "plain `status` changed" printed as "plain  changed"; an Ask inside `code` prose still never counts
         self.lane('CODE', '- [ ] U1 a\n  - BLOCKED(owner): keep `nightlane status` as is? — since 2026-11-30\n',
                   '### x cycle 1 — U1\nResult: r\n**Ask:** plain `status` changed — keep it?\n'
                   'prose naming `**Ask:** not one` here\n')
@@ -214,7 +214,7 @@ class SupervisorReport(unittest.TestCase):
         self.start()
         self.sup('queue', 'LANE', nxt)
         self.finish()
-        # W142 U3: a handled finished lane's chain is dead and no longer blocks; a chain waiting on a tab whose lane
+        # A handled finished lane's chain is dead and no longer blocks; a chain waiting on a tab whose lane
         # has not finished (here: no lane yet) still does
         _w(os.path.join(self.state, 'supervisor', 'queue.json'), json.dumps({'chains': {'WAITS': [{'goal': nxt, 'hours': 1, 'max_cycles': 3}]}}))
         mem = os.path.join(self.state, 'supervisor', 'mem.json')

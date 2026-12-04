@@ -1,4 +1,4 @@
-"""W43 U1: a baseline at lane start — what was already broken before the lane changed anything.
+"""A baseline at lane start — what was already broken before the lane changed anything.
 
 When a lane starts (`nightlane start`, `nightlane headless`, and so `nightlane run`; never when it continues), nightlane
 runs the goal's `Verify-all:` command once on the lane's starting commit. It runs in the background, in a temporary
@@ -141,7 +141,7 @@ def run(out_path, cmd, repo, sha, cwd, timeout):
             _write(out_path, res)
             return res
         from nightlane import worktree
-        deps = worktree.bring_deps(repo, wt)  # W64: the base's tests need the same node_modules / venv as the lane
+        deps = worktree.bring_deps(repo, wt)  # the base's tests need the same node_modules / venv as the lane
         said = worktree.describe_deps(deps)
         if said:
             res['deps'] = said
@@ -233,7 +233,7 @@ def read(st, lane, state_dir):
     return res, True
 
 
-# --- W43 U2: what the cycle prompt and the report say about it ---
+# --- What the cycle prompt and the report say about it ---
 
 SHOW_IDS = 10
 TOOL_TIMEOUT_MIN = 10  # Bash's own ceiling is 600000 ms

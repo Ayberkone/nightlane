@@ -1,4 +1,4 @@
-"""v3 U18: notifiers — ntfy, generic webhook (Slack/Discord JSON), desktop, Telegram; config, doctor, CLI."""
+"""Notifiers — ntfy, generic webhook (Slack/Discord JSON), desktop, Telegram; config, doctor, CLI."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import http.server, io, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
@@ -153,7 +153,7 @@ class Http(Base):
         os.environ['NIGHTLANE_NOTIFY_NTFY'] = self.url + '/core'
         core.notify('hello from core')
         [got] = self.wait_for(1)
-        self.assertEqual(got['body'], 'hello from core\ntalk here: `nightlane go`'.encode())  # W96: says where to talk
+        self.assertEqual(got['body'], 'hello from core\ntalk here: `nightlane go`'.encode())  # says where to talk
 
 
 class Desktop(Base):

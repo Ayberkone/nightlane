@@ -1,4 +1,4 @@
-"""`nightlane land <lane> [--into <base>] [--dry-run]` (W42): take a finished lane into its base branch in one command.
+"""`nightlane land <lane> [--into <base>] [--dry-run]`: take a finished lane into its base branch in one command.
 
 1. Find the lane: `<lane>` is a goal file, a lane id (its state file name) or a branch (`nightlane/x` or `x`).
 2. Find the base: `--into`, else the goal's `Base:` line, else the branch the lane's branch was made from (its
@@ -6,7 +6,7 @@
 3. Refuse a lane that is still live (running, stalled, paused, blocked, quarantined) and say how to stop it.
 4. Merge the lane branch into the base in a temporary worktree on a temporary branch (`git merge --no-ff`), run the
    goal's `Verify-all:` there, and only when it passes move the base: `git merge --ff-only` in the checkout that has
-   the base checked out (W141: uncommitted changes there are fine unless the merge changes those files), or
+   the base checked out (uncommitted changes there are fine unless the merge changes those files), or
    `git update-ref` guarded by the old value when no checkout has it. Red tests: nothing moves, the failing lines
    and the kept temp worktree are printed.
 5. The lane's goal and progress files are left out of the merge result (they stay in the lane branch's history) and
@@ -137,7 +137,7 @@ def live_lane(lane):
 
 
 def created_from(repo, branch):
-    """The branch `branch` was made from, from its reflog ("branch: Created from wave6"); None for HEAD or unknown."""
+    """The branch `branch` was made from, from its reflog ("branch: Created from main"); None for HEAD or unknown."""
     ok, out = _git(repo, 'reflog', 'show', '--format=%gs', f'refs/heads/{branch}')
     lines = [x for x in out.splitlines() if x.strip()] if ok else []
     m = re.match(r'^branch: Created from (.+)$', lines[-1]) if lines else None
@@ -193,7 +193,7 @@ def clean_subject(s):
 
 
 def squash_message(subjects, title=None):
-    """W88: (subject, body lines) for one squashed commit of a lane, from its commit subjects (oldest first) and
+    """(subject, body lines) for one squashed commit of a lane, from its commit subjects (oldest first) and
     the goal title. Unit labels and bookkeeping commits (progress, goal) are left out. One change: its line is the
     subject. More: the goal title (without a cut-off "(…" tail) is the subject, the changes are the body."""
     changes = [c for c in (clean_subject(s) for s in subjects) if c]
@@ -250,7 +250,7 @@ def changed_paths(wt):
 
 
 def overlap(home, old, new):
-    """W141: uncommitted changes in the base checkout `home` that the fast-forward old → new would touch (sorted).
+    """Uncommitted changes in the base checkout `home` that the fast-forward old → new would touch (sorted).
     Changes to other files (e.g. the manager's plan file getting a hand-off mid-land) do not block a land: the
     fast-forward leaves them in the working tree. ['(git status failed)'] when git cannot say."""
     dirty = changed_paths(home)
@@ -456,7 +456,7 @@ def cleanup(repo, lane, base, home, archived):
 
 
 def proof_at_landing(lane):
-    """W145: the ticks (`id or title[:40]`) `nightlane verify` proves right now, before the worktree and branch are
+    """The ticks (`id or title[:40]`) `nightlane verify` proves right now, before the worktree and branch are
     removed, as {lane id: [ticks]}: one list per state record of this lane, each asked for its own goal (a branch
     can have run more than one goal; one record's list never stands in for another's). A record that cannot be
     asked is left out; None when none could. Kept as `landed.proven`, so no screen later calls a landed lane's
@@ -479,8 +479,8 @@ def proof_at_landing(lane):
 
 def record_landed(lane, base, sha, dest, archived, repo=None, proven=None):
     """Mark the lane's state record(s) "landed into <base> at <sha>"; point a goal/progress path that is gone at
-    its archived copy so the report can still read it. W133: `landed.repo` keeps the repo it landed into, so the
-    proof is still checked there after the worktree is gone, from any folder. W145: `landed.proven` keeps the
+    its archived copy so the report can still read it. `landed.repo` keeps the repo it landed into, so the
+    proof is still checked there after the worktree is gone, from any folder. `landed.proven` keeps the
     ticks proven at landing; `proven` is proof_at_landing's {lane id: [ticks]} and each record gets only its own
     list (a record not in it gets none: verify.landed_proven then reads it as an older record)."""
     copies = {os.path.basename(r): os.path.join(dest, os.path.basename(r)) for r in archived}
@@ -630,7 +630,7 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
             say(f'  the merge is ready as {new[:7]} in {wt}; commit or stash those changes, then: '
                 f'git -C {home} merge --ff-only {new[:12]}')
             return 1
-        ok, err = _git(home, 'merge', '--ff-only', '-q', new)  # W141: other uncommitted changes stay as they are
+        ok, err = _git(home, 'merge', '--ff-only', '-q', new)  # other uncommitted changes stay as they are
     else:
         ok, err = _git(repo, 'update-ref', '-m', f'nightlane land {branch}', f'refs/heads/{base}', new, old)
     if not ok:
@@ -639,11 +639,11 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
         return 1
     _remove_temp(repo, wt, tmp_branch, tmp_dir)
     say(f'✓ landed {branch} into {base} at {new[:7]}' + (' (check passed)' if cmd else ''))
-    from nightlane import lessons  # W107: Learned: lines → the repo's .nightlane/LESSONS.md (before cleanup)
+    from nightlane import lessons  # Learned: lines → the repo's .nightlane/LESSONS.md (before cleanup)
     lp, nl = lessons.promote(worktree.progress_of(lane['goal']) if lane.get('goal') else None, repo)
     if nl:
         say(f'  {nl} lesson{"s" if nl != 1 else ""} from the progress file merged into {lp}')
-    proven = proof_at_landing(lane)  # W145: before the worktree and the branch go
+    proven = proof_at_landing(lane)  # before the worktree and the branch go
     dest, copied = archive(repo, branch, extra) if extra else (archive_dir(repo), [])
     if copied:
         names = ', '.join(os.path.basename(c) for c in copied)

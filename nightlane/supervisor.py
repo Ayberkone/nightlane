@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Nightlane supervisor — a ZERO-TOKEN watchdog for the nightlane lane tabs (owner 26 Nov 2026: "you have to be in
-full control… even if I won't come back for 6 hours… without fucking the token usage").
+"""Nightlane supervisor — a ZERO-TOKEN watchdog for the nightlane lane tabs: full control for hours
+without anyone watching, and without spending model tokens.
 
 A plain background process (no model call). Every minute it reads the nightlane state files and:
   * stalled lane, or a running lane silent > 50 min, whose tab is IDLE → `nightlane.py resume` (≤5 per cycle, backoff).
@@ -10,11 +10,11 @@ A plain background process (no model call). Every minute it reads the nightlane 
   * anything that needs judgement (DONE with open units, resumes used up, chain finished, tab unreadable) →
     one Telegram line + ONE prompt typed into the manager tab. That prompt is the only model turn it ever causes.
   * finished lane, nothing queued, its summary unchanged 10 min, nobody typed in it since, no draft → close its tab
-    (owner 29 Nov; W148: no "Safe to /clear" phrase needed). "NOT safe" / "needs you" lanes and reused tabs stay open.
+    (no "Safe to /clear" phrase needed). "NOT safe" / "needs you" lanes and reused tabs stay open.
 
-Robustness (U7): > 4 resumes/restarts of one lane inside 2 h → lane `quarantined` (one alert, nothing automatic until
+Robustness: > 4 resumes/restarts of one lane inside 2 h → lane `quarantined` (one alert, nothing automatic until
 `nightlane.py resume`); retry gaps grow exponentially with full jitter; every tick writes supervisor/heartbeat.json
-{ts, pid, lanes, version, code, started} (the dashboard's dead-man switch; W41 U1: `code` fingerprints the
+{ts, pid, lanes, version, code, started} (the dashboard's dead-man switch; `code` fingerprints the
 installed files at start, so `status`/`doctor` can say when it runs older code than is installed).
 
 CLI:  nightlane_supervisor.py queue <surface> <goal.md> [--hours 12] [--max-cycles 30]   (append to a tab's chain)
@@ -39,21 +39,21 @@ import subprocess
 import sys
 import time
 
-if not __package__:  # v3 U4: run or loaded as a plain file → make the `nightlane` package importable
+if not __package__:  # run or loaded as a plain file → make the `nightlane` package importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nightlane import core as ap  # noqa: E402  (STATE_DIR, notify)
 from nightlane import goalfile  # noqa: E402  (U9 goal conventions)
-from nightlane.i18n import t  # noqa: E402  (v3 U5b)
-from nightlane import backends  # noqa: E402  (v3 U6 terminal backends)
-from nightlane.backends.tmux import screen_draft  # noqa: E402  (W90: is the prompt empty)
-from nightlane import handoff  # noqa: E402  (W39 the finished lane's hand-off for the manager)
-from nightlane import proctree  # noqa: E402  (fix-long-turn-tests U1: busy commands in a lane's session)
-from nightlane import config  # noqa: E402  (W130 close_finished_tabs)
-from nightlane import __version__ as VERSION  # noqa: E402  (W41 U1: the package version, not a hand-kept tag)
+from nightlane.i18n import t  # noqa: E402
+from nightlane import backends  # noqa: E402  (terminal backends)
+from nightlane.backends.tmux import screen_draft  # noqa: E402  (is the prompt empty)
+from nightlane import handoff  # noqa: E402  (the finished lane's hand-off for the manager)
+from nightlane import proctree  # noqa: E402  (busy commands in a lane's session)
+from nightlane import config  # noqa: E402  (close_finished_tabs)
+from nightlane import __version__ as VERSION  # noqa: E402  (the package version, not a hand-kept tag)
 
 SUP_DIR = os.path.join(ap.STATE_DIR, 'supervisor')
 QUEUE, MEM, PID, LOG, HEARTBEAT = (os.path.join(SUP_DIR, n) for n in ('queue.json', 'mem.json', 'pid', 'log', 'heartbeat.json'))
-KICK = os.path.join(SUP_DIR, 'kick.json')  # v3 U31: `supervisor kick` (the herdr plugin's event hook) → tick now
+KICK = os.path.join(SUP_DIR, 'kick.json')  # `supervisor kick` (the herdr plugin's event hook) → tick now
 NIGHTLANE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'core.py')
 
 
@@ -68,7 +68,7 @@ BACKOFF_CAP = _num('NIGHTLANE_SUP_BACKOFF_CAP', 3600)
 QUAR_WINDOW = _num('NIGHTLANE_SUP_QUAR_WINDOW', 7200)  # restart intensity: more than QUAR_MAX automatic actions
 QUAR_MAX = int(_num('NIGHTLANE_SUP_QUAR_MAX', 4))      # (resumes + restarts) on one lane in this window → quarantined
 PKG_DIR = os.path.dirname(os.path.abspath(__file__))
-_STARTED = None  # W41 U1: {'code': fingerprint, 'at': epoch} of the files this process started with
+_STARTED = None  # {'code': fingerprint, 'at': epoch} of the files this process started with
 LAUNCHD_LABEL = 'dev.nightlane.supervisor'
 SETTLE = _num('NIGHTLANE_SUP_SETTLE', 240)         # after `finished`: let the summary reply land first
 START_WAIT = _num('NIGHTLANE_SUP_START_WAIT', 300)
@@ -76,12 +76,12 @@ SNAP_WAIT = _num('NIGHTLANE_SUP_SNAP_WAIT', 8)
 CLEAR_WAIT = _num('NIGHTLANE_SUP_CLEAR_WAIT', 6)
 INTERVAL = _num('NIGHTLANE_SUP_INTERVAL', 60)
 RECENT = _num('NIGHTLANE_SUP_RECENT', 6 * 3600)
-FRESH = _num('NIGHTLANE_SUP_FRESH', 2 * 3600)      # W58: an end first seen older than this is history: no hand-off
+FRESH = _num('NIGHTLANE_SUP_FRESH', 2 * 3600)      # an end first seen older than this is history: no hand-off
 MGR_IDLE = _num('NIGHTLANE_SUP_MGR_IDLE', 900)    # manager tab unchanged this long + its last verdict "Safe to /clear" → clear it    # an unchained finish older than this is history, not news
 JITTER_LO = _num('NIGHTLANE_SUP_JITTER_LO', 60)    # after a usage-limit reset: wait a random 60–180 s more
 JITTER_HI = _num('NIGHTLANE_SUP_JITTER_HI', 180)
-KICK_GAP = _num('NIGHTLANE_SUP_KICK_GAP', 5)       # v3 U31: an early (kicked / herdr event) tick waits this long after the last
-RECOVER_SETTLE = _num('NIGHTLANE_SUP_RECOVER_SETTLE', 30)  # W118: after a terminal restart, no tab change this long…
+KICK_GAP = _num('NIGHTLANE_SUP_KICK_GAP', 5)       # an early (kicked / herdr event) tick waits this long after the last
+RECOVER_SETTLE = _num('NIGHTLANE_SUP_RECOVER_SETTLE', 30)  # after a terminal restart, no tab change this long…
 RECOVER_CAP = _num('NIGHTLANE_SUP_RECOVER_CAP', 180)      # …or this long since the restart was seen → recover
 SLEEP_GAP = 3                                       # ticks further apart than 3 × INTERVAL = the Mac slept
 CLOSE_GRACE = _num('NIGHTLANE_SUP_CLOSE_GRACE', 600)  # finished lane tab unchanged this long (+ nothing open) → close
@@ -126,7 +126,7 @@ def queue_locked():
 
 
 def chain_dead(s, chain, mem, exists=None):
-    """W142: why the queued chain of tab `s` can never usefully start, else None. Dead = every queued goal is ticked
+    """Why the queued chain of tab `s` can never usefully start, else None. Dead = every queued goal is ticked
     (nothing left to run), or the lane in `s` finished, was handled (mem `handled` == its finished_at) and its tab is
     gone, so no finish will ever fire it. A tab that cannot be read (None) is not gone."""
     if not chain:
@@ -144,7 +144,7 @@ def chain_dead(s, chain, mem, exists=None):
 
 
 def _gone(_s):
-    """W142 U3: morning_report treats every tab as gone: a handled finished lane's chain only fires on a new finish
+    """morning_report treats every tab as gone: a handled finished lane's chain only fires on a new finish
     in that tab, which is not pending work, and the report must not ask the terminal."""
     return False
 
@@ -161,7 +161,7 @@ def dead_chains(q, mem, exists=None):
 
 
 def drop_chain(s, goal=None):
-    """W142: remove tab `s`'s queued chain (or only the entries whose goal is `goal`, by path or file name) under
+    """Remove tab `s`'s queued chain (or only the entries whose goal is `goal`, by path or file name) under
     queue_locked. Returns (removed goal paths, the goals left in that chain)."""
     with queue_locked() as q:
         chain = q['chains'].get(s) or []
@@ -179,7 +179,7 @@ def drop_chain(s, goal=None):
 
 
 def drop_dead(mem, exists=None):
-    """W142: each tick drops the chains that can never usefully start (one log line each). Returns the tabs."""
+    """Each tick drops the chains that can never usefully start (one log line each). Returns the tabs."""
     dead = dead_chains(jload(QUEUE, {}), mem, exists)
     for s, why in dead.items():
         gone, _ = drop_chain(s)
@@ -198,7 +198,7 @@ def pop_next(s):
 
 
 def bk(s=None):
-    """The terminal backend for tab `s` (v3 U6: every tab call goes through nightlane.backends). v3 U7: a lane
+    """The terminal backend for tab `s` (every tab call goes through nightlane.backends). a lane
     records the backend it started on (tmux + its socket, or cmux), so each lane is reached through its own one;
     a tab without a lane file (the manager, a v2 lane) gets normal selection (NIGHTLANE_BACKEND / detect / cmux)."""
     st = None
@@ -207,7 +207,7 @@ def bk(s=None):
             st = ap.load(s)
         except Exception:
             st = None
-        if not st:  # v3 U9b: a tab `nightlane run` opened (or the manager) has its backend in queue.json
+        if not st:  # a tab `nightlane run` opened (or the manager) has its backend in queue.json
             tab = ((jload(QUEUE, {}) or {}).get('tabs') or {}).get(s)
             if isinstance(tab, dict) and tab.get('backend'):
                 st = {'backend': tab['backend'], 'backend_socket': tab.get('socket')}
@@ -254,7 +254,7 @@ def last_activity(s, st, woke=0):
 
 
 def goal_facts(goal):
-    """The parsed goal (hooks/goalfile.py); an unreadable goal counts as fully closed."""
+    """The parsed goal (nightlane/goalfile.py); an unreadable goal counts as fully closed."""
     g = goalfile.parse_goal(goal) if goal else None
     return g or {'open': 0, 'actionable': 0, 'blocked': 0, 'owner_questions': [], 'unverified': []}
 
@@ -270,7 +270,7 @@ def open_units(goal):
 
 def alert(m, key, msg, en, tg=True, wake=True, st=None, head=None, asks=False):
     """Telegram once per key (`msg`, in the configured language); the manager tab gets ONE prompt (`en`, kept in
-    mem until it could be typed). With lane `st` on cmux, W46 also posts it on that lane's tab (see core.notify)."""
+    mem until it could be typed). With lane `st` on cmux, it also posts it on that lane's tab (see core.notify)."""
     sent = m.setdefault('alerts', [])
     if key in sent:
         return
@@ -278,11 +278,11 @@ def alert(m, key, msg, en, tg=True, wake=True, st=None, head=None, asks=False):
     del sent[:-20]
     slog(f'ALERT {key}: {en}')
     if tg:
-        if st:  # W46: also on the lane's own cmux tab
+        if st:  # also on the lane's own cmux tab
             ap.notify(t('sup.prefix', text=msg), st=st, head=head or msg, asks=asks)
         else:
             ap.notify(t('sup.prefix', text=msg))
-    if wake and key in (m.get('woken') or []):  # W125: this lane + event already reached the manager
+    if wake and key in (m.get('woken') or []):  # this lane + event already reached the manager
         slog(f'wake not repeated — {key}')
     elif wake:
         m['wake'] = en
@@ -290,7 +290,7 @@ def alert(m, key, msg, en, tg=True, wake=True, st=None, head=None, asks=False):
 
 
 def _woke(m):
-    """W125: remember the event of a delivered wake (its alert key) apart from the 20-key `alerts` list."""
+    """Remember the event of a delivered wake (its alert key) apart from the 20-key `alerts` list."""
     key = m.pop('wake_key', None)
     if key:
         done = m.setdefault('woken', [])
@@ -301,7 +301,7 @@ def _woke(m):
 
 
 def stale_wake(st):
-    """W125: why a lane's pending wake is no news any more, or None: its state says landed (`nightlane land`), its
+    """Why a lane's pending wake is no news any more, or None: its state says landed (`nightlane land`), its
     branch is in its base, or its worktree is gone. 2 Dec 01:23: two end wakes waited for a busy manager and reached
     it after it had landed both lanes. A running lane's wake (a dialog, a stuck turn) is only dropped once it landed."""
     if not isinstance(st, dict):
@@ -315,7 +315,7 @@ def stale_wake(st):
 
 
 def drop_stale(s, m, st):
-    """True when `m`'s pending wake was dropped because the lane already landed (W125); logs one line."""
+    """True when `m`'s pending wake was dropped because the lane already landed; logs one line."""
     why = stale_wake(st) if m.get('wake') else None
     if why:
         slog(f"wake dropped — {os.path.basename(str(st.get('goal')))}: {why}")
@@ -325,7 +325,7 @@ def drop_stale(s, m, st):
 
 
 def deliver_wake(s, m, q, st=None):
-    e = route(q, st)  # W147 U2: only the manager of the lane's own repo
+    e = route(q, st)  # only the manager of the lane's own repo
     mgr = e and e['surface']
     if not mgr or mgr == s:
         m.pop('wake', None)
@@ -342,29 +342,34 @@ def save_mem(mem):
 
 @contextlib.contextmanager
 def stop_held():
-    """Hold a stop signal (SIGTERM, what `ensure` sends an old supervisor) back until the block is done."""
+    """Hold a stop signal (SIGTERM, what `ensure` sends an old supervisor) back until the block is done, then act on
+    it. A handler swap, not a signal mask: the kernel hands a process-wide SIGTERM to any thread that does not block
+    it, so a mask on this thread alone let the stop through mid-block whenever another thread was running."""
+    held = []
     try:
-        old = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
-    except (AttributeError, ValueError, OSError):
-        old = None
+        prev = signal.signal(signal.SIGTERM, lambda sig, frame: held.append(sig))
+    except (AttributeError, ValueError, OSError):  # not the main thread: nothing to hold with
+        prev = False
     try:
         yield
     finally:
-        if old is not None:
-            signal.pthread_sigmask(signal.SIG_SETMASK, old)
+        if prev is not False:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL if prev is None else prev)
+            if held:
+                signal.raise_signal(signal.SIGTERM)  # runs the restored handler here and now (default: the stop)
 
 
 def deliver_wakes(mem, q, states=None, save=None):
-    """W58 U2: every lane wake pending this tick goes to the manager as ONE prompt naming all of them (8 lanes ending
+    """Every lane wake pending this tick goes to the manager as ONE prompt naming all of them (8 lanes ending
     at once once woke it 8 times, one per tick). Not idle → all stay pending and go together on a later tick.
-    W125: `states` (surface → lane state) drops the wake of a lane that landed while it waited.
+    `states` (surface → lane state) drops the wake of a lane that landed while it waited.
     3 Dec: a wake typed at 11:29:54 was typed again at 11:31:03 — `ensure` stopped the supervisor in the same second,
     before the tick saved its memory, so the next one read the wake as still pending. `save` (the tick passes
     save_mem) writes the memory as soon as the wake is in the tab, and a stop signal waits for that. → True when a
     wake reached the manager."""
     states = states or {}
     lanes_ = [(s, m) for s, m in mem.items() if not s.startswith('~') and isinstance(m, dict) and m.get('wake')]
-    by = {}  # W147 U2: manager tab → (its entry, [(lane, mem)]): each repo's manager hears only its own lanes
+    by = {}  # manager tab → (its entry, [(lane, mem)]): each repo's manager hears only its own lanes
     for s, m in lanes_:
         e = route(q, states.get(s))
         mgr = e and e['surface']
@@ -389,7 +394,7 @@ def deliver_wakes(mem, q, states=None, save=None):
 
 
 def _wake_q(q, e, st):
-    """W147 U2: the queue as a lane wake sees it: `handoff` is the file the lane's block went to (its own repo's
+    """The queue as a lane wake sees it: `handoff` is the file the lane's block went to (its own repo's
     manager's file), not the file of whichever manager registered last."""
     f = (e or {}).get('handoff') or (handoff.target(st) if st else None)
     return dict(q, handoff=f) if f else q
@@ -397,8 +402,8 @@ def _wake_q(q, e, st):
 
 def wake_manager(mgr, text, q):
     """Type ONE event prompt into the manager tab when it is idle; True when it got there. `q['handoff']` is the
-    file it is told to read (W147 U2: a lane wake passes the hand-off file of the lane's own repo, see _wake_q)."""
-    if agent_state(mgr) == 'shell' or not idle(mgr):  # W116: a manager tab that came back as a shell waits
+    file it is told to read (a lane wake passes the hand-off file of the lane's own repo, see _wake_q)."""
+    if agent_state(mgr) == 'shell' or not idle(mgr):  # a manager tab that came back as a shell waits
         return False
     if safe_to_clear(mgr):
         clear_tab(mgr)
@@ -413,7 +418,7 @@ def wake_manager(mgr, text, q):
     return False
 
 
-# W41 U3: one alert for a repeating error. Every guarded step logs through report_error(); the state lives in
+# One alert for a repeating error. Every guarded step logs through report_error(); the state lives in
 # supervisor/errors.json (it outlives a U2 restart). The same `<where>: <error>` again is not a new log line: one
 # "(repeated N times since HH:MM)" line an hour, and on its ERR_ALERT_AFTER-th time ONE alert. A round of the run
 # loop without it (errors_round_end) = it works again: logged once, and told when it had been alerted.
@@ -514,7 +519,7 @@ def deliver_error_wake(q, at=None):
 
 
 def safe_to_clear(s):
-    """The manager's own last verdict line says so (owner 27 Nov: "you gotta run clear time to time")."""
+    """The manager's own last verdict line says so ."""
     a = bk(s).read_screen(s)
     found = VERDICT_RE.findall('\n'.join(a.splitlines()[-40:])) if a is not None else []
     return bool(found) and found[-1] == 'Safe'
@@ -606,21 +611,21 @@ def handle(s, st, m, q, at, hold=None, woke=0, deliver=True):
 
 def run_resume(s, name, why, crash_at=None):
     env = dict(os.environ, CMUX_SURFACE_ID=s)
-    if crash_at:  # W119: after a terminal crash, a cut cycle's resume prompt says so
+    if crash_at:  # after a terminal crash, a cut cycle's resume prompt says so
         env[ap.CRASH_ENV] = str(int(crash_at))
     r = subprocess.run([sys.executable, NIGHTLANE, 'resume'], env=env, capture_output=True, text=True)
     slog(f'RESUME {name} {why} → {r.stdout.strip() or r.stderr.strip()}')
 
 
 def gone_or_unreadable(s, st, m, name, key, at=None):
-    """Before typing: a closed tab (cmux tree), or one where only a shell is left (W116) → alert once, True.
-    W118: a shell tab is first a sign the terminal restarted — the next tick's auto_recover brings the agent back;
+    """Before typing: a closed tab (cmux tree), or one where only a shell is left → alert once, True.
+    A shell tab is first a sign the terminal restarted — the next tick's auto_recover brings the agent back;
     the alert comes only when automatic recovery is off or already tried on this lane in the last RECOVER_CAP×2."""
     if tab_exists(s) is False:
         alert(m, f'closed:{name}:{key}', t('sup.closed', name=name),
               f'tab {s} of {name} is closed (not in `cmux tree`) while the lane is {st["status"]}.')
         return True
-    if agent_state(s) == 'shell':  # W116: the agent died (terminal crash); typing would hit the shell
+    if agent_state(s) == 'shell':  # the agent died (terminal crash); typing would hit the shell
         now = at if at is not None else time.time()
         if auto_recover_on() and now - (m.get('recover_tried') or 0) > 2 * RECOVER_CAP:
             m['shell'] = int(now)
@@ -633,7 +638,7 @@ def gone_or_unreadable(s, st, m, name, key, at=None):
 
 
 def agent_state(s):
-    """W116: 'agent' | 'shell' | 'gone' | None for tab `s`; None when the backend cannot tell (or fails)."""
+    """'agent' | 'shell' | 'gone' | None for tab `s`; None when the backend cannot tell (or fails)."""
     try:
         return bk(s).agent_state(s)
     except Exception:
@@ -719,22 +724,22 @@ def quarantine(s, st, m, at, name, reason):
 
 
 def long_turn_secs():
-    """fix-long-turn U1: one reply busy longer than this (NIGHTLANE_LONG_TURN_MIN, config `long_turn_min`, minutes,
+    """One reply busy longer than this (NIGHTLANE_LONG_TURN_MIN, config `long_turn_min`, minutes,
     default 30) is a long turn."""
     return max(1.0, _num('NIGHTLANE_LONG_TURN_MIN', 30)) * 60
 
 
-LONG_TURN_PRIME = 300  # fix-long-turn-tests U1: the process table is first read this long before the limit
+LONG_TURN_PRIME = 300  # the process table is first read this long before the limit
 
 
 def long_turn_cap_secs():
-    """fix-long-turn-tests U1: past this (NIGHTLANE_LONG_TURN_CAP_MIN, config `long_turn_cap_min`, minutes, default
+    """Past this (NIGHTLANE_LONG_TURN_CAP_MIN, config `long_turn_cap_min`, minutes, default
     3× long_turn_min) a long reply is alerted even while a command in it is still busy: a hung test still surfaces."""
     return max(long_turn_secs(), _num('NIGHTLANE_LONG_TURN_CAP_MIN', 3 * long_turn_secs() / 60) * 60)
 
 
 def lane_roots(s, st, rows):
-    """fix-long-turn-tests U1: the pids the lane's session runs under — a headless runner's pid, a claude-bg session's
+    """The pids the lane's session runs under — a headless runner's pid, a claude-bg session's
     pid, or the top of the tab's terminal (its tty in the cmux tree) — or [] when none can be found."""
     pid = st.get('runner_pid')
     if isinstance(pid, int) and pid > 0:
@@ -751,7 +756,7 @@ def lane_roots(s, st, rows):
 
 
 def busy_command(s, st, m, at, table=None):
-    """fix-long-turn-tests U1: the short name of a command the lane's session runs that gained CPU time since the
+    """The short name of a command the lane's session runs that gained CPU time since the
     last read ('tests' for a test runner, else e.g. 'make'), or None (nothing busy, or the process table / the
     lane's pid cannot be read: then the long-turn alert works as before). The last read is kept in
     mem['long_turn_cpu'] = {'at', 'since', 'cpu': {pid: seconds}, 'cmd'}; reads closer than proctree.MIN_GAP reuse it."""
@@ -774,7 +779,7 @@ def busy_command(s, st, m, at, table=None):
 
 
 def long_turn(s, st, m, at):
-    """fix-long-turn U1: the lane's current reply has run longer than long_turn_secs() and its screen still shows a
+    """The lane's current reply has run longer than long_turn_secs() and its screen still shows a
     reply running (the working footer, or `Waiting for background work`) → mem['long_turn'] = {'cycle', 'since',
     'kind'} and that mark is returned; otherwise the mark is dropped and None returned. The reply starts at
     `cycle_started` (set at the cycle start and again when a resume prompt lands), so a Stop / new cycle / resume
@@ -787,7 +792,7 @@ def long_turn(s, st, m, at):
         mark = None
     if not isinstance(since, (int, float)) or at - since < long_turn_secs():
         if isinstance(since, (int, float)) and at - since >= long_turn_secs() - LONG_TURN_PRIME:
-            busy_command(s, st, m, at)  # fix-long-turn-tests U1: a first CPU read, so the limit compares two
+            busy_command(s, st, m, at)  # a first CPU read, so the limit compares two
         return None
     kind = bk(s).turn_state(s)
     if kind is None:
@@ -799,7 +804,7 @@ def long_turn(s, st, m, at):
         return None
     cmd = busy_command(s, st, m, at)
     if cmd:
-        kind = 'tests'  # fix-long-turn-tests U1: a command in the reply is still using CPU — not a stuck reply
+        kind = 'tests'  # a command in the reply is still using CPU — not a stuck reply
     if not mark:
         mark = m['long_turn'] = {'cycle': key, 'since': since, 'kind': kind}
         slog(f"LONG TURN {os.path.basename(st['goal'])} in {s}: cycle {key} has been inside one reply for "
@@ -815,11 +820,11 @@ def long_turn(s, st, m, at):
     return mark
 
 
-LONG_TURN_REPEAT = _num('NIGHTLANE_LONG_TURN_REPEAT', 7200)  # fix-long-turn U2: the alert again at most this often
+LONG_TURN_REPEAT = _num('NIGHTLANE_LONG_TURN_REPEAT', 7200)  # the alert again at most this often
 
 
 def tell_long_turn(s, st, m, mark, at):
-    """fix-long-turn U2: one alert per long turn (manager tab + notifier, like every other alert), again only after
+    """One alert per long turn (manager tab + notifier, like every other alert), again only after
     LONG_TURN_REPEAT (2 h) while the same reply still runs. `mark['told']` = when it was last said."""
     told = mark.get('told')
     if isinstance(told, (int, float)) and at - told < LONG_TURN_REPEAT:
@@ -828,7 +833,7 @@ def tell_long_turn(s, st, m, mark, at):
     name, mins = os.path.basename(st['goal']), int((at - mark['since']) // 60)
 
     def screen(lang_=None):
-        if mark.get('kind') == 'tests' and mark.get('cmd'):  # fix-long-turn-tests U2: past the hard cap
+        if mark.get('kind') == 'tests' and mark.get('cmd'):  # past the hard cap
             return t('sup.long_turn_cmd', lang_, cmd=mark['cmd'], cap=int(long_turn_cap_secs() // 60))
         return t('sup.long_turn_bg' if mark.get('kind') == 'background' else 'sup.long_turn_busy', lang_)
     alert(m, f"long:{name}:{mark['cycle']}:{mark['since']}:{int(at)}",
@@ -837,7 +842,7 @@ def tell_long_turn(s, st, m, mark, at):
 
 
 def running_lines(mem=None, at=None):
-    """fix-long-turn-tests U2: `supervisor status` lists each lane whose long reply is a command still using CPU:
+    """`supervisor status` lists each lane whose long reply is a command still using CPU:
     `  running tests for 42 min: NIGHTLANE-x.md (tab S)` — no alert for it until the command goes idle or the cap."""
     from nightlane import dashboard_data
     mem = jload(MEM, {}) if mem is None else mem
@@ -877,7 +882,7 @@ def act(s, st, m, q, at, hold=None, woke=0):
         return
     chained = s in q.get('chains', {})
     if status not in ('running', 'stalled'):
-        m.pop('long_turn', None)  # fix-long-turn U1: the reply ended with the cycle
+        m.pop('long_turn', None)  # the reply ended with the cycle
         m.pop('long_turn_cpu', None)
     if status in ('running', 'stalled'):
         quiet = at - last_activity(s, st, woke)
@@ -893,7 +898,7 @@ def act(s, st, m, q, at, hold=None, woke=0):
                   tg=False, wake=False)
             return
         if st.get('backend') == 'herdr' and readiness(s, ws) == 'input':
-            # v3 U31: herdr's own agent state is cheap (no screen scrape) and exact, so a blocked herdr lane is
+            # herdr's own agent state is cheap (no screen scrape) and exact, so a blocked herdr lane is
             # reported at once, not after SILENT; the key matches the polled one below, so it is one alert per cycle
             alert(m, f"input:{name}:{st.get('cycle')}", t('sup.input', name=name),
                   f'pane {s} of {name} is blocked on a dialog (herdr agent state); not typed into.', wake=False)
@@ -905,7 +910,7 @@ def act(s, st, m, q, at, hold=None, woke=0):
             limit_step(s, st, m, at, name, lim, ws)
             return
         if long_turn(s, st, m, at):
-            return  # fix-long-turn U1: a reply is still running — never typed into, no resume try counted
+            return  # a reply is still running — never typed into, no resume try counted
         if quiet < (SILENT if status == 'running' else STALL_GRACE):
             return
         key = str(st['cycle'])
@@ -954,7 +959,7 @@ def act(s, st, m, q, at, hold=None, woke=0):
 
 
 def backup_handoff(s, st, m, at):
-    """W39: the finish writes the hand-off block; this only fills one the finish could not write (keyed, so never
+    """The finish writes the hand-off block; this only fills one the finish could not write (keyed, so never
     twice). Tab and headless lanes alike."""
     if (st.get('status') == 'finished' and st.get('finished_at') and m.get('handoff') != st['finished_at']
             and at - ts(st['finished_at']) < RECENT):
@@ -962,13 +967,13 @@ def backup_handoff(s, st, m, at):
         p = handoff.target(st)
         if not p and not handoff.throwaway(st) and st.get('finished_reason') != handoff.SKIP_REASON:
             slog(f"HANDOFF {os.path.basename(st['goal'])} kept in its report: no manager for repo {lane_home(st)}, "
-                 f"nobody woken")  # W147 U2
+                 f"nobody woken")
         elif p and handoff.write(s, st):
             slog(f"HANDOFF {os.path.basename(st['goal'])} written to {p}")
 
 
 def end_gate(s, st, m, q, at, prev):
-    """W58 U1: a lane end is handed off (block + wake) only when it is news. Judged once, the first tick that sees
+    """A lane end is handed off (block + wake) only when it is news. Judged once, the first tick that sees
     this finish: new when it is at most FRESH old and not older than the last tick before this one (`prev`, None on
     a first start), i.e. the supervisor that ran before never saw it. Until it is handled, a branch merged into its
     base or a removed worktree also makes it no news. No news → marked handled quietly (the chain of a chained lane
@@ -1000,7 +1005,7 @@ def end_gate(s, st, m, q, at, prev):
 
 
 def end_alert(s, st, m, q, at):
-    """A finished lane with no chain behind it still has a manager: tell it, once (27 Nov "u act dead")."""
+    """A finished lane with no chain behind it still has a manager: tell it, once."""
     if (st.get('status') == 'finished' and not is_manager(q, s) and st.get('finished_at')
             and st.get('finished_reason') != 'stopped by command'  # the manager's own stop is not news
             and m.get('handled') != st['finished_at'] and SETTLE <= at - ts(st['finished_at']) < RECENT):
@@ -1015,7 +1020,7 @@ def end_alert(s, st, m, q, at):
 
 
 def headless_finish(s, st, m, q, at, deliver=True):
-    """W39 U5: a headless lane's runner owns it while it runs, but its finish is news for the manager like a tab
+    """A headless lane's runner owns it while it runs, but its finish is news for the manager like a tab
     lane's: the backup block and the one `end:` wake (same keys as `act`). Never reads, resumes or clears its "tab"."""
     if st.get('status') != 'finished':
         return
@@ -1035,7 +1040,7 @@ def limited_until(st, at):
 
 
 def closable(s, st, m, q):
-    """A finished lane tab nobody needs: its summary ran (or its summary spawn gave up, W90), nobody typed in it
+    """A finished lane tab nobody needs: its summary ran (or its summary spawn gave up), nobody typed in it
     since, nothing queued or pending."""
     return bool(st.get('status') == 'finished' and (st.get('summary_at') or st.get('summary_gaveup_at'))
                 and not st.get('human_at')
@@ -1044,7 +1049,7 @@ def closable(s, st, m, q):
 
 
 def open_questions(st):
-    """W130: what a finished lane still asks the owner: structured `st['questions']` items without `answered`
+    """What a finished lane still asks the owner: structured `st['questions']` items without `answered`
     (the fix-inbox contract), `st['owner_questions']`, the goal's BLOCKED(owner) units, and the `**Ask:**` lines of
     the progress file's last block. A list of short texts; empty = nothing open."""
     out = [str(x.get('question') or x.get('id') or '?') for x in st.get('questions') or []
@@ -1060,7 +1065,7 @@ def open_questions(st):
 
 
 def close_blocker(s, st, m):
-    """W130 SAFETY: why this finished tab must stay open, or None. Only a tab `nightlane run` opened for the lane,
+    """SAFETY: why this finished tab must stay open, or None. Only a tab `nightlane run` opened for the lane,
     after its hand-off went out, with no question open; the config switch turns closing off."""
     if not config.close_finished_tabs():
         return 'close_finished_tabs is off'
@@ -1072,7 +1077,7 @@ def close_blocker(s, st, m):
     if qs:
         return f'open question: {qs[0][:80]}'
     why = str(st.get('finished_reason') or '')
-    if why.startswith('needs you: '):  # W148: the lane ended because only the owner can move it on
+    if why.startswith('needs you: '):  # the lane ended because only the owner can move it on
         return why[:100]
     return None
 
@@ -1085,7 +1090,7 @@ def _kept(s, st, m, why):
 
 
 def kept_lines(mem=None):
-    """W148: `tab <s> (<goal>) stays open: <why>` for each finished lane tab the close rule keeps open (its last
+    """`tab <s> (<goal>) stays open: <why>` for each finished lane tab the close rule keeps open (its last
     logged reason), so `supervisor status` says which tabs stay and why. A closed tab or a re-used one is not listed."""
     mem = jload(MEM, {}) if mem is None else mem
     out = []
@@ -1097,16 +1102,15 @@ def kept_lines(mem=None):
 
 
 def keep_screen(s, text):
-    """W130: what the tab said last, kept beside the lane state (`<lane>.screen.txt`) for the hand-off/Done view."""
+    """What the tab said last, kept beside the lane state (`<lane>.screen.txt`) for the hand-off/Done view."""
     with contextlib.suppress(OSError):
         with open(os.path.join(ap.STATE_DIR, f'{s}.screen.txt'), 'w') as f:
             f.write('\n'.join(text.rstrip().splitlines()[-80:]) + '\n')
 
 
 def close_finished(s, st, m, q, at):
-    """Owner 29 Nov 2026: "i also closed 5-6 session of yours … you had to do it auto". W130 (2 Dec, 7 finished
-    lane tabs open for hours): close the lane tab once its summary sat unchanged CLOSE_GRACE s (10 min) at an idle
-    prompt, its hand-off is written, no question is open, and nightlane opened the tab. W148 (3 Dec): the summary
+    """Finished lane tabs pile up and stay open for hours unless something closes them: close the lane tab once its summary sat unchanged CLOSE_GRACE s (10 min) at an idle
+    prompt, its hand-off is written, no question is open, and nightlane opened the tab. The summary
     need not end "Safe to /clear" (nightlane's own summary prompt never asks for it, so five finished tabs stayed
     open for hours); a summary that says "NOT safe to /clear" still keeps the tab, as does a "needs you" end.
     A screen that cannot be read is "gone" only when the backend says the tab is not there: on 2 Dec one failed
@@ -1140,7 +1144,7 @@ def close_finished(s, st, m, q, at):
         if draft is True or (said and said[-1] == 'NOT safe'):
             _kept(s, st, m, 'draft in the prompt' if draft is True else 'needs you: its summary says "NOT safe to /clear"')
             return False
-    elif draft is not False:  # W90: the summary never ran, so no verdict; the prompt must be seen empty
+    elif draft is not False:  # the summary never ran, so no verdict; the prompt must be seen empty
         return False
     keep_screen(s, a)
     ok = bk(s).close_tab(s, ws)
@@ -1156,7 +1160,7 @@ def tick(at=None):
     at = at or time.time()
     mem = jload(MEM, {})
     try:
-        drop_dead(mem)  # W142: a dead chain can never fire and only blocks the morning report
+        drop_dead(mem)  # a dead chain can never fire and only blocks the morning report
     except Exception as e:
         report_error('dead chains', repr(e), at)
     q = jload(QUEUE, {})
@@ -1177,7 +1181,7 @@ def tick(at=None):
                     m['next_resume'] += gap
                 if isinstance(m.get('pending'), dict):
                     m['pending']['ts'] = m['pending'].get('ts', at) + gap
-        for r in (mem.get('~backend') or {}).values():  # W41 U4: the sleep is not time the terminal was down
+        for r in (mem.get('~backend') or {}).values():  # the sleep is not time the terminal was down
             if isinstance(r, dict) and isinstance(r.get('since'), (int, float)):
                 r['since'] += gap
     prev = clock.get('at') if isinstance(clock.get('at'), (int, float)) else None
@@ -1216,13 +1220,13 @@ def tick(at=None):
     tabs = []
     for s, st in all_lanes:
         if s in moved:
-            continue  # it is a headless lane now (or W118 just recovered it); the next tick sees it as it is
+            continue  # it is a headless lane now (or recover just brought it back); the next tick sees it as it is
         if st.get('backend') == 'headless':
-            # v3 U8: its runner process owns it (limits, retries); it still counts for the breaker above.
-            # v3 U20: but a runner that died (reboot, OOM, killed shell) is restarted by the watchdog.
+            # Its runner process owns it (limits, retries); it still counts for the breaker above.
+            # But a runner that died (reboot, OOM, killed shell) is restarted by the watchdog.
             try:
                 watchdog(s, st, mem.setdefault(s, {}), at, hold)
-                headless_finish(s, st, mem[s], q, at, deliver=False)  # W58 U2: one wake below
+                headless_finish(s, st, mem[s], q, at, deliver=False)  # one wake below
             except Exception as e:
                 report_error(f'watchdog {s}', repr(e), at)
             continue
@@ -1254,7 +1258,7 @@ def tick(at=None):
             closed += bool(close_finished(s, st, mem[s], q, at))
         except Exception as e:
             report_error(s, repr(e), at)
-    if closed:  # W130: the panes changed — re-tile the lanes still running now, not a tick later
+    if closed:  # the panes changed — re-tile the lanes still running now, not a tick later
         (mem.get('~tiles') or {}).pop('sig', None)
         try:
             tend_lane_tabs(all_lanes, mem)
@@ -1269,7 +1273,7 @@ def tick(at=None):
     except Exception as e:
         report_error('manager alert', repr(e), at)
     try:
-        from nightlane import remind  # W121: durable reminders, into the manager tab (or their own --tab)
+        from nightlane import remind  # durable reminders, into the manager tab (or their own --tab)
         remind.deliver(q, at)
     except Exception as e:
         report_error('reminders', repr(e), at)
@@ -1284,7 +1288,7 @@ def tick(at=None):
 
 
 def failed_starts(mem, at):
-    """W63: one alert per tab `run` launched that has no lane file a minute later (the launch never ran or died)."""
+    """One alert per tab `run` launched that has no lane file a minute later (the launch never ran or died)."""
     from nightlane import run
     for tab, e in run.check_starts(at):
         goal = os.path.basename(str(e.get('goal')))
@@ -1297,7 +1301,7 @@ WATCHDOG_GRACE = _num('NIGHTLANE_SUP_WATCHDOG_GRACE', 120)  # a dead runner this
 
 
 def watchdog(s, st, m, at, hold=None):
-    """v3 U20: a live headless lane whose runner process is gone gets `nightlane headless <goal>` again (the runner
+    """A live headless lane whose runner process is gone gets `nightlane headless <goal>` again (the runner
     continues at the same cycle and deadline). Not when: the owner pressed ctrl-c (`interrupted`), the deadline is
     past, the heartbeat is fresh (a runner that is just starting, or a live one: see headless.runner_state), the machine just woke / the breaker holds, or
     NIGHTLANE_SUP_WATCHDOG=0. Restarts count toward the quarantine gate, so a runner that keeps dying stops being
@@ -1307,7 +1311,7 @@ def watchdog(s, st, m, at, hold=None):
         return None
     if st.get('status') not in ap.LIVE or st.get('interrupted'):
         return None
-    # U27: a live pid only counts with a fresh heartbeat (the runner beats during limit waits and pauses too);
+    # A live pid only counts with a fresh heartbeat (the runner beats during limit waits and pauses too);
     # a stale one on a pid that isn't an nightlane runner is pid reuse after a reboot → the runner is dead.
     state = headless.runner_state(st, s, at, stale=2 * WATCHDOG_GRACE)
     if state == 'alive':
@@ -1347,7 +1351,7 @@ def watchdog(s, st, m, at, hold=None):
     return 'restart'
 
 
-# W41 U4 / W45: a tab lane whose terminal program is gone for good moves to the headless backend. Once a tick, each
+# A tab lane whose terminal program is gone for good moves to the headless backend. Once a tick, each
 # tab backend a running lane uses is pinged. "down" (connection refused / no socket / not found: backends.down_reason)
 # starts a clock in mem['~backend']; any answer stops it. After FALLBACK_AFTER minutes of "down" a running lane is
 # stopped like `nightlane stop` does and its goal goes on headless, from the same cycle, deadline and limits.
@@ -1431,13 +1435,13 @@ def watch_backends(all_lanes, mem, at, hold=None):
 
 
 def auto_recover_on():
-    """W118: config `[sup] auto_recover` / NIGHTLANE_SUP_AUTO_RECOVER (default on)."""
+    """Config `[sup] auto_recover` / NIGHTLANE_SUP_AUTO_RECOVER (default on)."""
     v = str(ap._cfg('NIGHTLANE_SUP_AUTO_RECOVER', '1') or '1').strip().lower()
     return v not in ('0', 'off', 'false', 'no', 'never')
 
 
 def restart_seen(mem, at, why, backend='cmux', crash=None):
-    """W118: note that the terminal app restarted (first sign wins; `crash` = when it went down, when known);
+    """Note that the terminal app restarted (first sign wins; `crash` = when it went down, when known);
     auto_recover acts once the tabs settle."""
     r = mem.setdefault('~recover', {})
     if r.get('since'):
@@ -1450,7 +1454,7 @@ _BOOT = {}
 
 
 def booted():
-    """W122: this computer's boot time, read once per supervisor process (it cannot change while we run)."""
+    """This computer's boot time, read once per supervisor process (it cannot change while we run)."""
     if 'at' not in _BOOT:
         from nightlane import recover as rc
         _BOOT['at'] = rc.boot_time()
@@ -1458,7 +1462,7 @@ def booted():
 
 
 def after_boot(mem, at, boot):
-    """W122: the first tick after a reboot (launchd starts the supervisor at login): live tab lanes whose heartbeat
+    """The first tick after a reboot (launchd starts the supervisor at login): live tab lanes whose heartbeat
     predates the boot lost their agents → the same recovery as after a cmux crash (crash time = their last
     heartbeat). Their terminal not running yet → said once; the headless fallback rule (watch_backends) applies."""
     from nightlane import recover as rc
@@ -1486,7 +1490,7 @@ def after_boot(mem, at, boot):
 
 
 def auto_recover(all_lanes, mem, at, hold=None):
-    """W118: a terminal restart was seen (it answers again after being down, the cmux app pid changed, or a lane
+    """A terminal restart was seen (it answers again after being down, the cmux app pid changed, or a lane
     tab turned into a bare shell) → wait until the tabs settle (tree unchanged RECOVER_SETTLE s, at most
     RECOVER_CAP s after the restart), then run `nightlane recover` once, each lane counted by the quarantine gate,
     and send ONE notify. → the tab ids recover handled (the tick leaves them alone this round)."""
@@ -1520,7 +1524,7 @@ def auto_recover(all_lanes, mem, at, hold=None):
 
 
 def run_recovery(mem, at, r, b, surfaces=None):
-    """W118: one pass of `nightlane recover` from the supervisor + one notify. → tab ids it touched."""
+    """One pass of `nightlane recover` from the supervisor + one notify. → tab ids it touched."""
     from nightlane import recover as rc
     mem['~recover'] = {'pid': r.get('pid'), 'done': int(at), 'boot': r.get('boot')}
     steps = rc.plan(at)
@@ -1641,7 +1645,7 @@ def reach_lines(hb=None):
 
 
 def morning_report(q, mem, at):
-    """U12: once every lane of the night has finished and nothing is pending (no live/held lane, no queued chain,
+    """Once every lane of the night has finished and nothing is pending (no live/held lane, no queued chain,
     no pending start or wake), send ONE Turkish Telegram report. Keyed on the set of finished_at values, so the
     same night is never reported twice and a new finish makes a new report. Also kept in supervisor/report.txt."""
     rows = [(s, st) for s, st in lanes()]
@@ -1650,7 +1654,7 @@ def morning_report(q, mem, at):
     if any(isinstance(m, dict) and (m.get('pending') or m.get('wake')) for m in mem.values()):
         return False
     if any(chain and not chain_dead(s, chain, mem, exists=_gone) for s, chain in (q.get('chains') or {}).items()):
-        return False  # W142 U3: a chain that can never start (ticked, or its lane finished and was handled) waits on nothing
+        return False  # a chain that can never start (ticked, or its lane finished and was handled) waits on nothing
     done = []
     for s, st in rows:
         try:
@@ -1681,7 +1685,7 @@ def morning_report(q, mem, at):
 
 
 def refresh_sidebar(s, m):
-    """U8: every tick re-paints a live/held lane's cmux pill + progress (cmux restarts lose them); a finished lane
+    """Every tick re-paints a live/held lane's cmux pill + progress (cmux restarts lose them); a finished lane
     is cleared once (mem `sb_cleared`), not every tick forever. Never raises."""
     try:
         st = ap.load(s)
@@ -1698,7 +1702,7 @@ def refresh_sidebar(s, m):
 
 
 def tend_lane_tabs(all_lanes, mem):
-    """W103 + W98, after the pills are painted (fresh units), with ONE `cmux tree` read: put back the `name · d/t`
+    """Tab titles and layout self-heal, after the pills are painted (fresh units), with ONE `cmux tree` read: put back the `name · d/t`
     title of every tiled lane tab Claude retitled, then self-heal the layout (split off lanes stacked while a pane
     slot is free, move a lane out of another project's manager workspace) — skipped when the panes did not change
     since the last tick that had nothing to fix. Nothing is read when no running lane shares a workspace (cmux), nor
@@ -1755,7 +1759,7 @@ def home_counts(project, all_lanes):
 
 
 def tend_home(q, all_lanes):
-    """W95 + W97: the registered manager's cmux workspace keeps its name `<project> ★ talk here`, its live
+    """The registered manager's cmux workspace keeps its name `<project> ★ talk here`, its live
     description (`2 lanes running · 1 question for you` / `all quiet`) and its place (first in its pinned group
     `<project> ★`). One `cmux tree` + one group list read a tick, only when a manager tab is registered on cmux;
     only that workspace and its group are touched. Each fix is logged."""
@@ -1769,7 +1773,7 @@ def tend_home(q, all_lanes):
         return []
     done = cmux_home.keep_home(b, q, *home_counts(project, all_lanes), lanes=all_lanes, project_of=_project)
     left = next((x for x in done if x.startswith('group-left')), None)
-    if left != _GROUP_LEFT.get(project):  # fix-tidy U4: one line when the group is left alone, not one a tick
+    if left != _GROUP_LEFT.get(project):  # one line when the group is left alone, not one a tick
         _GROUP_LEFT[project] = left
         if left:
             slog(f"manager workspace: group not touched, not sure it is this project's — {left.split(': ', 1)[1]}")
@@ -1784,7 +1788,7 @@ _GROUP_LEFT = {}  # project → the last 'group-left: …' said in the log
 
 
 def code_fingerprint(root=None):
-    """W41 U1: a short fingerprint of the installed nightlane code — path, size and mtime of every .py file under the
+    """A short fingerprint of the installed nightlane code — path, size and mtime of every .py file under the
     package (no file is read, so it is cheap enough for every tick). A `pipx install --force` or a `git pull` of an
     editable install changes it."""
     root = root or PKG_DIR
@@ -1811,12 +1815,12 @@ def started_code(at=None):
 
 
 def old_code():
-    """W41 U1: the warning line when the running supervisor's heartbeat names other code than is on disk now, else
+    """The warning line when the running supervisor's heartbeat names other code than is on disk now, else
     None (no heartbeat, or one from before U1, says nothing)."""
     hb = jload(HEARTBEAT, {})
     if not isinstance(hb, dict) or not hb.get('code'):
         return None
-    # W61: compare with the files of the copy the supervisor runs from (heartbeat `pkg`), not the caller's copy
+    # Compare with the files of the copy the supervisor runs from (heartbeat `pkg`), not the caller's copy
     pkg = hb.get('pkg') if isinstance(hb.get('pkg'), str) and os.path.isdir(hb['pkg']) else None
     if hb['code'] == code_fingerprint(pkg):
         return None
@@ -1825,7 +1829,7 @@ def old_code():
 
 
 def new_code_due(seen, now_code=None):
-    """W41 U2: True when the installed files differ from the ones this process started with, and showed the same new
+    """True when the installed files differ from the ones this process started with, and showed the same new
     fingerprint at the previous check too (so a half-done install, still changing, is not caught). `seen` is the
     caller's dict between checks."""
     cur = now_code or code_fingerprint()
@@ -1842,14 +1846,14 @@ LOCK_FD_ENV = 'NIGHTLANE_SUP_LOCK_FD'
 
 
 def restart_self(lock):
-    """W41 U2: replace this process with a fresh `supervisor.py run` on the new code — same pid (so the pid file and
+    """Replace this process with a fresh `supervisor.py run` on the new code — same pid (so the pid file and
     the launchd/systemd job stay right) and the same open pid-file lock, handed over by fd number so no second
     supervisor can slip in between. Only called between ticks: no lane or queue lock is held then."""
     slog('new nightlane code installed: restarting')
     script = _script()
     if os.path.isfile(script):
         argv = [sys.executable, script, 'run']
-    else:  # W62 U2: started from a lane's worktree that was removed — python would only say "can't open file"
+    else:  # started from a lane's worktree that was removed — python would only say "can't open file"
         argv = installed_runner()
         if not argv:
             restart_gone(script, 'no installed nightlane was found')
@@ -1872,7 +1876,7 @@ def _script():
 
 
 def restart_gone(script, why):
-    """W62 U2: the code to restart on is gone and nothing else can take over: ONE alert to the owner, then exit (the
+    """The code to restart on is gone and nothing else can take over: ONE alert to the owner, then exit (the
     pid-file lock goes with the process, so a later `nightlane supervisor ensure` starts a fresh one). Retrying every
     tick would only repeat the alert."""
     slog(f'ALERT restart-gone: {script} is gone and {why}; supervisor stopped')
@@ -1897,7 +1901,7 @@ def _inherited_lock():
 
 
 def write_heartbeat(at, all_lanes, reach=None):
-    """Dead-man switch: the dashboard calls the supervisor stale/down when this file stops moving. W41 U1: it also
+    """Dead-man switch: the dashboard calls the supervisor stale/down when this file stops moving. it also
     names the code the supervisor runs (package version + fingerprint of the files, as they were at its start)."""
     try:
         run_code = started_code(at)
@@ -1923,7 +1927,7 @@ CMUX_TAB_VARS = ('CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'CMUX_PANEL_ID', 'CMUX_
 
 
 def under_cmux(env=None):
-    """W126 U2: is cmux the terminal here — a cmux tab's own variables, or `NIGHTLANE_BACKEND = cmux`? (A bare
+    """Is cmux the terminal here — a cmux tab's own variables, or `NIGHTLANE_BACKEND = cmux`? (A bare
     CMUX_BUNDLED_CLI_PATH only says where the cmux program is.) With `env` given, only `env` is read."""
     real = env is None
     env = os.environ if real else env
@@ -1940,7 +1944,7 @@ def launchd_undo(path):
 
 
 def shell_installed(env=None):
-    """W126 U2: the shell rc file (from $SHELL) when it has the install-shell block, else None."""
+    """The shell rc file (from $SHELL) when it has the install-shell block, else None."""
     env = os.environ if env is None else env
     _, path = shell_rc(env.get('SHELL', ''))
     text = _rc_text(path) if path else None
@@ -1957,7 +1961,7 @@ def install_launchd(argv):
     a = p.parse_args(argv)
     path = os.path.join(a.dir, f'{LAUNCHD_LABEL}.plist')
     cmux = under_cmux()
-    if cmux and not a.force:  # W126 U2: launchd starts it outside every cmux tab, and cmux refuses it there
+    if cmux and not a.force:  # launchd starts it outside every cmux tab, and cmux refuses it there
         print(t('sup.launchd_cmux'))
         if os.path.exists(path):
             print(t('sup.launchd_cmux_old', path=path, undo=launchd_undo(path)))
@@ -1980,7 +1984,7 @@ FISH_FILE = 'nightlane-supervisor.fish'
 
 
 def shell_rc(shell=None):
-    """W126 U1: (kind, rc file) for the login shell — zsh: $ZDOTDIR/.zshrc, bash: ~/.bashrc, fish: a conf.d file of
+    """(kind, rc file) for the login shell — zsh: $ZDOTDIR/.zshrc, bash: ~/.bashrc, fish: a conf.d file of
     its own — or (None, None) for any other shell."""
     kind = os.path.basename(shell if shell is not None else os.environ.get('SHELL', ''))
     home = os.path.expanduser('~')
@@ -2049,7 +2053,7 @@ def _shell_args(argv, prog, what):
 
 
 def install_shell(argv):
-    """W126 U1: under cmux, start the supervisor from the shell of any cmux tab (cmux has no startup-command
+    """Under cmux, start the supervisor from the shell of any cmux tab (cmux has no startup-command
     setting, and refuses a launchd supervisor)."""
     a, kind, path = _shell_args(argv, 'install-shell', 'Start the supervisor from any new cmux tab (adds one '
                                                       'marked block to your shell startup file).')
@@ -2116,7 +2120,7 @@ def _sd_quote(v, exec_line=False):
 
 
 def systemd_unit(state_dir=None):
-    """v3 U20: the launchd plist's twin for Linux — a systemd user service that runs the supervisor forever."""
+    """The launchd plist's twin for Linux — a systemd user service that runs the supervisor forever."""
     env = {'PATH': os.environ.get('PATH', '/usr/local/bin:/usr/bin:/bin'), 'NIGHTLANE_SUP_FOREVER': '1'}
     if state_dir or os.environ.get('NIGHTLANE_STATE_DIR'):
         env['NIGHTLANE_STATE_DIR'] = state_dir or os.environ['NIGHTLANE_STATE_DIR']
@@ -2172,14 +2176,17 @@ def live(at=None):
 
 
 def _kick_mark():
+    """What tells one kick from the next. The inode too: each kick renames a new file in, and the filesystem clock
+    is coarse (a few ms on Linux), so two kicks close together could share an mtime and the second went unseen."""
     try:
-        return os.stat(KICK).st_mtime_ns
+        st = os.stat(KICK)
+        return st.st_ino, st.st_mtime_ns
     except OSError:
         return None
 
 
 def herdr_lanes():
-    """{socket: [pane, ...]} of the running/stalled herdr lanes (v3 U31): the panes the loop subscribes to."""
+    """{socket: [pane, ...]} of the running/stalled herdr lanes: the panes the loop subscribes to."""
     out = {}
     for s, st in lanes():
         if st.get('backend') == 'herdr' and st.get('status') in ('running', 'stalled'):
@@ -2188,7 +2195,7 @@ def herdr_lanes():
 
 
 def kick(pane=None, status=None, at=None):
-    """v3 U31: ask a running supervisor loop to tick now. With `pane`, only when that pane is a live lane's (the
+    """Ask a running supervisor loop to tick now. With `pane`, only when that pane is a live lane's (the
     herdr plugin fires for every pane in the session). → True when the kick was written."""
     if pane:
         mine = [s for s, st in lanes() if st.get('status') in ('running', 'stalled', 'finished')
@@ -2200,7 +2207,7 @@ def kick(pane=None, status=None, at=None):
 
 
 def wait_next(last, interval=None, now=time.time, sleep=time.sleep, watcher=None):
-    """v3 U31: sleep until the next tick (`last` + INTERVAL), but wake early, no sooner than `last` + KICK_GAP, when
+    """Sleep until the next tick (`last` + INTERVAL), but wake early, no sooner than `last` + KICK_GAP, when
     `supervisor kick` writes the kick file or a herdr lane pane turns blocked/idle/done (one `events.subscribe` on
     the first herdr server with live lanes; lanes on other herdr servers are only polled). → 'timeout' | 'kick' |
     'herdr:<pane>:<status>'."""
@@ -2238,7 +2245,14 @@ def run():
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
+        f.close()
         return 0  # one supervisor is enough
+    with f:  # held (and the lock with it) for the life of the loop; closed however the loop ends
+        return _loop(f)
+
+
+def _loop(f):
+    """run()'s loop, with the supervisor lock `f` held."""
     f.truncate(0)
     f.write(str(os.getpid()))
     f.flush()
@@ -2248,9 +2262,9 @@ def run():
     seen = {}
     while True:
         last = time.time()
-        errors_round_end(last)  # W41 U3: what failed last round and not again works again
+        errors_round_end(last)  # what failed last round and not again works again
         try:
-            if new_code_due(seen):  # W41 U2: at the start of a tick, never inside one
+            if new_code_due(seen):  # at the start of a tick, never inside one
                 restart_self(f)
         except Exception as e:  # a failed exec leaves the old code running, as before U2
             report_error('restart', repr(e))
@@ -2310,7 +2324,7 @@ def running_pid():
 
 
 def stop_old(pid, wait=10.0):
-    """W41 U1: `ensure` stops a supervisor that runs older code than is installed, so a fresh one can start."""
+    """`ensure` stops a supervisor that runs older code than is installed, so a fresh one can start."""
     slog(f'ensure: supervisor pid {pid} runs older code than is installed; stopping it')
     with contextlib.suppress(OSError):
         os.kill(pid, signal.SIGTERM)
@@ -2320,7 +2334,7 @@ def stop_old(pid, wait=10.0):
 
 
 def may_replace(env=None):
-    """W61: only the same installed copy may replace a running supervisor on new code. A lane's own process
+    """Only the same installed copy may replace a running supervisor on new code. A lane's own process
     (NIGHTLANE_LANE), or nightlane imported from another folder than the one the supervisor runs from (a lane's
     checkout of nightlane itself, a test), would otherwise stop it and start unmerged code: on 30 Nov the supervisor
     flipped between the installed copy and two lane checkouts four times in three minutes."""
@@ -2333,7 +2347,7 @@ def may_replace(env=None):
 
 
 def lane_copy(pkg=None):
-    """W62 U1: True when the package folder sits in a linked git worktree (a lane's checkout: its `.git` is a file,
+    """True when the package folder sits in a linked git worktree (a lane's checkout: its `.git` is a file,
     not a folder). A supervisor started from there dies when the manager removes the worktree after the merge."""
     root = os.path.dirname(os.path.abspath(pkg or PKG_DIR))
     return os.path.isfile(os.path.join(root, '.git'))
@@ -2359,7 +2373,7 @@ def _pipx_venvs():
 
 
 def installed_runner():
-    """W62 U1: argv for the installed nightlane's `supervisor.py run` — the python next to the `nightlane` command on
+    """Argv for the installed nightlane's `supervisor.py run` — the python next to the `nightlane` command on
     PATH (a pipx or venv install), else a pipx venv — or None when there is none, or it is a lane's copy too."""
     import shutil
     venvs = []
@@ -2389,7 +2403,7 @@ def runner():
 
 
 def down_line(at=None):
-    """W93: `supervisor: not running — nightlane supervisor ensure` when no supervisor heartbeat is fresh (missing, or
+    """`supervisor: not running — nightlane supervisor ensure` when no supervisor heartbeat is fresh (missing, or
     older than 3 ticks), else None. The caller shows it only while a lane is live."""
     hb = jload(HEARTBEAT, {})
     beat = hb.get('ts') if isinstance(hb, dict) else None
@@ -2441,7 +2455,7 @@ def _here_socket(name):
 
 
 def repo_of(path, folder=False):
-    """W147 U1: the repo a file (or, with `folder`, a folder) belongs to — its main checkout (a worktree resolves
+    """The repo a file (or, with `folder`, a folder) belongs to — its main checkout (a worktree resolves
     to the checkout it was made from), looked up like cmux_home.manager_project does. None for an empty path."""
     if not isinstance(path, str) or not path:
         return None
@@ -2450,7 +2464,7 @@ def repo_of(path, folder=False):
 
 
 def lane_home(st):
-    """W147 U1: the repo a lane belongs to: its base repo (the main checkout of its worktree), from the lane's
+    """The repo a lane belongs to: its base repo (the main checkout of its worktree), from the lane's
     record (core.lane_repo), else from its goal file's folder. None when nothing names a folder."""
     if not isinstance(st, dict):
         return None
@@ -2462,8 +2476,8 @@ def lane_home(st):
 
 
 def managers(q):
-    """W147 U1: the registered managers, one per repo: {repo: {'surface': tab, 'handoff': file or None}}. A single
-    registration from before W147 (`manager_surface` with no `managers`) counts for the repo of its hand-off file,
+    """The registered managers, one per repo: {repo: {'surface': tab, 'handoff': file or None}}. A single
+    registration from before per-repo managers (`manager_surface` with no `managers`) counts for the repo of its hand-off file,
     else for the project saved when it was set; one with neither has no repo and is left out."""
     q = q or {}
     out = {}
@@ -2481,12 +2495,12 @@ def managers(q):
 
 
 def route(q, st):
-    """W147 U2: the manager entry ({'surface', 'handoff'}) a lane's hand-off and wake go to: the manager of the
+    """The manager entry ({'surface', 'handoff'}) a lane's hand-off and wake go to: the manager of the
     lane's own repo (lane_home). None when managers are registered but none for that repo: nobody is woken and the
     block stays in the lane's report. A manager outside any git repo takes what no repo's manager claims; a lane
     whose repo cannot be told goes to the only manager, if there is one.
-    No manager of a known repo (none set, or one from before W147 with neither file nor project) → the single
-    registration, as before W147 ({'surface': manager_surface or None, 'handoff': queue handoff or None})."""
+    No manager of a known repo (none set, or one from before per-repo managers with neither file nor project) → the single
+    registration, as before per-repo managers ({'surface': manager_surface or None, 'handoff': queue handoff or None})."""
     q = q or {}
     regs = managers(q)
     if not regs:
@@ -2506,17 +2520,17 @@ def route(q, st):
 
 
 def is_manager(q, s):
-    """W147 U2: tab `s` is a registered manager (of any repo)."""
+    """Tab `s` is a registered manager (of any repo)."""
     return bool(s) and (s == (q or {}).get('manager_surface') or any(m['surface'] == s for m in managers(q).values()))
 
 
 def manager_for(q, repo):
-    """W147 U1: the manager entry ({'surface', 'handoff'}) of `repo`, or None when that repo has none."""
+    """The manager entry ({'surface', 'handoff'}) of `repo`, or None when that repo has none."""
     return managers(q).get(repo) if repo else None
 
 
 def _register(q, repo, tab, path=None):
-    """W147 U1: `tab` is the manager of `repo` (one tab manages one repo: a tab registered for another repo moves)."""
+    """`tab` is the manager of `repo` (one tab manages one repo: a tab registered for another repo moves)."""
     if not repo:
         return
     reg = q.get('managers') if isinstance(q.get('managers'), dict) else {}
@@ -2527,29 +2541,29 @@ def _register(q, repo, tab, path=None):
 
 
 def _set_manager(q, tab, here, cwd=None, path=None):
-    """`path`: the hand-off file named with this registration (W147 U1: its repo is the manager's repo)."""
-    q['managers'] = managers(q)  # W147 U1: a registration from before W147 keeps its repo
+    """`path`: the hand-off file named with this registration (its repo is the manager's repo)."""
+    q['managers'] = managers(q)  # a registration from before per-repo managers keeps its repo
     q['manager_surface'] = tab
-    try:  # U10: a tab adopted by `run` has no hand-off file; its project is the repo it started the lane from
+    try:  # a tab adopted by `run` has no hand-off file; its project is the repo it started the lane from
         from nightlane.backends import cmux_group
         q['manager_project'] = cmux_group.project_of(cwd or os.getcwd())
     except Exception:
         q.pop('manager_project', None)
-    # W147 U1: the manager's repo is the one of the hand-off file named with it, else of the tab's cwd; a hand-off
+    # The manager's repo is the one of the hand-off file named with it, else of the tab's cwd; a hand-off
     # file kept from an earlier registration counts only when it is in that repo
     repo = repo_of(path) if path else q.get('manager_project')
     h = path or q.get('handoff')
     if repo:
         _register(q, repo, tab, h if isinstance(h, str) and h and repo_of(h) == repo else None)
-    if backends.target_id(here) == tab:  # v3 U9b: a tmux/herdr manager needs no NIGHTLANE_BACKEND
+    if backends.target_id(here) == tab:  # a tmux/herdr manager needs no NIGHTLANE_BACKEND
         q.setdefault('tabs', {})[tab] = {'backend': here, 'socket': _here_socket(here), 'ts': int(time.time())}
 
 
 def adopt_manager(lane=None, env=None, dry=False, ask=None):
-    """W39 U2: the tab that starts a lane (`run`, `headless`) becomes the manager when there is none, or when the
+    """The tab that starts a lane (`run`, `headless`) becomes the manager when there is none, or when the
     one named is gone (its backend says so; "cannot tell" keeps it). Not when this tab is a lane itself (`lane`, or
     a live/held lane file), not without a tab id (plain headless on a server). → the line to print, or None.
-    W99: when another tab is the manager of this same project, say so; `ask(question) → bool` (a terminal) asks
+    When another tab is the manager of this same project, say so; `ask(question) → bool` (a terminal) asks
     once whether this tab takes over."""
     env = os.environ if env is None else env
     if env.get('NIGHTLANE_LANE'):  # a headless lane's own agent process
@@ -2575,16 +2589,16 @@ def adopt_manager(lane=None, env=None, dry=False, ask=None):
             if q.get('manager_surface') != mgr:  # someone set one meanwhile: theirs wins
                 return None
             _set_manager(q, tab, here)
-            if not keep:  # W84: the gone manager's handoff file is in another repo: not this lane's to write
+            if not keep:  # the gone manager's handoff file is in another repo: not this lane's to write
                 q.pop('handoff', None)
     shown = old if keep else os.path.join(handoff._state_dir(), 'handoff.md')
     return t('sup.would_manage' if dry else 'sup.now_manager', path=shown)
 
 
 def _second_manager(q0, mgr, tab, here, dry, ask):
-    """W99: tab `mgr` is the live manager and `tab` starts a lane. Same project → name the manager; with `ask`,
+    """Tab `mgr` is the live manager and `tab` starts a lane. Same project → name the manager; with `ask`,
     ask once (per tab and manager) whether this tab takes over, and on yes hand the name over. Another project's
-    manager, or one whose project cannot be told → nothing, as before (W39)."""
+    manager, or one whose project cannot be told → nothing, as before."""
     from nightlane.backends import cmux_group, cmux_home
     project = cmux_home.manager_project(q0)
     if not project or project != cmux_group.project_of(os.getcwd()):
@@ -2609,7 +2623,7 @@ def _second_manager(q0, mgr, tab, here, dry, ask):
 
 
 def hand_over(old):
-    """W99: the manager moved away from tab `old`: on cmux the old workspace drops `<project> ★ talk here` and the
+    """The manager moved away from tab `old`: on cmux the old workspace drops `<project> ★ talk here` and the
     new one gets it now (not on the next tick). Never raises."""
     try:
         from nightlane.backends import cmux_home
@@ -2631,7 +2645,7 @@ def hand_over(old):
 
 
 def can_ask(env=None):
-    """W99: a person at a terminal can answer y/N (stdin and stdout are a terminal; not a lane's own process)."""
+    """A person at a terminal can answer y/N (stdin and stdout are a terminal; not a lane's own process)."""
     env = os.environ if env is None else env
     try:
         return sys.stdin.isatty() and sys.stdout.isatty() and not env.get('NIGHTLANE_LANE')
@@ -2648,7 +2662,7 @@ def ask_yes(question):
 
 
 def set_manager_cli(args, ask=None):
-    """`nightlane supervisor manager <tab> [handoff file] [--yes]`. W99: when another live tab is the manager, a
+    """`nightlane supervisor manager <tab> [handoff file] [--yes]`. when another live tab is the manager, a
     terminal is asked once (y/N, --yes skips it); either way the change is said, never silent."""
     yes = any(x in ('-y', '--yes') for x in args)
     args = [x for x in args if x not in ('-y', '--yes')]
@@ -2656,7 +2670,7 @@ def set_manager_cli(args, ask=None):
         print(t('sup.manager_usage'))
         return 2
     new = args[0]
-    q0 = jload(QUEUE, {})  # W147 U1: the manager this replaces is the one of the same repo, not another repo's
+    q0 = jload(QUEUE, {})  # the manager this replaces is the one of the same repo, not another repo's
     repo = repo_of(os.path.abspath(args[1])) if args[1:] else repo_of(os.getcwd(), folder=True)
     own = manager_for(q0, repo)
     old = own['surface'] if own else (None if managers(q0) else q0.get('manager_surface'))
@@ -2666,7 +2680,7 @@ def set_manager_cli(args, ask=None):
         return 1
     with queue_locked() as q:
         path = os.path.abspath(args[1]) if args[1:] else None
-        q['managers'] = managers(q)  # W147 U1: a registration from before W147 keeps its repo
+        q['managers'] = managers(q)  # a registration from before per-repo managers keeps its repo
         if path:
             q['handoff'] = path
         _set_manager(q, new, backends.detect(), path=path)
@@ -2694,7 +2708,7 @@ def _inside(path, top):
 
 
 def manager_missing():
-    """W39 U3: True when a lane is live but no manager tab will take its hand-off (none set, or the backend says
+    """True when a lane is live but no manager tab will take its hand-off (none set, or the backend says
     the named tab is gone; "cannot tell" counts as there)."""
     if not any(st.get('status') in ap.LIVE for _, st in lanes()):
         return False
@@ -2703,7 +2717,7 @@ def manager_missing():
 
 
 def unrouted(q=None, states=None):
-    """W147 U3: the live lanes whose hand-off would reach nobody: managers are registered, but none for the lane's
+    """The live lanes whose hand-off would reach nobody: managers are registered, but none for the lane's
     repo (route is None). [(lane id, goal file, repo or None)], sorted by lane id. Read-only."""
     q = jload(QUEUE, {}) if q is None else q
     if not managers(q):
@@ -2714,7 +2728,7 @@ def unrouted(q=None, states=None):
 
 
 def unrouted_lines(q=None, states=None):
-    """W147 U3: one line per live lane of a repo with no manager (doctor and `supervisor status`)."""
+    """One line per live lane of a repo with no manager (doctor and `supervisor status`)."""
     return [t('sup.unrouted', lane=s, goal=os.path.basename(g or '?'), repo=r or '?')
             for s, g, r in unrouted(q, states)]
 
@@ -2725,7 +2739,7 @@ CMDS = ('status', 'tick', 'kick', 'run', 'ensure', 'queue', 'manager', 'install-
 
 def cli(argv):
     cmd = argv[0] if argv else 'status'
-    if cmd not in CMDS:  # W142 U4: `supervisor bogus` used to print the status with rc 0
+    if cmd not in CMDS:  # `supervisor bogus` used to print the status with rc 0
         print(f"nightlane supervisor: unknown command {cmd!r} ({'|'.join(CMDS)})", file=sys.stderr)
         return 2
     if cmd == 'run':
@@ -2735,7 +2749,7 @@ def cli(argv):
     if cmd == 'tick':
         tick()
         return 0
-    if cmd == 'kick':  # v3 U31: `supervisor kick [pane] [status]` (the herdr plugin's event hook)
+    if cmd == 'kick':  # `supervisor kick [pane] [status]` (the herdr plugin's event hook)
         kick(argv[1] if argv[1:] else None, argv[2] if argv[2:] else None)
         return ensure()
     if cmd == 'install-launchd':
@@ -2752,7 +2766,7 @@ def cli(argv):
         p.add_argument('surface', help='the lane tab (its cmux surface id) to chain after')
         p.add_argument('goal', nargs='?', help='the goal file to start next (with --drop: the one goal to remove)')
         p.add_argument('--drop', action='store_true',
-                       help="remove the tab's queued chain, or only GOAL of it (W142)")
+                       help="remove the tab's queued chain, or only GOAL of it")
         p.add_argument('--hours', type=float, default=12, help='how long the queued lane may run (default 12)')
         p.add_argument('--max-cycles', type=int, default=30, help='at most this many cycles (default 30)')
         a = p.parse_args(argv[1:])
@@ -2778,11 +2792,11 @@ def cli(argv):
         return set_manager_cli(argv[1:], ask=ask_yes if can_ask() else None)
     q = jload(QUEUE, {})
     print(f"supervisor: {'pid ' + str(running_pid()) if running_pid() else 'NOT running'} · manager tab: {q.get('manager_surface') or '-'}")
-    for repo, m in sorted(managers(q).items()):  # W147 U1: each repo's manager, with its hand-off file
+    for repo, m in sorted(managers(q).items()):  # each repo's manager, with its hand-off file
         print(f"  manager {m['surface']} · repo {repo} · handoff {m['handoff'] or '-'}")
     if manager_missing():
         print(f"{t('sup.no_manager')} — {t('sup.no_manager_fix')}")
-    for line in unrouted_lines(q):  # W147 U3: a live lane whose repo has no manager
+    for line in unrouted_lines(q):  # a live lane whose repo has no manager
         print(line)
     if running_pid() and old_code():
         print(old_code())
@@ -2792,7 +2806,7 @@ def cli(argv):
         print(chain_line(s, chain))
     for line in kept_lines():
         print(line)
-    for line in running_lines():  # fix-long-turn-tests U2
+    for line in running_lines():
         print(line)
     if os.path.exists(LOG):
         with open(LOG) as f:

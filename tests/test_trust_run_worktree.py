@@ -1,4 +1,4 @@
-"""wave6-trust U2: `run --worktree` (tab backend, claude agent) marks its fresh checkout trusted in Claude Code.
+"""`run --worktree` (tab backend, claude agent) marks its fresh checkout trusted in Claude Code.
 
 Only that checkout nightlane just made; a plain `run` in the user's own folder still only warns. Headless lanes
 (`claude -p`) have no prompt, so nothing is written. `--dry-run` writes nothing.

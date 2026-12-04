@@ -1,6 +1,6 @@
-"""fix-long-turn-tests U1: is a lane's session busy running a command (tests, a build) right now?
+"""Is a lane's session busy running a command (tests, a build) right now?
 
-One `ps -axo pid=,ppid=,tty=,time=,command=` read → the processes below the lane's roots (a tab's tty, a headless
+One `ps -ww -axo pid=,ppid=,tty=,time=,command=` read → the processes below the lane's roots (a tab's tty, a headless
 runner's pid, a claude-bg session's pid) that the agent's tool shell started (never the agent, a shell, or an MCP
 server the agent runs), and whether one of them gained CPU time since the previous read. Read-only: nothing here
 signals a process. Stdlib, macOS + Linux `ps`, parsed defensively; any failure → None, and the caller keeps its old
@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 
-PS = ['ps', '-axo', 'pid=,ppid=,tty=,time=,command=']
+PS = ['ps', '-ww', '-axo', 'pid=,ppid=,tty=,time=,command=']  # -ww: procps cuts at $COLUMNS even into a pipe
 AGENTS = ('claude', 'claude.exe', 'codex', 'gemini', 'aider', 'opencode', 'cursor-agent')
 SHELLS = ('sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'login', 'tmux', 'caffeinate', 'sleep')
 MIN_GAIN = 0.5      # CPU seconds a child must gain between two reads to count as busy

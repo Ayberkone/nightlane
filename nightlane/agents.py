@@ -1,4 +1,4 @@
-"""v3 U16: agent adapters for the headless runner.
+"""Agent adapters for the headless runner.
 
 An adapter turns one cycle into an argv and the agent's stdout back into ONE normalized result dict, the shape the
 runner already speaks (Claude Code's `--output-format json`):
@@ -44,7 +44,7 @@ NAMES = ('claude', 'codex', 'gemini')
 class Claude:
     name = 'claude'
     binary = 'claude'
-    priced = True  # its JSON carries total_cost_usd, so --max-cost can see its cycles (v3 U39)
+    priced = True  # its JSON carries total_cost_usd, so --max-cost can see its cycles
     env_cmd = 'NIGHTLANE_AGENT_CMD'
     limit_in_errors_only = False  # Claude Code puts a limit reply in `result`
     stderr_result = False  # True: the runner captures stderr and passes it to parse()
@@ -295,7 +295,7 @@ def get(name):
 
 
 def add_fallback_args(p):
-    """v3 U33: `--fallback-agent` (+ its command and model) for `run` and `headless`."""
+    """`--fallback-agent` (+ its command and model) for `run` and `headless`."""
     p.add_argument('--fallback-agent', choices=NAMES, default=None,
                    help='headless only: while the main agent waits out a usage limit, run the cycles on this agent '
                         '(same goal and progress files), then switch back when the limit resets')

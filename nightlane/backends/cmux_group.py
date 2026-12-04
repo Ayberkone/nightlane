@@ -1,7 +1,7 @@
-"""W40: lane tabs sort themselves by project in the cmux sidebar.
+"""Lane tabs sort themselves by project in the cmux sidebar.
 
 A new lane tab joins its project's cmux workspace group. The project is the main checkout of the lane's folder (so a
-worktree `~/nightlane-wave6-x` and `~/nightlane` are one project); a folder outside git is its own project. The group:
+worktree `~/nightlane-fix-x` and `~/nightlane` are one project); a folder outside git is its own project. The group:
   1. the group the starting tab ($CMUX_WORKSPACE_ID) is already in;
   2. else a group named like the project;
   3. else a new one, named like the project, with the starting tab as its header when that tab works in the same
@@ -104,7 +104,7 @@ def _pick(b, cwd, caller_ws, caller_cwd):
         return ref
     project = project_of(cwd)
     name = project_name(project)
-    for g in gs:  # (2) also once the supervisor named it `<project> ★` (W95)
+    for g in gs:  # (2) also once the supervisor named it `<project> ★`
         if g.get('name') in (name, f'{name} ★'):
             return g['ref']
     from_refs = [caller] if caller and caller_cwd and project_of(caller_cwd) == project else []
