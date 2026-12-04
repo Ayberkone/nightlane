@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.2.0 — 2026-12-05
 
 - **An open question keeps its lane on the inbox page.** A finished lane dropped off the page 48 h after it finished, and its unanswered `nightlane ask` question went with it, so nobody saw it. A lane with an open question now stays until the question is answered.

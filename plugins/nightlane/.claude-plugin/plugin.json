@@ -1,6 +1,6 @@
 {
   "name": "nightlane",
-  "version": "3.2.0",
+  "version": "3.2.1-dev0",
   "description": "Run coding agents unattended overnight and keep only the progress git can prove: lane hooks plus /nightlane:start, status, report and verify. Needs the nightlane CLI (pipx install nightlane).",
   "author": {
     "name": "Ayberk Baytok"
