@@ -17,6 +17,14 @@ def newest(text):
     return body.split('\n## ', 1)[0]
 
 
+def current(text):
+    """What a lane's CHANGELOG test reads: `## Unreleased` before a cut; after a cut every released section, since a
+    later patch release puts its own section on top of the one that holds the lane's lines."""
+    if not released(text):
+        return newest(text)
+    return text.split('\n## ', 1)[1]
+
+
 def released(text):
     """True right after a release cut: the newest section is a version, not Unreleased."""
     return not text.split('\n## ', 1)[1].startswith('Unreleased')
@@ -24,10 +32,11 @@ def released(text):
 
 def has(text, needle):
     """`needle` is in the newest section; after a cut an id is gone, so `W130: finished …` looks for `Finished …`
-    and a bare `W130` is not looked for."""
-    section = newest(text)
+    and a bare `W130` is not looked for. After a cut the entry may sit in any released section (a later patch
+    release puts its own section on top), so every section is searched."""
     if not released(text):
-        return needle in section
+        return needle in newest(text)
+    section = current(text)
     if BARE_ID.match(needle):
         return True
     if ID_HEAD.match(needle):

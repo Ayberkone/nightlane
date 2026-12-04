@@ -81,6 +81,19 @@ def waiting_end(goal):
     return NEEDS_YOU + q + more
 
 
+SETTLED = 'settled since: nothing waits on you now'
+
+
+def current_reason(st):
+    """W149: a finished lane's reason as it reads now. A `needs you: …` saved when the lane ended goes stale once
+    the owner settles it (`nightlane accept` ticks the blocked unit): then it is said again from the goal file as it
+    is, or SETTLED. Any other reason, an unreadable goal, or a goal that still waits: the saved text."""
+    why = str(st.get('finished_reason') or '')
+    if not why.startswith(NEEDS_YOU) or not _goal(st):
+        return why
+    return waiting_end(st.get('goal')) or SETTLED
+
+
 def _key(q):
     return ' '.join(q.lower().split())[:120]
 

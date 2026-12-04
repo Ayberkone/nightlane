@@ -12,6 +12,7 @@ Everything here is a draft for the owner. Nothing in this folder has been posted
 | [`x-thread.md`](x-thread.md) | X / Bluesky thread |
 | [`awesome-herdr.md`](awesome-herdr.md) | The awesome-herdr list row, where it goes, and the list's own submit checklist |
 | [`linkedin.md`](linkedin.md) | LinkedIn post, English and Turkish |
+| [`launch-check.md`](launch-check.md) | Every claim in the posts checked against the 3.1.0 a stranger installs from PyPI: commands, links, numbers, and the posting checklist |
 | [`blog-nights.md`](blog-nights.md) | Blog post "N nights of unattended agents: what broke", aggregate numbers only |
 | [`night_stats.py`](night_stats.py) | Prints those numbers from a **temp copy** of a state dir (`--state-dir DIR [--json]`), counts only, no names or paths. Re-run it before posting |
 

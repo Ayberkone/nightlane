@@ -204,7 +204,7 @@ def lane_reason(st):
         return (st.get('quarantined') or {}).get('reason') or 'quarantined'
     if st.get('status') == 'blocked':
         return (st.get('blocked') or {}).get('error') or 'blocked'
-    return st.get('finished_reason') or ''
+    return decide.current_reason(st)  # W149: a settled "needs you" is not said again
 
 
 def log_tail(d, s, n=LOG_TAIL):

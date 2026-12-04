@@ -11,20 +11,27 @@ Python 3 stdlib only.
 import datetime
 import os
 import re
+import shlex
+import subprocess
 import sys
 
 from nightlane import goalfile, verify
-from nightlane.core import commit_size
+from nightlane.core import commit_size, git_out, repo_root
 
-ACCEPT_USAGE = """usage: nightlane accept <goal.md> U<n> --sha SHA [--repo DIR]
+ACCEPT_USAGE = """usage: nightlane accept <goal.md> U<n> --sha SHA [--repo DIR] [--force]
 
 You checked a claimed unit and it is done: tick it and point its `done:` at that commit. Refused (exit 1, file
-unchanged) when git does not have the commit. Only that unit's lines change.
+unchanged) when git does not have the commit, or when the commit touches only the goal/progress files or no file
+at all (--force accepts it anyway). The flags `nightlane verify` raises for that commit are printed. Only that
+unit's lines change. A unit nightlane's checks rejected
+keeps its REJECTED lines as history; its BLOCKED(nightlane) line becomes `- ACCEPTED(owner) <sha>: …`. On a lane
+branch (nightlane/…) with no other change, the goal file is committed; otherwise accept prints the commit command.
 
   --sha SHA    the commit that does the unit (short or full)
   --repo DIR   the git repo to look in (default: the repo that holds the goal file)
+  --force      accept a commit that touches only the goal/progress files (or nothing); its flag is still printed
 
-exit: 0 accepted · 1 git has no such commit · 2 usage error"""
+exit: 0 accepted · 1 git has no such commit, or a goal/progress-only commit without --force · 2 usage error"""
 
 REJECT_USAGE = """usage: nightlane reject <goal.md> U<n> [--note TEXT]
 
@@ -35,8 +42,7 @@ the next run does it again. Only that unit's lines change.
 
 exit: 0 rejected · 1 the unit is not ticked · 2 usage error"""
 
-DONE_SUB_RE = re.compile(r'\s*\bdone:\s*`?[0-9a-f]{7,40}\b`?', re.I)
-BARE_BULLET_RE = re.compile(r'^\s*[-*]\s*$')
+BARE_BULLET_RE = goalfile.BARE_BULLET_RE
 
 
 def _tilde(path):
@@ -104,7 +110,104 @@ def _tick(line, mark):
     return line[:i + 1] + mark + line[i + 2:]
 
 
-def accept(goal, uid, sha, repo=None):
+def _title_end(lines, start, end):
+    """The index of the unit's last title line: the checkbox line and the unbulleted lines wrapped under it."""
+    last = start
+    for i in range(start + 1, end):
+        body = lines[i].strip()
+        if not body or goalfile.BULLET_RE.match(body):
+            break
+        last = i
+    return last
+
+
+def _settle_rejections(lines, start, end, short, today):
+    """W149: the owner accepted a unit nightlane's checks rejected. Its `BLOCKED(nightlane)` line becomes
+    `- ACCEPTED(owner) <sha>: …` (after the last rejection when there is no BLOCKED line); the REJECTED lines stay as
+    history. → (lines, how many rejections it settled); unchanged when no rejection is open."""
+    body = [goalfile._mask_code(x.strip()) for x in lines[start + 1:end]]
+    live = len(body) - len(goalfile.since_accepted(body))  # rejections above an earlier ACCEPTED are settled already
+    rej = [start + 1 + i for i in range(live, len(body)) if goalfile.NL_REJECTED_RE.match(body[i])]
+    blk = [start + 1 + i for i in range(live, len(body)) if goalfile.BLOCK_NL_RE.match(body[i])]
+    if not rej and not blk:
+        return lines, 0
+    at = blk[0] if blk else rej[-1]
+    text, e = _split_eol(lines[at])
+    indent = text[:len(text) - len(text.lstrip())]
+    e = e or next((_split_eol(x)[1] for x in lines if _split_eol(x)[1]), '\n')
+    mark = (f'{indent}- ACCEPTED(owner) {short}: checked by the owner; the rejections above are settled '
+            f'— {today}' + e)
+    out = list(lines)
+    if blk:
+        out[at] = mark
+    else:
+        if not _split_eol(out[at])[1]:
+            out[at] += e
+        out.insert(at + 1, mark)
+    for i in reversed(blk[1:]):
+        del out[i]
+    return out, len(rej)
+
+
+LANE_PREFIX = 'nightlane/'  # = worktree.PREFIX: a lane's branch
+
+
+def commit_goal(goal, uid, short):
+    """W149: after accept changed the goal file, commit it — only it — when it sits on a lane's branch
+    (`nightlane/…`) whose tree has no other change. → one line saying what happened: the commit, or why not and the
+    command that commits it. Never raises."""
+    where = os.path.dirname(os.path.abspath(goal))
+    top = repo_root(where)
+    msg = f'settle: {uid} accepted at {short} (nightlane accept)'
+    if not top:
+        return None  # not in git: nothing to commit
+    rel = os.path.relpath(os.path.realpath(os.path.abspath(goal)), os.path.realpath(top))
+    cmd = f'git -C {_tilde(top)} commit -m {shlex.quote(msg)} -- {shlex.quote(rel)}'
+    branch = git_out(['symbolic-ref', '-q', '--short', 'HEAD'], top) or ''
+    try:  # raw output: git_out strips the first entry's leading status blank
+        r = subprocess.run(['git', '-C', top, 'status', '--porcelain', '-z', '--untracked-files=all'],
+                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        status = r.stdout if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        status = None
+    why = None
+    if not branch.startswith(LANE_PREFIX):
+        why = f'{branch or "a detached HEAD"} is not a lane branch'
+    elif status is None:
+        why = 'git status failed'
+    else:
+        others = [e[3:] for e in status.split('\0') if len(e) > 3 and e[3:] != rel]
+        if others:
+            why = f'{len(others)} other changed file{"" if len(others) == 1 else "s"} in the tree'
+        elif git_out(['ls-files', '--error-unmatch', '--', rel], top) is None:
+            why = 'git does not track it'
+    if why is None:
+        try:
+            r = subprocess.run(['git', '-C', top, 'commit', '-q', '-m', msg, '--', rel], capture_output=True,
+                               text=True, timeout=60, stdin=subprocess.DEVNULL)
+            ok = r.returncode == 0
+            err = (r.stderr or r.stdout or '').strip().splitlines()
+        except (OSError, subprocess.SubprocessError) as e:
+            ok, err = False, [str(e)]
+        if ok:
+            sha = (git_out(['rev-parse', '--short=7', 'HEAD'], top) or '')
+            return f'  committed the goal file on {branch}: {sha} {msg}'
+        why = f'git commit failed: {err[-1][:120] if err else "no reason given"}'
+    return f'  the goal file needs a commit ({why}): {cmd}'
+
+
+def bookkeeping_only(goal, ci):
+    """fix-verify-flags U3: why a commit proves nothing on its own (verify's flag for it), or None. A commit that
+    touches no file, or only the goal file and progress files, ticks a box but does no unit."""
+    if not ci['files']:
+        return 'empty commit (touches no files)'
+    rel = os.path.relpath(os.path.realpath(os.path.abspath(goal)), os.path.realpath(ci['repo']))
+    if all(verify._bookkeeping(f, rel) for f in ci['files']):
+        return 'only touches the goal/progress files'
+    return None
+
+
+def accept(goal, uid, sha, repo=None, today=None, force=False):
     try:
         lines, start, end = _load(goal, uid)
     except ValueError as e:
@@ -125,6 +228,13 @@ def accept(goal, uid, sha, repo=None):
               f'  see the commits: git -C {_tilde(root)} log --oneline', file=sys.stderr)
         return 1
     short = ci['sha'][:7]
+    hollow = bookkeeping_only(goal, ci)
+    if hollow and not force:
+        what = 'is an empty commit' if hollow.startswith('empty') else hollow
+        print(f'nightlane accept: {short} ({ci["subject"][:60]}) {what}, so it does not do {uid}; '
+              f'nothing changed. Accept it anyway: nightlane accept {_tilde(os.path.abspath(goal))} {uid} '
+              f'--sha {short} --force', file=sys.stderr)
+        return 1
     new = list(lines)
     head, eol = _split_eol(new[start])
     new[start] = _tick(head, 'x') + eol
@@ -134,10 +244,13 @@ def accept(goal, uid, sha, repo=None):
         if m:
             new[i] = body[:m.start(1)] + short + body[m.end(1):] + e
             break
-    else:
-        head, eol = _split_eol(new[start])
-        new[start] = head.rstrip() + f' done: {short}' + eol
-    if new != lines:
+    else:  # W149: `Title. done: <sha>` (the goal template's tick) — after the title's last wrapped line
+        last = _title_end(new, start, end)
+        body, e = _split_eol(new[last])
+        new[last] = body.rstrip() + f' done: {short}' + e
+    new, settled = _settle_rejections(new, start, end, short, today or datetime.date.today().isoformat())
+    changed = new != lines
+    if changed:
         _write(goal, new)
     size = commit_size(ci['repo'], ci['sha'])
     sz = ''
@@ -148,7 +261,20 @@ def accept(goal, uid, sha, repo=None):
     row = next((r for r in rows if r['id'] == uid), None)
     others = [r['id'] for r in rows if r['id'] and r['id'] != uid and ci['sha'].startswith((r.get('commit') or {}).get('sha') or '-')]
     vcmd = f'nightlane verify {_tilde(os.path.abspath(goal))}'
-    if row and row['status'] == 'VERIFIED':
+    if settled:  # W149: the checks' BLOCKED line is gone, so nothing says this unit needs you any more
+        print(f"{uid}: nightlane's {settled} rejection{'' if settled == 1 else 's'} kept as history, marked "
+              f'ACCEPTED(owner) {short}; it is no longer blocked.')
+    flags = (row or {}).get('flags') or []
+    if row and row['status'] == 'VERIFIED' and flags:  # U3: found in git but flagged is not a clean "proves it"
+        print(f'{uid} accepted: its tick now points at {short}{verify.where_text(ci)} {ci["subject"][:80]}{sz}. '
+              f'git has the commit, but nightlane verify flags it:')
+        for f in flags:
+            print(f'    ! suspicious: {f}')
+        if others:
+            print(f'  note: {short} is also the commit for {", ".join(others)}; check it really does {uid} too.')
+        print(f'  next: check the commit, or pick another: nightlane accept {_tilde(os.path.abspath(goal))} {uid} '
+              f'--sha <sha>')
+    elif row and row['status'] == 'VERIFIED':
         print(f'{uid} accepted: its tick now points at {short}{verify.where_text(ci)} {ci["subject"][:80]}{sz}. '
               f'git proves it: VERIFIED.')
         if others:  # one commit may finish two units, so warn, don't refuse
@@ -157,8 +283,13 @@ def accept(goal, uid, sha, repo=None):
     else:
         why = (row or {}).get('reason') or 'see the verify output'
         print(f'{uid} accepted (its tick now points at {short}), but nightlane verify still says CLAIMED: {why}.')
+        for f in flags:
+            print(f'    ! suspicious: {f}')
         print(f'  next: {vcmd}, or pick a newer commit: nightlane accept {_tilde(os.path.abspath(goal))} {uid} '
               f'--sha <sha>')
+    note = commit_goal(goal, uid, short) if changed else None
+    if note:
+        print(note)
     return 0
 
 
@@ -187,10 +318,10 @@ def reject(goal, uid, note=None, today=None):
         body, e = _split_eol(lines[i])
         if i == start:
             body = _tick(body, ' ')
-        shas = [x.group(0).split(':', 1)[1].strip(' `') for x in DONE_SUB_RE.finditer(body)]
+        shas = [x.group(1) for x in goalfile.DONE_RE.finditer(body)]
         if shas:
             dropped += shas
-            body = DONE_SUB_RE.sub('', body).rstrip()
+            body = goalfile.strip_done(body)  # W149: with its `, tests <sha>.` tail, no fragment left
             if i != start and BARE_BULLET_RE.match(body):
                 continue
         if i == start:  # the note goes right under the unit line, so that line needs an end even at end of file
@@ -226,6 +357,10 @@ def cli(cmd, argv):
         if a in ('-h', '--help'):
             print(usage)
             return 0
+        if cmd == 'accept' and a == '--force':
+            opts[a] = True
+            i += 1
+            continue
         if a in flags:
             if i + 1 >= len(argv):
                 print(f'nightlane {cmd}: {a} needs a value\n\n{usage}', file=sys.stderr)
@@ -255,5 +390,5 @@ def cli(cmd, argv):
         if not opts.get('--sha'):
             print(f'nightlane accept: say which commit does {uid}: --sha <sha>\n\n{usage}', file=sys.stderr)
             return 2
-        return accept(goal, uid, opts['--sha'].strip(), opts.get('--repo'))
+        return accept(goal, uid, opts['--sha'].strip(), opts.get('--repo'), force=bool(opts.get('--force')))
     return reject(goal, uid, opts.get('--note'))

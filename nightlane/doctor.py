@@ -360,6 +360,9 @@ def c_manager():
     from nightlane.i18n import t
     if supervisor.manager_missing():
         return check('manager', WARN, t('sup.no_manager'), t('sup.no_manager_fix'))
+    lost = supervisor.unrouted_lines()  # W147 U3: a live lane of a repo with no manager reaches nobody
+    if lost:
+        return check('manager', WARN, '; '.join(lost), t('sup.unrouted_fix'))
     mgr = supervisor.jload(supervisor.QUEUE, {}).get('manager_surface')
     return check('manager', OK, f'manager tab {mgr}: finished lanes report there' if mgr
                  else 'no manager tab (no live lanes need one)')

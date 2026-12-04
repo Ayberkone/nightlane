@@ -742,10 +742,14 @@ def summary_prompt(st):
     # W39: the hand-off (commits, merge, what is next) is nightlane's block in the manager's handoff file, so the
     # owner gets no merge/cleanup to-dos here — only the questions that truly need them.
     from nightlane import handoff
+    dest = handoff.target(st)  # W147 R1: the file of the manager of this lane's own repo, not the last registered one
+    told = (f"Nightlane wrote the hand-off (commits, merge, what is next) for the manager to {dest}: say so in one line"
+            if dest else
+            f"No manager is registered for this lane's repo, so nightlane wrote no hand-off block: the commits, merge "
+            f"and what is next stay in the progress file — say so in one line")
     return (f"{SUMMARY_PREFIX} — nightlane finished ({st['finished_reason']}, {st['cycle']} cycles). Goal: {st['goal']} — "
             f"progress: {st['progress']}. Read both files and tell the owner in a few plain lines what the WHOLE run "
-            f"did (with commits). Nightlane wrote the hand-off (commits, merge, what is next) for the manager to "
-            f"{handoff.path()}: say so in one line and give the owner no merge or cleanup to-dos. Then list only the "
+            f"did (with commits). {told} and give the owner no merge or cleanup to-dos. Then list only the "
             f"questions that truly need the owner's decision (or say there are none). "
             f"Do NOT start new work, spawn agents, or print an NIGHTLANE marker.")
 
@@ -1057,8 +1061,9 @@ def finish(st, s, reason, summarize=False):
     notify((head + '\n' if head else '') + (pr + '\n' if pr else '') + t('core.finished', reason=reason, goal=os.path.basename(st['goal']),
                                              cycle=st['cycle'], progress=st['progress']), st, head=head, asks=True)
     from nightlane import handoff  # W39: the hand-off for the manager, written by nightlane (not the model)
-    if handoff.write(s, st):
-        log(f'hand-off written to {handoff.path()}', s)
+    line = handoff.log_line(s, st)  # R2 (fix-followups): the file the block really went to (or why there is none)
+    if line:
+        log(line, s)
     from nightlane import lessons  # W107: the lane's Learned: lines → the repo's .nightlane/LESSONS.md
     lp, n = lessons.promote(st.get('progress'), st.get('repo'))
     if n:
@@ -1171,7 +1176,7 @@ def units_proof(goal, st=None):
         return None
     root = lane_repo(st, goal)
     if not root:
-        return saved_units(st) or (0, done, total)
+        return saved_units(st) or landed_units(goal, st) or (0, done, total)
     try:
         from nightlane import verify
         s = verify.audit(goal, root, st=st).get('summary')  # W145: the lane's own answer
@@ -1180,6 +1185,21 @@ def units_proof(goal, st=None):
     if not s:
         return 0, done, total
     return s['verified'], s['claimed'], s['units']
+
+
+def landed_units(goal, st):
+    """W146: (proven, claimed, total) of a landed lane with no repo left and no count saved at finish: the ticks
+    proven at landing (verify.landed_proven, as the report counts them). None for a lane that has not landed."""
+    try:
+        from nightlane import verify
+        if not verify.landed_sha(st):
+            return None
+        g = goalfile.parse_goal(goal)
+        names = [u['id'] or u['title'][:40] for u in g['units'] if u['done']]
+        n = len(verify.landed_proven(st, names))
+    except Exception:
+        return None
+    return n, g['done'] - n, g['total']
 
 
 def save_units(st):
@@ -1200,7 +1220,14 @@ def units_label(goal, st=None):
     if p is None and st is not None:
         p = saved_units(st)
         if p is None and goal and not os.path.exists(str(goal)):
-            return 'goal file gone'
+            try:  # W146: the copy `nightlane land` archived, as the report reads it
+                from nightlane import report
+                copy = report.landed_copy(dict(st, goal=goal), state_dir=STATE_DIR)
+            except Exception:  # a lone copy without report.py
+                copy = None
+            p = units_proof(copy, st) if copy else None
+            if p is None:
+                return 'goal file gone'
     if p is None:
         return 'units ?'
     proven, claimed, total = p
@@ -2055,7 +2082,8 @@ def cli(argv):
                 seen = os.path.getmtime(f[:-5] + '.log') if os.path.exists(f[:-5] + '.log') else os.path.getmtime(f)
                 cyc = f"cycle {st.get('cycle', '?')}/{st.get('max_cycles', '?')}"
                 from nightlane.land import landed_text  # W42: "landed into <base> at <sha>"
-                tail = ' · '.join(x for x in (doing_text(st, short=True), st.get('finished_reason') or '',
+                from nightlane.decide import current_reason  # W149: a settled "needs you" is not said again
+                tail = ' · '.join(x for x in (doing_text(st, short=True), current_reason(st),
                                               landed_text(st), bg_watch(st)) if x)  # fix-claude-bg U4
                 tail = ' · '.join(x for x in (long_turn_text(os.path.basename(f)[:-5], st), tail) if x)  # fix-long-turn U2
                 row = (f"{st['status']:9} {units_label(st['goal'], st):24} {cyc:12} last {lane_age_min(f):>4} min ago  "
@@ -2079,6 +2107,8 @@ def cli(argv):
             down = supervisor_down()
             if down:
                 print(down)
+        for line in kept_tab_lines():  # R3: the finished tabs the close rule keeps open, and why
+            print(line)
         if old:
             print(f"(+{old} older finished lane{'' if old == 1 else 's'}: nightlane status --all --old)")
         return 0
@@ -2346,6 +2376,8 @@ def cli(argv):
             down = supervisor_down()
             if down:  # W93: a live lane with no supervisor never gets its stall resumes
                 print(down)
+        for line in kept_tab_lines(only=s):  # R3: this finished tab stays open, and why
+            print(line)
         print('raw state: nightlane status --json')
     return 0
 
@@ -2359,6 +2391,24 @@ def ensure_supervisor():
         supervisor.ensure()
     except Exception as e:  # the lane runs either way; `nightlane status` and doctor report a missing supervisor
         print(f'note: could not start the supervisor: {e}', file=sys.stderr)
+
+
+KEPT_SHOWN = 5  # R3: `status` lists this many "tab … stays open" lines, the rest fold into "+N more"
+
+
+def kept_tab_lines(only=None):
+    """R3: the "tab <s> (<goal>) stays open: <why>" lines `supervisor status` prints (supervisor.kept_lines), so
+    `nightlane status` says it too: at most KEPT_SHOWN, then "+N more". `only` = just this tab's line."""
+    try:
+        from nightlane import supervisor
+        lines = supervisor.kept_lines()
+    except Exception:
+        return []
+    if only:
+        lines = [x for x in lines if x.startswith(f'tab {only} (')]
+    if len(lines) <= KEPT_SHOWN:
+        return lines
+    return lines[:KEPT_SHOWN] + [f'+{len(lines) - KEPT_SHOWN} more: nightlane supervisor status']
 
 
 def supervisor_down():
@@ -2378,7 +2428,9 @@ def status_line(st):
     status = st.get('status', '?')
     live = status in LIVE + HELD
     word = status if live else 'ended'
-    why = f" ({st['finished_reason']})" if st.get('finished_reason') and not live else ''
+    from nightlane.decide import current_reason  # W149: a settled "needs you" is not said again
+    reason = '' if live else current_reason(st)
+    why = f' ({reason})' if reason else ''
     nxt = (STATUS_NEXT.get(status, 'nightlane resume continues, nightlane stop ends it') if live
            else 'nightlane report shows what it did')
     return (f"nightlane {word} at cycle {st.get('cycle', '?')}/{st.get('max_cycles', '?')}{why} · "

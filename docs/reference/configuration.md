@@ -59,6 +59,9 @@ Every setting is an environment variable. The same settings can live in `~/.nigh
 | `NIGHTLANE_SUP_START_WAIT`, `_SNAP_WAIT`, `_CLEAR_WAIT`, `_MGR_IDLE` | `300`, `8`, `6`, `900` | Waits when typing into tabs; manager-tab idle clear |
 | `NIGHTLANE_CLOSE_FINISHED_TABS` | on | The supervisor closes a finished lane's tab by itself: only a tab `nightlane run` opened, once its hand-off is written, no question is open (structured, BLOCKED(owner), or an **Ask:** in the last progress block), nobody typed in it, and its "Safe to /clear" summary sat unchanged at an idle prompt for `NIGHTLANE_SUP_CLOSE_GRACE` (`600`) seconds. The last screen is kept in `<lane>.screen.txt` beside the lane state. `close_finished_tabs = false` keeps every finished tab open |
 
+Since W148 the summary need not end "Safe to /clear": a finished tab closes once its summary sat unchanged for the grace, with no draft in the prompt and the rest as above. A lane that needs you stays open: its summary says "NOT safe to /clear", or it ended `needs you: …`. The supervisor log and `nightlane supervisor status` list each finished tab that stays open, with the reason.
+`nightlane status` lists them too (at most 5, then "+N more"); in a lane's own tab it shows that tab's line only.
+
 ## Notifications
 
 Lane finished, stalled, blocked, waiting on a usage limit, needing you, and the morning report: every message goes to every configured channel. Nothing is configured by default. One `[notify]` section in `~/.nightlane/config.toml` (or the `NIGHTLANE_NOTIFY_*` env vars):

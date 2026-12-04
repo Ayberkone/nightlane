@@ -10,6 +10,7 @@ are its body. Conventions, all optional (an old-style `- [ ] text` goal keeps pa
     - [x] U1 Title. done: a43ee02             a tick with its commit sha
       - REJECTED(nightlane): tests: … — 2026-11-30   W52 U3: nightlane's own tick checks unticked it (not a question)
       - BLOCKED(nightlane): rejected twice, see above  not retried by the lane; a morning item, not an owner question
+      - ACCEPTED(owner) a43ee02: …            W149: `nightlane accept` settled the rejections above it (history now)
     - [ ] U4 Hard refactor model:opus          `model:` on the unit line = the model for that unit's cycle (v3 U33)
 
 Cheat check: when the goal uses ids, a `[x]` unit without `done: <sha>` is flagged `unverified`.
@@ -35,6 +36,19 @@ BASE_RE = re.compile(r'^Base:[ \t]*`?([^\s`]+)`?', re.I | re.M)
 # `verify: run Verify-all` (the goal template's wording) means the goal's own Verify-all command
 RUN_VERIFY_ALL_RE = re.compile(r'^(?:run\s+)?(?:the\s+)?Verify-all\.?$', re.I)
 DONE_RE = re.compile(r'\bdone:\s*`?([0-9a-f]{7,40})\b', re.I)
+# W149: a tick's whole `done:` note — `done: <sha>` and the sha refs a lane chains to it (`, tests <sha>`,
+# `; verify `<sha>``) with its closing period — so an untick leaves no fragment such as ", tests ccde4df."
+_SHA = r'`?[0-9a-f]{7,40}\b`?'
+DONE_NOTE_RE = re.compile(r'[ \t]*(\(\s*)?(?:\balready\s+)?\bdone:\s*' + _SHA + r'(?:\s*[,;/+&]\s*(?:[A-Za-z][\w-]*:?\s+)?' + _SHA
+                          + r')*(?(1)\s*\)|(?:\.(?=\s|$))?)', re.I)
+
+
+BARE_BULLET_RE = re.compile(r'^\s*[-*]\s*$')  # a body line left with only its bullet once its note is gone
+
+
+def strip_done(text):
+    """`text` without its `done:` note(s) (see DONE_NOTE_RE), trailing blanks dropped. W149."""
+    return DONE_NOTE_RE.sub('', text).rstrip()
 # W75: `already done: <sha>`: the unit's work was on the base before the lane started (another lane or a person did
 # it). The tick names that older commit instead of redoing the work; rules/verify accept it when the commit is in the
 # lane's history.
@@ -49,6 +63,15 @@ CODE_RE = re.compile(r'`[^`\n]*`')
 # W52 U3: nightlane's own tick checks write these under a unit (rules.apply); same "start of a body line" rule
 NL_REJECTED_RE = re.compile(r'^(?:[-*]\s+)?\**REJECTED\(nightlane\)\**\s*:\**\s*(\S.*)', re.I)
 BLOCK_NL_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(nightlane\)\**\s*:\**\s*(\S.*)', re.I)
+# W149: `nightlane accept` on a unit the checks rejected writes `- ACCEPTED(owner) <sha>: …`; the REJECTED lines above
+# it stay as history but no longer count (no BLOCKED, and the gate's count of rejections starts again after it)
+ACCEPTED_RE = re.compile(r'^(?:[-*]\s+)?\**ACCEPTED\(owner\)', re.I)
+
+
+def since_accepted(lines):
+    """W149: the body lines after the unit's last `ACCEPTED(owner)` line (all of them when there is none)."""
+    last = max((i for i, line in enumerate(lines) if ACCEPTED_RE.match(_mask_code(line.strip()))), default=-1)
+    return lines[last + 1:]
 
 
 def _mask_code(text):
@@ -163,9 +186,10 @@ def _annotate(u):
     body = _mask_code(raw)
     u['rejected'] = not u['done'] and bool(REJECTED_RE.search(body))  # open again after `nightlane reject`
     dep = BLOCK_DEP_RE.search(body)
-    u['rules_rejected'] = [line[m.start(1):].strip() for line in u['body_lines']
+    live = since_accepted(u['body_lines'])  # W149: rejections the owner accepted past are history
+    u['rules_rejected'] = [line[m.start(1):].strip() for line in live
                            for m in [NL_REJECTED_RE.match(_mask_code(line))] if m]
-    nl = next((line[m.start(1):].strip() for line in u['body_lines']
+    nl = next((line[m.start(1):].strip() for line in live
                for m in [BLOCK_NL_RE.match(_mask_code(line))] if m), None)
     q = _owner_question(u['body_lines'])
     if q is not None:

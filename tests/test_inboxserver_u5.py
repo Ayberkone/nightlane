@@ -174,7 +174,7 @@ class Wording(unittest.TestCase):
         with open(os.path.join(ROOT, 'CHANGELOG.md'), encoding='utf-8') as f:
             text = f.read()
         if _changelog.released(text):  # the cut strips the ids: the lines are still there, by what they say
-            section = _changelog.newest(text)
+            section = _changelog.current(text)
             for word in ('/ping', 'one inbox server', 'background', 'doctor', 'nightlane suggest'):
                 self.assertIn(word, section)
             return

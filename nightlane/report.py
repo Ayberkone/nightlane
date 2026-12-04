@@ -88,7 +88,7 @@ def fold_runs(files):
 
 def verdict(st, g):
     """(key, fmt args) — the one-line outcome of the lane."""
-    status, why = st.get('status'), str(st.get('finished_reason') or '')
+    status, why = st.get('status'), decide.current_reason(st)  # W149: a settled "needs you" is not said again
     if status in LIVE:
         return status if status != 'running' else 'running', {'c': st.get('cycle'), 'm': st.get('max_cycles')}
     if status in HELD:
@@ -264,6 +264,7 @@ def run_unit_rows(st, pf, rows, proven, in_repo):
 
 
 def lane_report(s, st, state_dir=None):
+    st = with_landed_copies(st, state_dir)  # W146: a landed lane whose goal left with its worktree
     g = goalfile.parse_goal(st.get('goal')) or goalfile.parse_goal_text('')
     p = goalfile.parse_progress(st.get('progress')) or goalfile.parse_progress_text('')
     repo, start = st.get('repo'), st.get('start_sha')
@@ -294,7 +295,7 @@ def lane_report(s, st, state_dir=None):
     full_result, full_next = full_last(st.get('progress'))
     out = {
         'surface': s, 'goal_name': os.path.basename(str(st.get('goal') or '?')), 'goal': st.get('goal'),
-        'goal_missing': goal_missing,
+        'goal_missing': goal_missing, 'goal_copy': st.get('goal_copy'),
         'status': st.get('status'),
         'verdict': key, 'verdict_args': args, 'cycle': st.get('cycle'), 'finished_at': st.get('finished_at'),
         'verified': {'git': rows is not None or bool(in_repo), 'commits': len(rows) if rows is not None else None,
@@ -509,6 +510,41 @@ def goal_gone(goal):
     return bool(goal) and not os.path.isfile(str(goal))
 
 
+def landed_copy(st, key='goal', state_dir=None):
+    """W146: the copy `nightlane land` archived of a landed lane's goal (or progress) file that is gone from its
+    repo: `<state>/landed/<repo name>/<file name>` (or the `land_archive` folder), for the repo it landed into, else
+    the repo it ran in. None when the file is still there, the lane never landed, or no copy is found."""
+    path = st.get(key) if isinstance(st, dict) else None
+    landed = st.get('landed') if isinstance(st, dict) and isinstance(st.get('landed'), dict) else {}
+    if not path or os.path.isfile(str(path)) or not landed.get('into'):
+        return None
+    name = os.path.basename(str(path))
+    launch = st.get('launch') if isinstance(st.get('launch'), dict) else {}
+    repos = [r for r in (landed.get('repo'), st.get('repo'), launch.get('cwd')) if isinstance(r, str) and r]
+    dirs = [os.path.join(state_dir or ap.STATE_DIR, 'landed', os.path.basename(os.path.normpath(r))) for r in repos]
+    try:
+        from nightlane import land
+        if land.config.get('NIGHTLANE_LAND_ARCHIVE'):
+            dirs += [land.archive_dir(r) for r in repos]
+    except Exception:
+        pass
+    for d in dirs:
+        f = os.path.join(d, name)
+        if os.path.isfile(f):
+            return f
+    return None
+
+
+def with_landed_copies(st, state_dir=None):
+    """W146: the lane's record with a gone goal/progress path read from its landed copy (the record on disk is not
+    changed); `goal_copy` names the copy used. The record itself when there is nothing to swap."""
+    swap = {k: landed_copy(st, k, state_dir) for k in ('goal', 'progress')}
+    swap = {k: v for k, v in swap.items() if v}
+    if 'goal' not in swap:
+        return st
+    return dict(st, goal_copy=swap['goal'], **swap)
+
+
 def log_cmd(r):
     """The command that lists all of a lane's commits: `git log <branch>`, else from its start commit."""
     if r.get('branch'):
@@ -696,6 +732,8 @@ def render(reports, lang=None, at=None, width=None):
         ld = r.get('landed') if isinstance(r.get('landed'), dict) else None
         if ld and ld.get('into'):  # W42: `nightlane land` took it into its base
             lines.append('  ⤵ ' + w['landed'].format(b=ld['into'], s=str(ld.get('sha') or '?')[:7]))
+            if r.get('goal_copy'):  # W146
+                lines.append('  ' + w['goalcopy'].format(p=verify.short_path(r['goal_copy'])))
         elif r.get('worktree'):  # v3 U19b: the work sits on a lane branch, not in your checkout
             lines.append(f"  ⎇ {w['branch']} {r.get('branch') or '?'} · {w['wt']} {r['worktree']}")
         if v['git']:

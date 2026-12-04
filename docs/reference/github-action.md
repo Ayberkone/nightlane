@@ -5,7 +5,7 @@ answers one question on every push or PR: **which ticked units are proven by git
 
 - No install step and no dependencies: it runs the action's own checkout with the runner's `python3` (3.9+, stdlib only).
 - Linux and macOS runners. Windows runners aren't supported yet.
-- It writes a VERIFIED/CLAIMED table to the job summary, adds a `::warning` annotation on the goal file for each claimed tick, and gives you the same Markdown as an output you can post as a PR comment.
+- It writes a VERIFIED/CLAIMED table to the job summary, adds a `::warning` annotation on the goal file for each claimed or suspicious tick, and gives you the same Markdown as an output you can post as a PR comment.
 
 ## Quick start
 
@@ -53,6 +53,7 @@ it), those ticks can't be dated, and the report notes that next to each one.
 | `at-commit` | `'false'` | With `run-verify: 'true'`, run each `verify:` line at the unit's own commit in a temp git worktree, not on this checkout (see [`--at-commit`](cli.md#verify)). Needs `fetch-depth: 0`. `'true'` without `run-verify` is an input error. |
 | `unit-age` | `'false'` | `'true'` also claims a tick whose commit is older than the commit that added its `- [ ] U<n>` line (see [`--unit-age`](cli.md#verify)). |
 | `fail-on-claimed` | `'true'` | Fail the step when any tick is only claimed. With `'false'` the step only reports. |
+| `strict` | `'false'` | `'true'` also fails the step when any tick is flagged suspicious (the same commit on two units, an empty commit, a commit that only touches the goal or progress file, a commit not in `HEAD`'s history), and on any claimed tick whatever `fail-on-claimed` says. Same as [`nightlane verify --strict`](cli.md#verify). |
 | `timeout` | `'300'` | Seconds per `verify:` command. |
 
 Inputs reach the script as environment variables. They're never pasted into the shell line, so a goal path
@@ -70,7 +71,8 @@ can't inject commands.
 | `json-file` | the `nightlane verify --json` result as a file in `$RUNNER_TEMP` |
 
 Exit code: 0 when every tick is proven (or when `fail-on-claimed` is `'false'`), 1 when something is only
-claimed, 2 for a bad input or an unreadable goal file.
+claimed (with `strict: 'true'`, also when a tick is suspicious), 2 for a bad input or an unreadable goal file.
+Without `strict`, a suspicious tick only warns, so existing workflows keep passing.
 
 ## Post the report as a PR comment
 

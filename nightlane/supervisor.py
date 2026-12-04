@@ -9,8 +9,8 @@ A plain background process (no model call). Every minute it reads the nightlane 
     every unit closed: start the NEXT goal of the chain in the same tab.
   * anything that needs judgement (DONE with open units, resumes used up, chain finished, tab unreadable) →
     one Telegram line + ONE prompt typed into the manager tab. That prompt is the only model turn it ever causes.
-  * finished lane, nothing queued, its summary unchanged 10 min and ending "Safe to /clear", nobody typed in it
-    since → close its tab (owner 29 Nov). "NOT safe" summaries and reused tabs stay open.
+  * finished lane, nothing queued, its summary unchanged 10 min, nobody typed in it since, no draft → close its tab
+    (owner 29 Nov; W148: no "Safe to /clear" phrase needed). "NOT safe" / "needs you" lanes and reused tabs stay open.
 
 Robustness (U7): > 4 resumes/restarts of one lane inside 2 h → lane `quarantined` (one alert, nothing automatic until
 `nightlane.py resume`); retry gaps grow exponentially with full jitter; every tick writes supervisor/heartbeat.json
@@ -83,7 +83,7 @@ KICK_GAP = _num('NIGHTLANE_SUP_KICK_GAP', 5)       # v3 U31: an early (kicked / 
 RECOVER_SETTLE = _num('NIGHTLANE_SUP_RECOVER_SETTLE', 30)  # W118: after a terminal restart, no tab change this long…
 RECOVER_CAP = _num('NIGHTLANE_SUP_RECOVER_CAP', 180)      # …or this long since the restart was seen → recover
 SLEEP_GAP = 3                                       # ticks further apart than 3 × INTERVAL = the Mac slept
-CLOSE_GRACE = _num('NIGHTLANE_SUP_CLOSE_GRACE', 600)  # finished lane tab unchanged this long + "Safe to /clear" → close
+CLOSE_GRACE = _num('NIGHTLANE_SUP_CLOSE_GRACE', 600)  # finished lane tab unchanged this long (+ nothing open) → close
 MAX_RESUMES, MAX_RESTARTS, MAX_START_TRIES = 5, 2, 3
 MAX_LIMIT_REWAITS = 3                               # a limit hit again in the same cycle, after the first wait
 VERDICT_RE = re.compile(r'(NOT safe|Safe) to /clear')
@@ -324,13 +324,14 @@ def drop_stale(s, m, st):
 
 
 def deliver_wake(s, m, q, st=None):
-    mgr = q.get('manager_surface')
+    e = route(q, st)  # W147 U2: only the manager of the lane's own repo
+    mgr = e and e['surface']
     if not mgr or mgr == s:
         m.pop('wake', None)
         return
     if drop_stale(s, m, st):
         return
-    if wake_manager(mgr, m['wake'], q):
+    if wake_manager(mgr, m['wake'], _wake_q(q, e, st)):
         _woke(m)
 
 
@@ -360,31 +361,42 @@ def deliver_wakes(mem, q, states=None, save=None):
     before the tick saved its memory, so the next one read the wake as still pending. `save` (the tick passes
     save_mem) writes the memory as soon as the wake is in the tab, and a stop signal waits for that. → True when a
     wake reached the manager."""
-    mgr = q.get('manager_surface')
+    states = states or {}
     lanes_ = [(s, m) for s, m in mem.items() if not s.startswith('~') and isinstance(m, dict) and m.get('wake')]
+    by = {}  # W147 U2: manager tab → (its entry, [(lane, mem)]): each repo's manager hears only its own lanes
     for s, m in lanes_:
+        e = route(q, states.get(s))
+        mgr = e and e['surface']
         if not mgr or mgr == s:
             m.pop('wake')
-        elif states and s in states:
-            drop_stale(s, m, states[s])
-    lanes_ = [(s, m) for s, m in lanes_ if m.get('wake')]
-    if not lanes_:
-        return False
-    texts = list(dict.fromkeys(m['wake'] for _, m in lanes_))
-    text = texts[0] if len(texts) == 1 else (
-        f'{len(lanes_)} lanes have news: ' + ' '.join(f'({i}) {x}' for i, x in enumerate(texts, 1)))
-    with stop_held():
-        if not wake_manager(mgr, text, q):
-            return False
-        for _, m in lanes_:
-            _woke(m)
-        if save:
-            save(mem)
-    return True
+        elif not (s in states and drop_stale(s, m, states[s])):
+            by.setdefault(mgr, (e, []))[1].append((s, m))
+    woke = False
+    for mgr, (e, group) in by.items():
+        texts = list(dict.fromkeys(m['wake'] for _, m in group))
+        text = texts[0] if len(texts) == 1 else (
+            f'{len(group)} lanes have news: ' + ' '.join(f'({i}) {x}' for i, x in enumerate(texts, 1)))
+        with stop_held():
+            if not wake_manager(mgr, text, _wake_q(q, e, states.get(group[0][0]))):
+                continue
+            for _, m in group:
+                _woke(m)
+            if save:
+                save(mem)
+        woke = True
+    return woke
+
+
+def _wake_q(q, e, st):
+    """W147 U2: the queue as a lane wake sees it: `handoff` is the file the lane's block went to (its own repo's
+    manager's file), not the file of whichever manager registered last."""
+    f = (e or {}).get('handoff') or (handoff.target(st) if st else None)
+    return dict(q, handoff=f) if f else q
 
 
 def wake_manager(mgr, text, q):
-    """Type ONE event prompt into the manager tab when it is idle; True when it got there."""
+    """Type ONE event prompt into the manager tab when it is idle; True when it got there. `q['handoff']` is the
+    file it is told to read (W147 U2: a lane wake passes the hand-off file of the lane's own repo, see _wake_q)."""
     if agent_state(mgr) == 'shell' or not idle(mgr):  # W116: a manager tab that came back as a shell waits
         return False
     if safe_to_clear(mgr):
@@ -864,8 +876,12 @@ def backup_handoff(s, st, m, at):
     if (st.get('status') == 'finished' and st.get('finished_at') and m.get('handoff') != st['finished_at']
             and at - ts(st['finished_at']) < RECENT):
         m['handoff'] = st['finished_at']
-        if handoff.write(s, st):
-            slog(f"HANDOFF {os.path.basename(st['goal'])} written to {handoff.path()}")
+        p = handoff.target(st)
+        if not p and not handoff.throwaway(st) and st.get('finished_reason') != handoff.SKIP_REASON:
+            slog(f"HANDOFF {os.path.basename(st['goal'])} kept in its report: no manager for repo {lane_home(st)}, "
+                 f"nobody woken")  # W147 U2
+        elif p and handoff.write(s, st):
+            slog(f"HANDOFF {os.path.basename(st['goal'])} written to {p}")
 
 
 def end_gate(s, st, m, q, at, prev):
@@ -902,7 +918,7 @@ def end_gate(s, st, m, q, at, prev):
 
 def end_alert(s, st, m, q, at):
     """A finished lane with no chain behind it still has a manager: tell it, once (27 Nov "u act dead")."""
-    if (st.get('status') == 'finished' and s != q.get('manager_surface') and st.get('finished_at')
+    if (st.get('status') == 'finished' and not is_manager(q, s) and st.get('finished_at')
             and st.get('finished_reason') != 'stopped by command'  # the manager's own stop is not news
             and m.get('handled') != st['finished_at'] and SETTLE <= at - ts(st['finished_at']) < RECENT):
         m['handled'] = st['finished_at']
@@ -972,6 +988,9 @@ def close_blocker(s, st, m):
     qs = open_questions(st)
     if qs:
         return f'open question: {qs[0][:80]}'
+    why = str(st.get('finished_reason') or '')
+    if why.startswith('needs you: '):  # W148: the lane ended because only the owner can move it on
+        return why[:100]
     return None
 
 
@@ -980,6 +999,18 @@ def _kept(s, st, m, why):
     if m.get('close_kept') != why:
         m['close_kept'] = why
         slog(f"finished tab {s} ({os.path.basename(str(st.get('goal')))}) stays open: {why}")
+
+
+def kept_lines(mem=None):
+    """W148: `tab <s> (<goal>) stays open: <why>` for each finished lane tab the close rule keeps open (its last
+    logged reason), so `supervisor status` says which tabs stay and why. A closed tab or a re-used one is not listed."""
+    mem = jload(MEM, {}) if mem is None else mem
+    out = []
+    for s, st in sorted(lanes()):
+        m = mem.get(s) if isinstance(mem.get(s), dict) else {}
+        if st.get('status') == 'finished' and m.get('close_kept') and m.get('closed') != st.get('finished_at'):
+            out.append(f"tab {s} ({os.path.basename(str(st.get('goal')))}) stays open: {m['close_kept']}")
+    return out
 
 
 def keep_screen(s, text):
@@ -992,10 +1023,15 @@ def keep_screen(s, text):
 def close_finished(s, st, m, q, at):
     """Owner 29 Nov 2026: "i also closed 5-6 session of yours … you had to do it auto". W130 (2 Dec, 7 finished
     lane tabs open for hours): close the lane tab once its summary sat unchanged CLOSE_GRACE s (10 min) at an idle
-    prompt and ended "Safe to /clear", its hand-off is written, no question is open, and nightlane opened the tab.
+    prompt, its hand-off is written, no question is open, and nightlane opened the tab. W148 (3 Dec): the summary
+    need not end "Safe to /clear" (nightlane's own summary prompt never asks for it, so five finished tabs stayed
+    open for hours); a summary that says "NOT safe to /clear" still keeps the tab, as does a "needs you" end.
     A screen that cannot be read is "gone" only when the backend says the tab is not there: on 2 Dec one failed
     read marked five live tabs closed for good. Returns True when it closed the tab."""
     if not closable(s, st, m, q):
+        if (st.get('status') == 'finished' and st.get('human_at') and m.get('closed') != st.get('finished_at')
+                and (st.get('summary_at') or st.get('summary_gaveup_at'))):
+            _kept(s, st, m, 'someone typed in it after it finished')
         return False
     why = close_blocker(s, st, m)
     if why:
@@ -1017,8 +1053,9 @@ def close_finished(s, st, m, q, at):
     draft = bk(s).has_draft(s)
     draft = screen_draft(a) if draft is None else draft
     if st.get('summary_at'):
-        if draft is True or not safe_to_clear(s):
-            _kept(s, st, m, 'draft in the prompt' if draft is True else 'its summary is not "Safe to /clear"')
+        said = VERDICT_RE.findall('\n'.join(a.splitlines()[-40:]))
+        if draft is True or (said and said[-1] == 'NOT safe'):
+            _kept(s, st, m, 'draft in the prompt' if draft is True else 'needs you: its summary says "NOT safe to /clear"')
             return False
     elif draft is not False:  # W90: the summary never ran, so no verdict; the prompt must be seen empty
         return False
@@ -2315,13 +2352,107 @@ def _here_socket(name):
     return None
 
 
-def _set_manager(q, tab, here, cwd=None):
+def repo_of(path, folder=False):
+    """W147 U1: the repo a file (or, with `folder`, a folder) belongs to — its main checkout (a worktree resolves
+    to the checkout it was made from), looked up like cmux_home.manager_project does. None for an empty path."""
+    if not isinstance(path, str) or not path:
+        return None
+    from nightlane.backends import cmux_group
+    return cmux_group.project_of(path if folder else os.path.dirname(os.path.abspath(path)))
+
+
+def lane_home(st):
+    """W147 U1: the repo a lane belongs to: its base repo (the main checkout of its worktree), from the lane's
+    record (core.lane_repo), else from its goal file's folder. None when nothing names a folder."""
+    if not isinstance(st, dict):
+        return None
+    try:
+        top = ap.lane_repo(st, st.get('goal'))
+    except Exception:
+        top = None
+    return repo_of(top, folder=True) if top else repo_of(st.get('goal'))
+
+
+def managers(q):
+    """W147 U1: the registered managers, one per repo: {repo: {'surface': tab, 'handoff': file or None}}. A single
+    registration from before W147 (`manager_surface` with no `managers`) counts for the repo of its hand-off file,
+    else for the project saved when it was set; one with neither has no repo and is left out."""
+    q = q or {}
+    out = {}
+    for repo, m in (q.get('managers') or {}).items():
+        if isinstance(m, dict) and m.get('surface'):
+            out[repo] = {'surface': m['surface'], 'handoff': m.get('handoff') or None}
+    mgr = q.get('manager_surface')
+    if mgr and not any(m['surface'] == mgr for m in out.values()):
+        from nightlane.backends import cmux_home
+        repo = cmux_home.manager_project(q)
+        if repo and repo not in out:
+            h = q.get('handoff')
+            out[repo] = {'surface': mgr, 'handoff': h if isinstance(h, str) and h else None}
+    return out
+
+
+def route(q, st):
+    """W147 U2: the manager entry ({'surface', 'handoff'}) a lane's hand-off and wake go to: the manager of the
+    lane's own repo (lane_home). None when managers are registered but none for that repo: nobody is woken and the
+    block stays in the lane's report. A manager outside any git repo takes what no repo's manager claims; a lane
+    whose repo cannot be told goes to the only manager, if there is one.
+    No manager of a known repo (none set, or one from before W147 with neither file nor project) → the single
+    registration, as before W147 ({'surface': manager_surface or None, 'handoff': queue handoff or None})."""
+    q = q or {}
+    regs = managers(q)
+    if not regs:
+        h = q.get('handoff')
+        return {'surface': q.get('manager_surface') or None, 'handoff': h if isinstance(h, str) and h else None}
+    home = lane_home(st)
+    if home and ap.repo_root(home) and home in regs:
+        return regs[home]
+    # a manager registered outside any git repo (e.g. its file is <state dir>/handoff.md) belongs to no repo: it
+    # takes the lanes no repo's manager claims; a lane outside any git repo goes to the only manager there is
+    loose = [m for r, m in regs.items() if not ap.repo_root(r)]
+    if len(loose) == 1:
+        return loose[0]
+    if not (home and ap.repo_root(home)) and len(regs) == 1:
+        return next(iter(regs.values()))
+    return None
+
+
+def is_manager(q, s):
+    """W147 U2: tab `s` is a registered manager (of any repo)."""
+    return bool(s) and (s == (q or {}).get('manager_surface') or any(m['surface'] == s for m in managers(q).values()))
+
+
+def manager_for(q, repo):
+    """W147 U1: the manager entry ({'surface', 'handoff'}) of `repo`, or None when that repo has none."""
+    return managers(q).get(repo) if repo else None
+
+
+def _register(q, repo, tab, path=None):
+    """W147 U1: `tab` is the manager of `repo` (one tab manages one repo: a tab registered for another repo moves)."""
+    if not repo:
+        return
+    reg = q.get('managers') if isinstance(q.get('managers'), dict) else {}
+    for r in [r for r, m in reg.items() if r != repo and isinstance(m, dict) and m.get('surface') == tab]:
+        reg.pop(r)
+    reg[repo] = {'surface': tab, 'handoff': path or None}
+    q['managers'] = reg
+
+
+def _set_manager(q, tab, here, cwd=None, path=None):
+    """`path`: the hand-off file named with this registration (W147 U1: its repo is the manager's repo)."""
+    q['managers'] = managers(q)  # W147 U1: a registration from before W147 keeps its repo
     q['manager_surface'] = tab
     try:  # U10: a tab adopted by `run` has no hand-off file; its project is the repo it started the lane from
         from nightlane.backends import cmux_group
         q['manager_project'] = cmux_group.project_of(cwd or os.getcwd())
     except Exception:
         q.pop('manager_project', None)
+    # W147 U1: the manager's repo is the one of the hand-off file named with it, else of the tab's cwd; a hand-off
+    # file kept from an earlier registration counts only when it is in that repo
+    repo = repo_of(path) if path else q.get('manager_project')
+    h = path or q.get('handoff')
+    if repo:
+        _register(q, repo, tab, h if isinstance(h, str) and h and repo_of(h) == repo else None)
     if backends.target_id(here) == tab:  # v3 U9b: a tmux/herdr manager needs no NIGHTLANE_BACKEND
         q.setdefault('tabs', {})[tab] = {'backend': here, 'socket': _here_socket(here), 'ts': int(time.time())}
 
@@ -2437,15 +2568,20 @@ def set_manager_cli(args, ask=None):
         print(t('sup.manager_usage'))
         return 2
     new = args[0]
-    old = jload(QUEUE, {}).get('manager_surface')
+    q0 = jload(QUEUE, {})  # W147 U1: the manager this replaces is the one of the same repo, not another repo's
+    repo = repo_of(os.path.abspath(args[1])) if args[1:] else repo_of(os.getcwd(), folder=True)
+    own = manager_for(q0, repo)
+    old = own['surface'] if own else (None if managers(q0) else q0.get('manager_surface'))
     other = bool(old) and old != new and tab_exists(old) is not False
     if other and not yes and ask and not ask(t('sup.replace_q', old=old, new=new)):
         print(t('sup.kept_manager', tab=old))
         return 1
     with queue_locked() as q:
-        _set_manager(q, new, backends.detect())
-        if args[1:]:
-            q['handoff'] = os.path.abspath(args[1])
+        path = os.path.abspath(args[1]) if args[1:] else None
+        q['managers'] = managers(q)  # W147 U1: a registration from before W147 keeps its repo
+        if path:
+            q['handoff'] = path
+        _set_manager(q, new, backends.detect(), path=path)
     if other:
         print(t('sup.replaced', old=old, new=new))
         hand_over(old)
@@ -2476,6 +2612,23 @@ def manager_missing():
         return False
     mgr = jload(QUEUE, {}).get('manager_surface')
     return not mgr or tab_exists(mgr) is False
+
+
+def unrouted(q=None, states=None):
+    """W147 U3: the live lanes whose hand-off would reach nobody: managers are registered, but none for the lane's
+    repo (route is None). [(lane id, goal file, repo or None)], sorted by lane id. Read-only."""
+    q = jload(QUEUE, {}) if q is None else q
+    if not managers(q):
+        return []  # no manager at all: manager_missing says so
+    states = dict(lanes()) if states is None else states
+    return sorted((s, st.get('goal'), lane_home(st)) for s, st in states.items()
+                  if isinstance(st, dict) and st.get('status') in ap.LIVE and route(q, st) is None)
+
+
+def unrouted_lines(q=None, states=None):
+    """W147 U3: one line per live lane of a repo with no manager (doctor and `supervisor status`)."""
+    return [t('sup.unrouted', lane=s, goal=os.path.basename(g or '?'), repo=r or '?')
+            for s, g, r in unrouted(q, states)]
 
 
 CMDS = ('status', 'tick', 'kick', 'run', 'ensure', 'queue', 'manager', 'install-launchd', 'install-systemd',
@@ -2537,14 +2690,20 @@ def cli(argv):
         return set_manager_cli(argv[1:], ask=ask_yes if can_ask() else None)
     q = jload(QUEUE, {})
     print(f"supervisor: {'pid ' + str(running_pid()) if running_pid() else 'NOT running'} · manager tab: {q.get('manager_surface') or '-'}")
+    for repo, m in sorted(managers(q).items()):  # W147 U1: each repo's manager, with its hand-off file
+        print(f"  manager {m['surface']} · repo {repo} · handoff {m['handoff'] or '-'}")
     if manager_missing():
         print(f"{t('sup.no_manager')} — {t('sup.no_manager_fix')}")
+    for line in unrouted_lines(q):  # W147 U3: a live lane whose repo has no manager
+        print(line)
     if running_pid() and old_code():
         print(old_code())
     for line in failing() + (reach_lines() if running_pid() else []):
         print(line)
     for s, chain in (q.get('chains') or {}).items():
         print(chain_line(s, chain))
+    for line in kept_lines():
+        print(line)
     if os.path.exists(LOG):
         with open(LOG) as f:
             print(''.join(f.readlines()[-8:]), end='')

@@ -135,7 +135,7 @@ class StaysOpen(Base):
     def test_a_not_safe_summary(self):
         st = self.tab_lane()
         self.b.screens['A'] = 'Summary\nNOT safe to /clear: U3 needs you\n> \n'
-        self.kept(st, self.mem(st), 'its summary is not "Safe to /clear"')
+        self.kept(st, self.mem(st), 'its summary says "NOT safe to /clear"')
 
     def test_the_config_switch(self):
         st = self.tab_lane()

@@ -31,6 +31,10 @@ inputs:
     description: "'true' fails the step when any tick is only claimed."
     required: false
     default: 'true'
+  strict:
+    description: "'true' also fails the step when any tick is flagged suspicious (and on any claimed tick, whatever fail-on-claimed says)."
+    required: false
+    default: 'false'
   timeout:
     description: Seconds per `verify:` command.
     required: false
@@ -76,6 +80,7 @@ runs:
         AP_AT_COMMIT: ${{ inputs.at-commit }}
         AP_UNIT_AGE: ${{ inputs.unit-age }}
         AP_TIMEOUT: ${{ inputs.timeout }}
+        AP_STRICT: ${{ inputs.strict }}
       # Run from the action's own checkout so its `nightlane` package is the one imported (a directory named
       # `nightlane` in the audited repo can't shadow it). Relative paths resolve against GITHUB_WORKSPACE.
       run: cd "$GITHUB_ACTION_PATH" && python3 -m nightlane.gha

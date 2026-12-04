@@ -24,17 +24,36 @@ def _state_dir(state_dir=None):
     return core.STATE_DIR
 
 
-def path(state_dir=None):
-    """The manager handoff file: queue.json `handoff` (set by `supervisor manager <tab> <file>`), else
-    <state dir>/handoff.md."""
-    d = _state_dir(state_dir)
+def _queue(d):
     try:
         with open(os.path.join(d, 'supervisor', 'queue.json')) as f:
             q = json.load(f)
     except (OSError, ValueError):
         q = {}
-    h = q.get('handoff') if isinstance(q, dict) else None
+    return q if isinstance(q, dict) else {}
+
+
+def path(state_dir=None):
+    """The manager handoff file: queue.json `handoff` (set by `supervisor manager <tab> <file>`), else
+    <state dir>/handoff.md."""
+    d = _state_dir(state_dir)
+    h = _queue(d).get('handoff')
     return h if isinstance(h, str) and h else os.path.join(d, 'handoff.md')
+
+
+def target(st, state_dir=None):
+    """W147 U2: the hand-off file of the manager of this lane's own repo (its registered file, else
+    <state dir>/handoff.md); None when managers are registered but none for the lane's repo: then the hand-off stays
+    in the lane's report. With no manager of a known repo it is `path()`, as before W147."""
+    d = _state_dir(state_dir)
+    try:
+        from nightlane import supervisor
+        e = supervisor.route(_queue(d), st)
+    except Exception:
+        return path(state_dir)
+    if e is None:
+        return None
+    return e.get('handoff') or os.path.join(d, 'handoff.md')
 
 
 def key(st):
@@ -134,13 +153,38 @@ def throwaway(st):
     return any(TEST_NAME in n.lower() for n in names)
 
 
+def due(st):
+    """A finish that gets a hand-off block (not stopped on purpose, not a live check's throwaway lane)."""
+    return not (st.get('status') != 'finished' or not st.get('finished_at') or st.get('finished_reason') == SKIP_REASON
+                or throwaway(st))
+
+
+def log_line(s, st, state_dir=None):
+    """R2 (fix-followups): write this finish's block and return the lane-log line that says where it really went: the file of
+    the lane's own repo's manager (`target`), or 'no manager for <repo>: kept in its report' when that repo has none.
+    None when there is nothing to say (skipped, already written, could not write)."""
+    p = write(s, st, state_dir)
+    if p:
+        return f'hand-off written to {p}'
+    if due(st) and target(st, state_dir) is None:
+        try:
+            from nightlane import supervisor
+            home = supervisor.lane_home(st)
+        except Exception:
+            home = None
+        repo = os.path.basename(os.path.normpath(home or st.get('repo') or '')) or '?'
+        return f'no manager for {repo}: kept in its report'
+    return None
+
+
 def write(s, st, state_dir=None):
     """Append the block for this finish once. Returns the file written to, or None (skipped / already there /
     could not write)."""
-    if (st.get('status') != 'finished' or not st.get('finished_at') or st.get('finished_reason') == SKIP_REASON
-            or throwaway(st)):
+    if not due(st):
         return None
-    p = path(state_dir)
+    p = target(st, state_dir)  # W147 U2: only the lane's own repo's manager gets it
+    if not p:
+        return None
     mark = MARK.format(key=key(st))
     try:
         os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
@@ -256,7 +300,9 @@ def write_asks(s, st, state_dir=None, at=None):
         _, qs = goalfile.split_for_manager(owner, g, p, st.get('goal'))
         if not qs:
             return None
-        path_ = path(state_dir)
+        path_ = target(st, state_dir)  # W147 U2
+        if not path_:
+            return None
         os.makedirs(os.path.dirname(os.path.abspath(path_)), exist_ok=True)
         with open(path_, 'a+') as f:
             fcntl.flock(f, fcntl.LOCK_EX)
@@ -284,5 +330,8 @@ def pointer(st, state_dir=None):
     """' Its hand-off: "<heading>" in <file>.' for the manager's wake prompt ('' when the lane writes none)."""
     if st.get('finished_reason') == SKIP_REASON or not st.get('finished_at'):
         return ''
+    p = target(st, state_dir)
+    if not p:
+        return ''
     title = heading(st).split(' finished (')[0]  # '2026-11-30 12:00 — NIGHTLANE-x.md': the block's heading starts so
-    return f' Its hand-off is the block "## {title} …" in {path(state_dir)}.'
+    return f' Its hand-off is the block "## {title} …" in {p}.'

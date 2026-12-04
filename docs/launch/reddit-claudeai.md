@@ -18,9 +18,9 @@ I built **nightlane**. It checks what any agent did:
 - **Any agent, any branch.** It reads git, not the chat, so it works on runs nightlane didn't start.
 - **The Claude Code plugin** adds `/nightlane:verify`, `/nightlane:start`, `/nightlane:status` and `/nightlane:report`.
 
-It can also run Claude Code for you overnight, one unit per cycle with a fresh context. A tick whose tests fail is rejected and goes back to Claude. Usage limits, a stuck terminal tab or a sleeping laptop don't end the night, and questions wait for you (`nightlane ask`) instead of being guessed.
+It can also run Claude Code for you overnight, one unit per cycle with a fresh context. A tick whose tests fail is rejected and goes back to Claude, and questions wait for you (`nightlane ask`) instead of being guessed.
 
-My own use so far: 80 lanes, 458 cycles, 105.9 hours unattended. Most of what broke wasn't Claude: 38 times the resume prompt never reached the terminal (23 recovered on their own), and the laptop slept 26 times.
+My own use so far: 80 lanes, 458 cycles, 105.9 hours unattended. The failures I counted weren't Claude: 38 times the resume prompt never reached the terminal (23 recovered on their own), and the laptop slept 26 times. I never hit a usage limit.
 
 Try it without an API key (about 10 s: a fake agent runs three lanes through a night on a throwaway repo, and one tick whose test fails is rejected):
 

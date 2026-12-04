@@ -1233,12 +1233,18 @@ def apply(goal, results, today):
         body = lines[start + 1:end]
         while body and not body[-1].strip():
             body.pop()
-        before = sum(1 for b in body if goalfile.NL_REJECTED_RE.match(goalfile._mask_code(b.strip())))
-        title = goalfile.DONE_RE.sub('', m.group(3)).rstrip()
+        live = goalfile.since_accepted(body)  # W149: rejections before the owner's ACCEPTED line are settled
+        before = sum(1 for b in live if goalfile.NL_REJECTED_RE.match(goalfile._mask_code(b.strip())))
+        title = goalfile.strip_done(m.group(3))  # W149: the whole note, never a leftover ", tests <sha>."
         indent = m.group(1)
         lead = lines[start][len(indent):len(indent) + 1]  # '-' or '*'
         new = [f'{indent}{lead} [ ] {title}']
-        new += [goalfile.DONE_RE.sub('', b).rstrip() if goalfile.DONE_RE.search(b) else b for b in body]
+        for b in body:  # a body line that only held the note (`  - done: <sha>`) goes with it
+            if goalfile.DONE_RE.search(b):
+                b = goalfile.strip_done(b)
+                if goalfile.BARE_BULLET_RE.match(b):
+                    continue
+            new.append(b)
         at = f' (at {sha.group(1)[:7]})' if sha else ''
         # the note must not read as the unit's own `done: <sha>` once it is unticked
         keep = ''
@@ -1250,7 +1256,7 @@ def apply(goal, results, today):
         note = goalfile.DONE_RE.sub(lambda d: f'done {d.group(1)}', _one_line(detail_text, 240)) + keep
         new.append(f'{indent}  - REJECTED(nightlane): {rule}: {note}{at} — {today}')
         action = 'rejected'
-        blocked = any(goalfile.BLOCK_NL_RE.match(goalfile._mask_code(b.strip())) for b in body)
+        blocked = any(goalfile.BLOCK_NL_RE.match(goalfile._mask_code(b.strip())) for b in live)
         if blocked:
             action = 'blocked'  # ticked again after it was blocked: untick it, one more note, no second BLOCKED
         elif before + 1 >= REJECT_LIMIT:

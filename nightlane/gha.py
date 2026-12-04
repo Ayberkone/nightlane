@@ -11,12 +11,15 @@ Inputs come in as `AP_*` environment variables (mapped in the action, never inte
     AP_AT_COMMIT         'true' runs each verify command at the unit's own commit in a temp worktree (v3 U34;
                          needs AP_RUN_VERIFY)
     AP_UNIT_AGE          'true' also dates each tick by the commit that added its unit line (v3 U34)
+    AP_STRICT            'true' fails the step when any tick is suspicious or only claimed, whatever
+                         AP_FAIL_ON_CLAIMED says (default false)
 
 It writes the Markdown table to `$GITHUB_STEP_SUMMARY`, the same Markdown to `$RUNNER_TEMP/nightlane-verify.md`,
 the step outputs (`ok`, `verified`, `claimed`, `open`, `suspicious`, `shallow`, `comment`, `comment-file`,
-`json-file`) to `$GITHUB_OUTPUT`, and a `::warning` annotation per claimed tick.
+`json-file`) to `$GITHUB_OUTPUT`, and a `::warning` annotation per claimed or suspicious tick.
 
-Exit: 0 proven (or claimed with fail-on-claimed false) · 1 claimed · 2 bad input / unreadable goal.
+Exit: 0 proven (or claimed with fail-on-claimed false) · 1 claimed (with strict: or suspicious) · 2 bad input /
+unreadable goal.
 Python 3 stdlib only.
 """
 import json
@@ -76,6 +79,7 @@ def main(env=None, out=sys.stdout):
         fail = _bool(env, 'AP_FAIL_ON_CLAIMED', True)
         at_c = _bool(env, 'AP_AT_COMMIT', False)
         u_age = _bool(env, 'AP_UNIT_AGE', False)
+        strict = _bool(env, 'AP_STRICT', False)
         if at_c and not run_v:
             raise ValueError('at-commit needs run-verify: true (it says where the verify commands run)')
         raw_t = env.get('AP_TIMEOUT', '').strip()
@@ -125,6 +129,15 @@ def main(env=None, out=sys.stdout):
             name = r['id'] or verify._short(r['title'])
             print(f'::warning file={_esc_prop(rel)},title={_esc_prop("CLAIMED " + name)}::{_esc_data(r["reason"])}',
                   file=out)
+        elif r.get('flags'):
+            name = r['id'] or verify._short(r['title'])
+            print(f'::warning file={_esc_prop(rel)},title={_esc_prop("suspicious " + name)}::'
+                  f'{_esc_data("; ".join(r["flags"]))}', file=out)
+    if strict and (s['suspicious'] or not s['ok']):
+        why = ', '.join(p for p in (f'{s["claimed"]} only claimed' if s['claimed'] else '',
+                                    f'{s["suspicious"]} suspicious ticks' if s['suspicious'] else '') if p)
+        print(f'::error title=nightlane verify::{_esc_data("strict: " + why)}', file=out)
+        return 1
     return 1 if (fail and not s['ok']) else 0
 
 

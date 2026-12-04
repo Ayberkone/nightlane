@@ -42,7 +42,7 @@ ALT_SHA_RE = re.compile(r'(?:\b(?:commit|sha1?|rev|(?:fixed|landed|done|shipped)
 GIT_TIMEOUT = 15
 
 USAGE = """usage: nightlane verify <goal.md>... [--repo DIR] [--json | --markdown] [--run-verify [--at-commit]]
-                        [--unit-age] [--timeout SECONDS]
+                        [--unit-age] [--timeout SECONDS] [--strict]
 
 Audit a goal file against git: each ticked unit is VERIFIED (its `done: <sha>` is a real commit in the repo)
 or CLAIMED (no sha, an unknown sha, or one older than the goal file). Works on any repo, whoever ran the agent.
@@ -57,8 +57,10 @@ Give several goal files to check each one (exit 0 only if every file is proven; 
   --unit-age        also check each tick against the commit that added its unit line (`- [ ] U<n> …`), when
                     git resolves that to exactly one commit
   --timeout S       per verify command (default 300)
+  --strict          also exit 1 when a tick is flagged suspicious (same commit on two units, an empty or
+                    goal-file-only commit, a commit not in HEAD's history)
 
-exit: 0 all ticks proven · 1 something is only claimed · 2 usage error"""
+exit: 0 all ticks proven · 1 something is only claimed (with --strict: or suspicious) · 2 usage error"""
 
 
 def _git(repo, *args):
@@ -567,6 +569,7 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
             if not res['ok'] and row['status'] == 'VERIFIED':
                 why = timed_out(res) if res['timeout'] else f'exit {res["rc"]}'
                 row.update(status='CLAIMED', reason=f'verify command failed ({why})')
+        row['suspicious'] = bool(row['flags'])
         rows.append(row)
 
     verified = [r for r in rows if r['status'] == 'VERIFIED']
@@ -640,10 +643,14 @@ def headline(res):
     if not s['ticked']:
         return f'• no unit ticked yet, {s["open"]} open — next: {_run_hint(g, res)}'
     proven = f'{s["verified"]}/{s["ticked"]} ticks proven by git'
+    sus = s.get('suspicious', 0)
     if s['claimed']:
         u = next((r['id'] for r in res['units'] if r['status'] != 'VERIFIED' and r['id']), 'U<n>')
-        return (f'✗ {proven}, {s["claimed"]} only claimed — next: check {u}, then '
-                f'nightlane accept {g} {u} --sha <sha>, or nightlane reject {g} {u}')
+        return (f'✗ {proven}, {s["claimed"]} only claimed' + (f', {sus} suspicious' if sus else '')
+                + f' — next: check {u}, then nightlane accept {g} {u} --sha <sha>, or nightlane reject {g} {u}')
+    if sus:  # fix-verify-flags U1: a flagged tick is never a clean pass, so no ✓ and no "every unit is done"
+        line = f'! {s["verified"]}/{s["ticked"]} ticks found in git, {sus} suspicious — see the flags below'
+        return line + (f'; {plural(s["open"], "unit")} still open — next: {_run_hint(g, res)}' if s['open'] else '')
     if s['open']:
         return f'✓ {proven}; {plural(s["open"], "unit")} still open — next: {_run_hint(g, res)}'
     return f'✓ {proven}; every unit is done'
@@ -729,9 +736,12 @@ def render_markdown(res, heading='nightlane verify'):
     if 'error' in res:
         return f'### {heading}\n\n:x: {_md(res["error"])}\n'
     s = res['summary']
-    icon = ':white_check_mark:' if s['ok'] else ':x:'
+    flagged = s['ok'] and s.get('suspicious')  # U1: found in git but flagged is not a clean pass
+    icon = ':warning:' if flagged else ':white_check_mark:' if s['ok'] else ':x:'
     goal = os.path.relpath(res['goal'], res['repo']) if res.get('repo') else res['goal']
-    out = [f'### {heading}: {s["verified"]}/{s["ticked"]} ticks proven by git', '',
+    top = (f'{s["verified"]}/{s["ticked"]} ticks found in git, {s["suspicious"]} suspicious' if flagged
+           else f'{s["verified"]}/{s["ticked"]} ticks proven by git')
+    out = [f'### {heading}: {top}', '',
            f'{icon} `{_md(goal)}`' + (f' on `{_md(res["branch"])}`' if res.get('branch') else '')
            + f': **{s["verified"]} verified**, **{s["claimed"]} claimed**'
            + (f', {s["suspicious"]} suspicious' if s['suspicious'] else '')
@@ -780,7 +790,7 @@ def cli(argv):
         print(USAGE)
         return 0 if args else 2
     goals, repo, as_json, run_v, timeout, as_md = [], None, False, False, VERIFY_TIMEOUT, False
-    at_c, u_age = False, False
+    at_c, u_age, strict = False, False, False
     i = 0
     while i < len(args):
         a = args[i]
@@ -794,6 +804,8 @@ def cli(argv):
             at_c = True
         elif a == '--unit-age':
             u_age = True
+        elif a == '--strict':
+            strict = True
         elif a in ('--repo', '--timeout') and i + 1 < len(args):
             i += 1
             if a == '--repo':
@@ -853,4 +865,10 @@ def cli(argv):
             print('\n' + line)
     if any('error' in r for r in results):
         return 2
+    if strict:  # fix-verify-flags U2: opt in to failing on a flagged tick, not only on a claimed one
+        sus = sum(r['summary'].get('suspicious', 0) for r in results)
+        if sus:
+            print(f'nightlane verify --strict: {sus} suspicious tick{"s" if sus != 1 else ""} '
+                  '(see the flags) — exit 1', file=sys.stderr)
+            return 1
     return 0 if all(r['summary']['ok'] for r in results) else 1

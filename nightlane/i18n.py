@@ -39,6 +39,8 @@ STRINGS = {
         'sup.would_manage': 'This tab would become the manager: finished lanes report here (handoff file: {path}).',
         'sup.no_manager': 'no manager tab: finished lanes will report only to you',
         'sup.no_manager_fix': 'run `nightlane supervisor manager <tab>` in the tab that should take them',
+        'sup.unrouted': 'lane {lane} ({goal}) of repo {repo} has no manager: its hand-off stays in its report and nobody is woken',
+        'sup.unrouted_fix': 'run `nightlane supervisor manager <tab> <hand-off file>` with a hand-off file of that repo, in the tab that should take its lanes',
         # W99: one manager per project
         'sup.manager_is': 'The manager of {name} is tab {tab}: finished lanes report there (`nightlane go` brings it '
                           'up). To make this tab the manager instead: nightlane supervisor manager {here}',
@@ -372,6 +374,7 @@ STRINGS = {
         'report.branch': 'branch',
         'report.wt': 'worktree',
         'report.landed': 'landed into {b} at {s}',
+        'report.goalcopy': 'goal from the landed copy: {p}',
         'report.atlanding': 'landed at {s}',
         'report.hidden': '(+{n} lines cut)',
         'report.size': '+{i}/-{d}, {f}',
@@ -516,6 +519,8 @@ STRINGS = {
         'sup.would_manage': 'Bu sekme yönetici olurdu: biten hatlar buraya rapor verir (devir dosyası: {path}).',
         'sup.no_manager': 'yönetici sekmesi yok: biten hatlar yalnızca sana rapor verecek',
         'sup.no_manager_fix': 'onları alacak sekmede `nightlane supervisor manager <tab>` çalıştır',
+        'sup.unrouted': '{repo} deposunun {lane} hattının ({goal}) yöneticisi yok: devir notu raporunda kalır, kimse uyandırılmaz',
+        'sup.unrouted_fix': 'o deponun hatlarını alacak sekmede, o depodaki bir devir dosyasıyla `nightlane supervisor manager <tab> <devir dosyası>` çalıştır',
         'sup.manager_is': '{name} projesinin yöneticisi {tab} sekmesi: biten hatlar oraya rapor verir (`nightlane go` '
                           'onu öne getirir). Yönetici bu sekme olsun istersen: nightlane supervisor manager {here}',
         'sup.manager_is_short': '{name} projesinin yöneticisi {tab} sekmesi (`nightlane go`).',
@@ -848,6 +853,7 @@ STRINGS = {
         'report.branch': 'dal',
         'report.wt': 'worktree',
         'report.landed': '{b} dalına alındı, {s}',
+        'report.goalcopy': 'hedef, alınan kopyadan okundu: {p}',
         'report.atlanding': '{s} ile dala alındı',
         'report.hidden': '(+{n} satır kesildi)',
         'report.size': '+{i}/-{d}, {f}',

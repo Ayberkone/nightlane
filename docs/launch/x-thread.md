@@ -25,11 +25,11 @@ Works on agents nightlane didn't run.
 
 ---
 
-It can also run Claude Code overnight, one small task per cycle. A tick whose tests fail is rejected and goes back to the agent. Usage limits, a stuck tab or a sleeping laptop don't end the night.
+It can also run Claude Code overnight, one small task per cycle. A tick whose tests fail is rejected and goes back to the agent.
 
 ---
 
-My own use so far: 80 lanes, 458 cycles, 105.9 hours unattended. Most of what broke wasn't the model: 38 times the resume prompt never reached the terminal (23 recovered on their own), and the laptop slept 26 times.
+My own use so far: 80 lanes, 458 cycles, 105.9 hours unattended. The failures I counted weren't the model: 38 times the resume prompt never reached the terminal (23 recovered on their own), the laptop slept 26 times. No usage limit hit.
 
 ---
 
