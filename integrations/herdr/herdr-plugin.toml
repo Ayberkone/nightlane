@@ -1,6 +1,6 @@
 id = "nightlane"
 name = "Nightlane"
-version = "3.3.0"
+version = "3.3.1-dev0"
 min_herdr_version = "0.9.5"
 description = "Run a coding agent on a goal file overnight in a herdr tab, then read the morning report: which units git proves (VERIFIED) and which are only CLAIMED. Needs the nightlane CLI (pipx install nightlane)."
 platforms = ["linux", "macos"]

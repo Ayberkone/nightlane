@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.3.0 — 2026-12-05
 
 - **`nightlane verify` suggests the commit for a paraphrased item.** An agent that commits `Set up project structure` for the plan item `Create project skeleton` used to get a bare `CLAIMED … (no sha on the line)` on every row. Now each such row lists the best one or two commits that share the item's words as `maybe: <sha> <subject>` (text and `--markdown`; `--json`'s `maybe`, best first), and the next step's `nightlane accept … --sha` names that commit. A `maybe:` is only a suggestion: the tick stays CLAIMED until you accept it, and exit codes do not change.
