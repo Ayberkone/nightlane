@@ -17,7 +17,8 @@ the maintainer makes, not a step a script or an agent takes.
 - **CHANGELOG first.** New entries go under `## Unreleased` as they land. The release renames it to
   `## vX.Y.Z — YYYY-MM-DD`. Entries describe what a user sees; no private repo names or local paths.
 - **Tags are releases.** Only `vX.Y.Z` tags, made on the release commit on `main`, after PyPI has the same version.
-  No moving tags (`v3`), no tags for internal milestones.
+  The one exception is the major tag (`v3`), which the GitHub Action's docs tell users to pin (`uses: …@v3`): it
+  always points at the newest `v3.Y.Z` release. No other moving tags, no tags for internal milestones.
 - **Release candidates go to TestPyPI**, not PyPI.
 - **Only the maintainer uploads, tags and pushes a release.** Agents and nightlane lanes never run `twine upload`,
   `git tag`, or `git push` for a release; they may prepare the release commit and the checklist output.
@@ -33,5 +34,5 @@ the maintainer makes, not a step a script or an agent takes.
    `nightlane "<task>" --dry-run` on a fresh clone of a small public repo.
 5. Optional: `twine upload --repository testpypi dist/*` and install from TestPyPI.
 6. Maintainer: `twine upload dist/*`, `git tag vX.Y.Z`, `git push origin main vX.Y.Z`, GitHub release from the
-   CHANGELOG section.
+   CHANGELOG section. Then move the major tag: `git tag -f vX vX.Y.Z && git push -f origin vX`.
 7. Next commit on `main`: bump to the next `.dev0` and add an empty `## Unreleased`.

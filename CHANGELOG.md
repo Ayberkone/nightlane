@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.1.1 — 2026-12-04
 
 - **A flagged tick never reads as a clean pass in `nightlane verify`.** On 3.1.0, three ticks that were all flagged suspicious (one sha on two units, a commit not in HEAD's history) still got `✓ 3/3 ticks proven by git; every unit is done`. The headline now says `! 3/3 ticks found in git, 3 suspicious — see the flags below`, the Action's job summary says the same, and `--json` marks each unit `suspicious`. A clean pass reads as before, and the exit code does not change.
