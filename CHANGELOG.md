@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.4.0 — 2026-12-09
 
 - **`nightlane selfcheck`: nightlane checks its own guesses, so you are not the one who finds its mistakes.** nightlane decides from text whether a turn in a tab is you typing, its own prompt, another session, or a subagent reporting back. Claude Code's transcripts record who really sent each turn, and selfcheck compares the two: a turn it would take for you that no person sent, or a lane paused as "you typed" with nobody typing. The supervisor runs it every hour and hands new findings to the manager of a nightlane checkout to fix. Run it by hand with `nightlane selfcheck` (`--all` for every project, `--days N`, `--json`).
