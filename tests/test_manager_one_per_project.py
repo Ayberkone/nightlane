@@ -209,10 +209,10 @@ class CanAsk(unittest.TestCase):
             self.assertFalse(supervisor.ask_yes('?'))
 
 
-def ws(ref, title, surface, desc=''):
+def ws(ref, title, surface, desc='', tab='★ manager'):
     return {'id': 'UUID-' + ref, 'ref': ref, 'title': title, 'description': desc,
             'panes': [{'id': 'UUID-P' + ref, 'ref': 'pane:' + ref.split(':')[1],
-                       'surfaces': [{'id': 'UUID-' + surface, 'ref': surface, 'title': 'chat'}]}]}
+                       'surfaces': [{'id': 'UUID-' + surface, 'ref': surface, 'title': tab}]}]}
 
 
 class Fake:
@@ -246,9 +246,13 @@ class HandOverNames(unittest.TestCase):
 
     def test_the_old_workspace_gives_the_name_back_and_the_new_one_gets_it(self):
         b = Fake(self.tree(ws('workspace:1', 'alpha ★ talk here', 'surface:1', '1 lanes running'),
-                           ws('workspace:2', 'zsh', 'surface:2')))
+                           ws('workspace:2', 'zsh', 'surface:2', tab='zsh')))
         done = cmux_home.hand_over(b, self.Q, 'surface:1', 0, 0)
-        self.assertEqual(done, ['old-name', 'old-description', 'name', 'description'])
+        self.assertEqual(done, ['old-name', 'old-description', 'old-tab', 'name', 'tab', 'description'])
+        self.assertIn(['tab-action', '--action', 'clear-name', '--workspace', 'workspace:1', '--tab', 'surface:1'],
+                      b.changes())
+        self.assertIn(['rename-tab', '--workspace', 'workspace:2', '--surface', 'surface:2', '--', '★ manager'],
+                      b.changes())
         self.assertIn(['workspace-action', '--action', 'clear-name', '--workspace', 'workspace:1'], b.changes())
         self.assertIn(['workspace-action', '--action', 'rename', '--workspace', 'workspace:2', '--title',
                        'alpha ★ talk here'], b.changes())
@@ -256,12 +260,12 @@ class HandOverNames(unittest.TestCase):
     def test_same_workspace_keeps_its_name(self):
         w = ws('workspace:1', 'alpha ★ talk here', 'surface:1', 'all quiet')
         w['panes'][0]['surfaces'].append({'id': 'UUID-surface:2', 'ref': 'surface:2', 'title': 'chat'})
-        b = Fake(self.tree(w))
-        self.assertEqual(cmux_home.hand_over(b, self.Q, 'surface:1', 0, 0), [])
-        self.assertEqual(b.changes(), [])
+        b = Fake(self.tree(w))  # the workspace name stays; only the ★ manager tab title moves to the new tab
+        self.assertEqual(cmux_home.hand_over(b, self.Q, 'surface:1', 0, 0), ['old-tab', 'tab'])
+        self.assertFalse([c for c in b.changes() if c[0] == 'workspace-action'])
 
     def test_an_old_workspace_with_the_owners_own_name_is_not_touched(self):
-        b = Fake(self.tree(ws('workspace:1', 'my notes', 'surface:1', 'mine'),
+        b = Fake(self.tree(ws('workspace:1', 'my notes', 'surface:1', 'mine', tab='my tab'),
                            ws('workspace:2', 'alpha ★ talk here', 'surface:2', 'all quiet')))
         self.assertEqual(cmux_home.hand_over(b, self.Q, 'surface:1', 0, 0), [])
         self.assertEqual(b.changes(), [])

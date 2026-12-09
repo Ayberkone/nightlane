@@ -63,6 +63,8 @@ class TwoReposTwoLanes(unittest.TestCase):
                        'managers': {self.repos['a']: {'surface': 'TA', 'handoff': self.plans['a']},
                                     self.repos['b']: {'surface': 'TB', 'handoff': self.plans['b']}}}, f)
         self.wakes = []
+        p = mock.patch.object(supervisor, 'MGR_NUDGE', 10**9)  # the idle-manager nudge has its own test
+        p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(supervisor, 'wake_manager',
                               side_effect=lambda mgr, text, q: self.wakes.append((mgr, text, q.get('handoff'))) or True)
         p.start(); self.addCleanup(p.stop)

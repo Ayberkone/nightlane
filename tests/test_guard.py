@@ -116,7 +116,8 @@ class Wiring(unittest.TestCase):
         new, changes = init.merge({}, 'nightlane')
         pre = new['hooks']['PreToolUse']
         self.assertEqual([(g['matcher'], [h['command'] for h in g['hooks']]) for g in pre],
-                         [('Agent|Task|Workflow', ['nightlane hook-agent']), ('Bash', ['nightlane hook-bash'])])
+                         [('Agent|Task|Workflow', ['nightlane hook-agent']), ('Bash', ['nightlane hook-bash']),
+                          ('SendMessage', ['nightlane hook-message'])])
         self.assertIn('+ hooks.PreToolUse: hook-bash', changes)
 
     def test_upgrade_from_settings_without_hook_bash(self):

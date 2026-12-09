@@ -68,7 +68,25 @@ class CmuxArgv(unittest.TestCase):
             with mock.patch.dict(os.environ, FAKE_WS=sig(run, inp)):
                 self.assertEqual(self.b.readiness('S1', 'WS'), want)
                 self.assertEqual(self.b.is_busy('S1', 'WS'), want != 'idle')
-        self.assertNotIn('read-screen', [c[0] for c in self.calls()])
+        # busy / input come from the signals alone; only an "idle" signal (readiness + is_busy) looks at the screen
+        self.assertEqual([c[0] for c in self.calls()].count('read-screen'), 2)
+
+    def test_a_dialog_the_signals_miss_is_input(self):
+        """8 Dec: a cross-session message waited for acceptance in the manager tab, cmux said idle, and the
+        supervisor's wake prompt answered the dialog → the message was declined. A visible dialog is 'input'."""
+        dialog = ('Message from another session\n Deliver it to this session?\n\n ❯ 1. Yes\n   2. No\n\n'
+                  ' Esc to cancel\n')
+        idle = json.dumps({'signals': {'any_agent_running': False, 'any_agent_needs_input': False}})
+        with mock.patch.dict(os.environ, FAKE_WS=idle, FAKE_SCREEN=dialog):
+            self.assertEqual(self.b.readiness('S1', 'WS'), 'input')
+            self.assertTrue(self.b.is_busy('S1', 'WS'))
+        with mock.patch.dict(os.environ, FAKE_SCREEN=dialog):
+            self.assertEqual(self.b.readiness('S1', None), 'input')  # the screen path too
+        for screen in ('> \n', '❯ \n', '● Done.\n  1. first\n  2. second\n\n❯ \n'):
+            with mock.patch.dict(os.environ, FAKE_WS=idle, FAKE_SCREEN=screen):
+                self.assertEqual(self.b.readiness('S1', 'WS'), 'idle', screen)
+        with mock.patch.dict(os.environ, FAKE_WS=idle, FAKE_FAIL='read-screen'):
+            self.assertEqual(self.b.readiness('S1', 'WS'), 'idle')  # an unreadable screen keeps the signal's word
 
     def test_readiness_falls_back_to_the_screen(self):
         with mock.patch.dict(os.environ, FAKE_SCREEN='> \n'):
@@ -77,6 +95,11 @@ class CmuxArgv(unittest.TestCase):
             self.assertEqual(self.b.readiness('S1', None), 'busy')
         with mock.patch.dict(os.environ, FAKE_WS='garbage', FAKE_SCREEN='> \n'):
             self.assertEqual(self.b.readiness('S1', 'WS'), 'idle')  # unparsable signals → screen
+
+    def test_lanes_are_told_never_to_message_another_session(self):
+        """A lane's SendMessage waits behind an accept dialog in the manager tab and is lost when declined (8 Dec)."""
+        st = {'max_agents': 3, 'deadline': '2026-12-08T23:00:00', 'cycle': 1, 'max_cycles': 9}
+        self.assertIn('Never message another session', core.rules(st))
 
     def test_tab_exists_from_the_tree(self):
         tree = json.dumps({'windows': [{'workspaces': [{'surfaces': [{'id': 'UUID-A', 'ref': 'surface:1'}]}]}]})

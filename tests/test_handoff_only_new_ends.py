@@ -41,6 +41,7 @@ class Base(unittest.TestCase):
                   mock.patch.object(supervisor, 'HEARTBEAT', os.path.join(sup, 'heartbeat.json')),
                   mock.patch.object(supervisor, 'LOG', os.path.join(sup, 'log')),
                   mock.patch.object(supervisor, 'SETTLE', 240), mock.patch.object(supervisor, 'INTERVAL', 60),
+                  mock.patch.object(supervisor, 'MGR_NUDGE', 10**9),  # the idle-manager nudge has its own test
                   mock.patch.object(core, 'notify', lambda *a, **k: None)):
             p.start(); self.addCleanup(p.stop)
         with open(supervisor.QUEUE, 'w') as f:

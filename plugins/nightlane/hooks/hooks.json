@@ -19,6 +19,15 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/nightlane-hook\" hook-bash"
           }
         ]
+      },
+      {
+        "matcher": "SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/nightlane-hook\" hook-message"
+          }
+        ]
       }
     ],
     "PostToolUse": [

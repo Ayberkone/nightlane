@@ -10,6 +10,7 @@ All hooks read the Claude Code hook payload from stdin. They do nothing outside 
 | `UserPromptSubmit` | `supervisor ensure` | Starts the supervisor daemon if a lane is live and no daemon is running. |
 | `PreToolUse` `Agent\|Task\|Workflow` | `hook-agent` | Enforces the subagent cap per cycle and blocks Workflow fan-outs. |
 | `PreToolUse` `Bash` | `hook-bash` | The never-push guard: denies `git push` in a live lane unless it was started with `--allow-push`. See [Safety](safety.md). |
+| `PreToolUse` `SendMessage` | `hook-message` | Denies a cross-session message from a lane tab (it writes **Ask(manager):** in the progress file instead) and from a manager tab (it writes to the lane's goal file, or starts a new run). Such a message waits behind an accept dialog in the other tab, and a declined one is lost. A finished lane that receives a peer message is told to do nothing, and that message does not count as the owner typing, so the tab still closes. |
 | `PostToolUse` `*` | `hook-tool` | Records the heartbeat and clears `attention`. |
 | `Stop` | `hook-stop` | Reads `NIGHTLANE: CONTINUE` or `DONE`. Records cycle facts (sha, units, next) and tokens. Holds the cycle while background tasks still run. Applies the no-progress breaker. Schedules `/clear` and the resume prompt, or the summary, or finishes the lane. |
 | `StopFailure` | `hook-stopfail` | `rate_limit` stores `limit.until`, parsed from the reset text (falls back to 45 min). Billing, auth or on-hold errors set the lane to `blocked` and send an alert. A server error is only logged. |

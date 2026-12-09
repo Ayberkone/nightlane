@@ -291,7 +291,7 @@ nightlane inbox --no-open    # print the link only
 
 `nightlane mcp` is started by your MCP client (`claude mcp add nightlane -- nightlane mcp`), not run by hand. See [MCP server](mcp.md).
 
-The hook entry points (`hook-stop`, `hook-prompt`, `hook-agent`, `hook-bash`, `hook-tool`, `hook-notify`, `hook-stopfail`) are listed in [Hooks](hooks.md).
+The hook entry points (`hook-stop`, `hook-prompt`, `hook-agent`, `hook-bash`, `hook-message`, `hook-tool`, `hook-notify`, `hook-stopfail`) are listed in [Hooks](hooks.md).
 
 ## Back-compat paths
 

@@ -9,7 +9,8 @@ import sys
 from nightlane import __version__
 
 LANE = ('start', 'status', 'stop', 'pause', 'unpause', 'resume', 'report')
-HOOKS = ('hook-stop', 'hook-prompt', 'hook-agent', 'hook-bash', 'hook-tool', 'hook-notify', 'hook-stopfail')
+HOOKS = ('hook-stop', 'hook-prompt', 'hook-agent', 'hook-bash', 'hook-message', 'hook-tool', 'hook-notify',
+         'hook-stopfail')
 # called back by the lane's own spawn script; forwarded so a lane started from the console script still works
 INTERNAL = ('current', 'acked', 'stalled', 'gaveup', 'clear-refused', 'type')
 
@@ -17,9 +18,9 @@ INTERNAL = ('current', 'acked', 'stalled', 'gaveup', 'clear-refused', 'type')
 # HOOKS, INTERNAL and plugin-hook appear in neither (they are wired by `init`, not typed) but still work.
 EVERYDAY = ('demo', 'init', 'plan', 'run', 'status', 'report', 'verify')
 PUBLIC = EVERYDAY + ('do', 'accept', 'reject', 'land', 'doctor', 'notify', 'start', 'stop', 'pause', 'unpause', 'resume', 'headless',
-                     'supervisor', 'dashboard', 'mcp', 'statusline', 'tabs', 'go', 'recover', 'remind')
+                     'supervisor', 'dashboard', 'mcp', 'statusline', 'tabs', 'go', 'recover', 'remind', 'selfcheck')
 DISPATCHED = LANE + ('do', 'accept', 'reject', 'land', 'demo', 'init', 'plan', 'run', 'doctor', 'notify', 'verify', 'mcp', 'headless', 'supervisor',
-                     'dashboard', 'statusline', 'tabs', 'go', 'recover', 'remind')
+                     'dashboard', 'statusline', 'tabs', 'go', 'recover', 'remind', 'selfcheck')
 
 # Pointers a pip user can open (they have no docs/ folder)
 DOCS_URL = 'https://github.com/Ayberkone/nightlane/blob/main/'
@@ -105,6 +106,7 @@ lane (inside the agent's terminal tab):
                        your other tabs that came back as a shell: list them, ask once (y/N), restart each with the
                        command cmux recorded for it (never done by the supervisor)
   remind add <HH:MM|YYYY-MM-DD HH:MM> "<text>" [--tab T] | remind list | remind rm <id>
+  selfcheck [--days N] [--all] [--json]   check nightlane's guesses about its tabs against Claude Code's transcripts
                        a reminder the supervisor types into the manager tab when due (survives crash + reboot)
   report [--since 12h] [--lang en|tr] [--json | --pr-body] [--lane L] [--out F] [--notify]
                        the morning report: what is proven, what is only claimed, what needs you
@@ -323,6 +325,9 @@ def main(argv=None):
     if cmd == 'recover':
         from nightlane import recover
         return recover.cli(rest)
+    if cmd == 'selfcheck':
+        from nightlane import selfcheck
+        return selfcheck.cli(rest)
     if cmd == 'remind':
         from nightlane import remind
         return remind.cli(rest)

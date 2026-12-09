@@ -1,6 +1,8 @@
 """The manager's workspace is easy to find in the cmux sidebar.
 
-The registered manager tab's workspace is named `<project> ★ talk here` and is the first workspace (the header) of
+The registered manager tab's workspace is named `<project> ★ talk here` and the manager tab itself `★ manager`
+(lanes split into the same workspace, so the workspace name alone does not say which pane to type in; Claude Code
+retitles its tab with each chat's topic, so the tick puts it back). The workspace is the first (the header) of
 its project's group, which is titled `<project> ★` and pinned. Its description (the sidebar's second line) is live:
 `2 lanes running · 1 question for you`, or `all quiet`. The supervisor puts all of that back when it drifts, on the
 manager's workspace and its group only: other workspaces, groups and tabs are never renamed or moved.
@@ -29,6 +31,11 @@ def group_name(project):
     return f'{cmux_group.project_name(project)} {STAR}'
 
 
+def tab_title():
+    from nightlane.i18n import t
+    return t('home.tab', star=STAR)
+
+
 def describe(running, questions):
     """The manager workspace's second sidebar line for `running` lanes and `questions` waiting for the owner."""
     from nightlane.i18n import t
@@ -41,13 +48,36 @@ def describe(running, questions):
 
 
 def manager_project(q):
-    """The project (main checkout) of this supervisor's registered manager, from its hand-off file, else the
-    project saved when the tab became the manager; else None."""
+    """The project (main checkout) of the queue's `manager_surface`: the repo it is registered for in `managers`;
+    for a registration from before per-repo managers, the folder of its hand-off file, else the project saved when
+    the tab became the manager; else None. (8 Dec: a top-level `handoff` kept from one repo's manager named another
+    repo's manager workspace after the first repo, so the per-repo registration comes first.)"""
+    mgr = (q or {}).get('manager_surface')
+    for repo, m in ((q or {}).get('managers') or {}).items():
+        if mgr and isinstance(m, dict) and m.get('surface') == mgr and isinstance(repo, str) and repo:
+            return cmux_group.project_of(repo)
     h = (q or {}).get('handoff')
     if isinstance(h, str) and h:
         return cmux_group.project_of(os.path.dirname(h))
     p = (q or {}).get('manager_project')
     return p if isinstance(p, str) and p else None
+
+
+def views(q):
+    """One queue per registered manager, as keep_home reads it: [{'manager_surface', 'handoff', 'managers'}] for
+    every repo in `managers`, then a `manager_surface` registered before per-repo managers. Every repo's manager
+    keeps its name, not only the one registered last."""
+    q = q or {}
+    out, seen = [], set()
+    for repo, m in (q.get('managers') or {}).items():
+        s = m.get('surface') if isinstance(m, dict) else None
+        if isinstance(s, str) and s and s not in seen:
+            seen.add(s)
+            out.append({'manager_surface': s, 'handoff': m.get('handoff') or None, 'managers': {repo: m}})
+    s = q.get('manager_surface')
+    if isinstance(s, str) and s and s not in seen:
+        out.append({k: q.get(k) for k in ('manager_surface', 'handoff', 'manager_project')})
+    return out
 
 
 def _ok(r):
@@ -56,7 +86,7 @@ def _ok(r):
 
 def keep_home(b, q, running, questions, tree=None, lanes=(), project_of=None):
     """Put the manager workspace's name, description and group (name, first place, pinned) back where they drifted
-    → the list of fixes made, e.g. ['name', 'description', 'group-first']. [] when there is no manager in cmux.
+    → the list of fixes made, e.g. ['name', 'tab', 'description', 'group-first']. [] when there is no manager in cmux.
     The group is changed only when it is surely this project's (see `sure_group`); else the
     list ends with 'group-left: <why>' and the group is left as it is. `lanes`: [(surface, lane state)] (tell which
     project a workspace is); `project_of`: folder → project (default cmux_group.project_of)."""
@@ -75,6 +105,10 @@ def keep_home(b, q, running, questions, tree=None, lanes=(), project_of=None):
     if ws.get('title') != name and _ok(b.run('workspace-action', '--action', 'rename', '--workspace', W,
                                              '--title', name)):
         done.append('name')
+    hit = cmux_tile._titles(tree).get(mgr)  # (workspace ref, surface ref, title)
+    if hit and hit[2] != tab_title() and _ok(b.run('rename-tab', '--workspace', W, '--surface', hit[1], '--',
+                                                   tab_title())):
+        done.append('tab')
     if ws.get('description') != desc and _ok(b.run('workspace-action', '--action', 'set-description',
                                                    '--workspace', W, '--description', desc)):
         done.append('description')
@@ -247,7 +281,7 @@ def go(argv, b=None, cwd=None):
 def hand_over(b, q, old, running, questions):
     """Tab `old` is no longer the manager (q's manager_surface is the new one): its workspace, when it still carries
     `<project> ★ talk here` and is not also the new manager's, gets its own name and description back (cmux's
-    clear-name / clear-description); then the new manager's workspace is named and placed at once (keep_home).
+    clear-name / clear-description), and the old tab drops `★ manager`; then the new manager's workspace is named and placed at once (keep_home).
     → the list of changes made."""
     project = manager_project(q)
     if not project or not enabled():
@@ -262,4 +296,8 @@ def hand_over(b, q, old, running, questions):
         if o[0].get('description') and _ok(b.run('workspace-action', '--action', 'clear-description',
                                                   '--workspace', W)):
             done.append('old-description')
+    hit = cmux_tile._titles(tree or {}).get(old) if old else None
+    if hit and old != q.get('manager_surface') and hit[2] == tab_title() and _ok(
+            b.run('tab-action', '--action', 'clear-name', '--workspace', hit[0], '--tab', hit[1])):
+        done.append('old-tab')
     return done + keep_home(b, q, running, questions, tree=tree)

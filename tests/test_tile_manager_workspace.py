@@ -18,7 +18,7 @@ MUTATE = ('workspace-action', 'workspace-group')
 def ws(ref, title, desc, *surfaces):
     return {'id': 'UUID-' + ref, 'ref': ref, 'title': title, 'description': desc,
             'panes': [{'id': 'UUID-P' + ref, 'ref': 'pane:' + ref.split(':')[1],
-                       'surfaces': [{'id': 'UUID-' + s, 'ref': s, 'title': 'chat'} for s in surfaces]}]}
+                       'surfaces': [{'id': 'UUID-' + s, 'ref': s, 'title': '★ manager'} for s in surfaces]}]}
 
 
 class Fake:
@@ -77,6 +77,7 @@ class Base(unittest.TestCase):
 class Words(Base):
     def test_names(self):
         self.assertEqual(cmux_home.home_name(PROJ), 'shopapp ★ talk here')
+        self.assertEqual(cmux_home.tab_title(), '★ manager')
         self.assertEqual(cmux_home.group_name(PROJ), 'shopapp ★')
 
     def test_description(self):
@@ -86,7 +87,7 @@ class Words(Base):
         self.assertEqual(cmux_home.describe(0, 3), '3 questions for you')
 
     def test_turkish_in_step(self):
-        for k in ('home.name', 'home.running', 'home.questions', 'home.quiet'):
+        for k in ('home.name', 'home.tab', 'home.running', 'home.questions', 'home.quiet'):
             self.assertIn(k, i18n.STRINGS['tr'])
             self.assertNotEqual(i18n.STRINGS['tr'][k], i18n.STRINGS['en'][k])
 
@@ -104,6 +105,21 @@ class KeepHome(Base):
         self.assertEqual(cmux_home.keep_home(b, Q, 0, 0), ['name'])
         self.assertEqual(b.changes(), [['workspace-action', '--action', 'rename', '--workspace', 'workspace:1',
                                         '--title', 'shopapp ★ talk here']])
+
+    def test_claude_retitled_manager_tab_is_put_back(self):
+        t = [ws('workspace:1', 'shopapp ★ talk here', 'all quiet', 'surface:1'), GOOD[1]]
+        t[0]['panes'][0]['surfaces'][0]['title'] = 'Fix the login bug'  # Claude Code titles the tab per chat
+        b = Fake(t, GOOD_G)
+        self.assertEqual(cmux_home.keep_home(b, Q, 0, 0, lanes=LANE2), ['tab'])
+        self.assertIn(['rename-tab', '--workspace', 'workspace:1', '--surface', 'surface:1', '--', '★ manager'],
+                      b.calls)
+
+    def test_only_the_manager_tab_is_retitled(self):
+        t = [ws('workspace:1', 'shopapp ★ talk here', 'all quiet', 'surface:1', 'surface:3'), GOOD[1]]
+        t[0]['panes'][0]['surfaces'][1]['title'] = 'some lane'
+        b = Fake(t, GOOD_G)
+        cmux_home.keep_home(b, Q, 0, 0, lanes=LANE2)
+        self.assertFalse([c for c in b.calls if c[0] == 'rename-tab'])
 
     def test_live_description(self):
         b = Fake(json.loads(json.dumps(GOOD)), json.loads(json.dumps(GOOD_G)))

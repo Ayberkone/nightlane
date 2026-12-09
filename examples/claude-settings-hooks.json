@@ -5,7 +5,9 @@
       { "matcher": "Agent|Task|Workflow",
         "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-agent" }] },
       { "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-bash" }] }
+        "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-bash" }] },
+      { "matcher": "SendMessage",
+        "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-message" }] }
     ],
     "PostToolUse": [
       { "matcher": "*",

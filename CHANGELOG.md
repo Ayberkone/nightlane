@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## v3.4.0 — 2026-12-09
+
+- **`nightlane selfcheck`: nightlane checks its own guesses, so you are not the one who finds its mistakes.** nightlane decides from text whether a turn in a tab is you typing, its own prompt, another session, or a subagent reporting back. Claude Code's transcripts record who really sent each turn, and selfcheck compares the two: a turn it would take for you that no person sent, or a lane paused as "you typed" with nobody typing. The supervisor runs it every hour and hands new findings to the manager of a nightlane checkout to fix. Run it by hand with `nightlane selfcheck` (`--all` for every project, `--days N`, `--json`).
+- **A lane's own subagent reporting back no longer pauses the lane.** The pause on "you typed in a lane's tab" also fired when a review or planning subagent the lane started handed its report back, so lanes stopped by themselves while you were away. Those hand-backs, and a stray `NIGHTLANE: CONTINUE` line, now pass like nightlane's own prompts, and the lane log names the prompt that paused a lane.
+- **Typing into a lane's tab pauses that lane, so nightlane never wipes your chat.** A lane tab is `/clear`ed between cycles and then looks like a fresh empty tab. If you chatted in it, the end of your conversation was counted as a lane cycle, and a minute later nightlane `/clear`ed the tab and pasted its next prompt over your chat. Now the first message you type there pauses the lane in that tab. Nightlane types nothing more into it, the end of your conversation is not a cycle, and the agent ends its reply with how to continue. `nightlane unpause` runs the interrupted cycle again from a fresh `/clear`, and `nightlane stop` ends the lane. Inbox answers, reminders and nightlane's own prompts still go through as before.
+- `nightlane verify` no longer shows `item ()` for a tick written `item (done: <sha>)` or `item (commit <sha>)`: the note goes with its brackets, in the rows and the `--markdown` table.
+- `nightlane status` and `supervisor status` no longer list a finished tab as "stays open" after it was closed by hand or lost in a terminal crash: the supervisor checks a kept tab is still there (at most every 10 min) and forgets it once it is gone.
+- **On cmux, the manager's own pane is titled `★ manager`** (`★ yönetici` in Turkish). Lanes split into the manager's workspace, so the workspace name `<project> ★ talk here` alone did not say which pane to type in, and Claude Code titles its tab after each chat. The supervisor puts the title back when it drifts; `nightlane supervisor manager` sets it at once, and a tab that stops being the manager drops it.
+- **A second repo's manager is no longer named after the first repo.** Registering a manager for another repo kept the previous repo's top-level hand-off file, so the new manager's cmux workspace and group were named after the old repo, and an error alert could point it at the other repo's file. A manager's project now comes from its own per-repo registration, and the top-level hand-off file always belongs to the current manager.
+- **Every repo's manager keeps its `★` names**, and `nightlane go <project>` finds each of them, not only the manager registered last.
+- `nightlane supervisor manager --help` prints the usage; it used to register `--help` as the manager tab.
 
 ## v3.3.0 — 2026-12-05
 

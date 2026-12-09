@@ -27,6 +27,7 @@ SHARED = os.path.join('.claude', 'settings.json')
 HOOKS = (
     ('PreToolUse', 'Agent|Task|Workflow', 'hook-agent', 'hook-agent'),
     ('PreToolUse', 'Bash', 'hook-bash', 'hook-bash'),  # the never-push guard
+    ('PreToolUse', 'SendMessage', 'hook-message', 'hook-message'),  # lanes and managers never message tabs
     ('PostToolUse', '*', 'hook-tool', 'hook-tool'),
     ('UserPromptSubmit', None, 'hook-prompt', 'hook-prompt'),
     ('UserPromptSubmit', None, 'supervisor ensure', 'ensure'),

@@ -220,9 +220,12 @@ def classify(tree, lanes, q, claude_ttys=None, busy=None, mem=None):
 
 
 def _manager_project(q):
-    """The manager's project: the folder of its hand-off file, else this shell's folder when run in the manager tab."""
-    if q.get('handoff'):
-        return cmux_group.project_of(os.path.dirname(q['handoff']))
+    """The manager's project: its registered repo or hand-off file's folder (cmux_home.manager_project), else this
+    shell's folder when run in the manager tab."""
+    from nightlane.backends import cmux_home
+    p = cmux_home.manager_project(q)
+    if p:
+        return p
     here = os.environ.get('CMUX_SURFACE_ID')
     if here and here == q.get('manager_surface'):
         return cmux_group.project_of(os.getcwd())

@@ -748,8 +748,8 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
 
 def _short(title, n=40):
     """The unit's title for display, without its `done: <sha>` / `commit <sha>` tag."""
-    t = goalfile.DONE_RE.sub('', title)
-    t = ALT_SHA_RE.sub('', t)
+    t = goalfile.DONE_RE.sub('', goalfile.strip_done(title))
+    t = re.sub(r'\s*[(\[]\s*[)\]]', '', ALT_SHA_RE.sub('', t))  # a `(commit <sha>)` note leaves its brackets
     t = re.sub(r'\s*[—–-]\s*$', '', t).strip().rstrip('.').strip() or title
     return clip(t, n)
 

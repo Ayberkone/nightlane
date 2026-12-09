@@ -77,6 +77,7 @@ CLEAR_WAIT = _num('NIGHTLANE_SUP_CLEAR_WAIT', 6)
 INTERVAL = _num('NIGHTLANE_SUP_INTERVAL', 60)
 RECENT = _num('NIGHTLANE_SUP_RECENT', 6 * 3600)
 FRESH = _num('NIGHTLANE_SUP_FRESH', 2 * 3600)      # an end first seen older than this is history: no hand-off
+MGR_NUDGE = _num('NIGHTLANE_SUP_MGR_NUDGE', 900)  # no lane of a manager's repo running this long → that manager is told once
 MGR_IDLE = _num('NIGHTLANE_SUP_MGR_IDLE', 900)    # manager tab unchanged this long + its last verdict "Safe to /clear" → clear it    # an unchained finish older than this is history, not news
 JITTER_LO = _num('NIGHTLANE_SUP_JITTER_LO', 60)    # after a usage-limit reset: wait a random 60–180 s more
 JITTER_HI = _num('NIGHTLANE_SUP_JITTER_HI', 180)
@@ -547,6 +548,49 @@ def tidy_manager(q, mem, at):
         return
     if at - t['since'] >= MGR_IDLE and idle(mgr) and safe_to_clear(mgr) and clear_tab(mgr):
         t.clear()
+
+
+def nudge_idle_managers(q, mem, at, all_lanes):
+    """A manager whose repo has had no lane running or starting for MGR_NUDGE s is woken ONCE: start the next lane its
+    plan allows (an owner question is no reason to idle: build the default, or pull backlog code), close finished
+    tabs, and put what waits on the owner in one list. Re-armed only when a lane of its
+    repo runs again, so a manager with nothing to start costs one prompt per quiet spell, not one per tick.
+    8 Dec: the owner found three managers sitting idle with their lanes finished hours earlier; only a lane's end woke
+    a manager, so once a manager answered that wake and stopped, nothing ever asked it again."""
+    regs = managers(q)
+    if not regs and q.get('manager_surface'):
+        regs = {None: {'surface': q['manager_surface'], 'handoff': q.get('handoff') or None}}
+    if not regs:
+        return
+    busy = set()
+    for s, st in all_lanes:
+        if st.get('status') in ('running', 'stalled') or (mem.get(s) or {}).get('pending'):
+            busy.add((route(q, st) or {}).get('surface'))
+    n = mem.setdefault('~nudge', {})
+    for repo, m in regs.items():
+        tab = m['surface']
+        if tab in busy:
+            n.pop(tab, None)
+            continue
+        e = n.setdefault(tab, {'since': at})
+        if e.get('done') or at - e['since'] < MGR_NUDGE:
+            continue
+        where = f'in {repo} ' if repo else ''
+        text = (f"nothing has run {where}for {int((at - e['since']) // 60)} min. Start the next lane your plan "
+                f"allows now; close finished lane tabs whose hand-off is recorded. An open owner question does not "
+                f"block code: build the safe default behind an off switch and leave only the go-live to the owner, "
+                f"or start code work from the parked backlog. Only a push, deploy, secret or payment may wait. "
+                f"Reply \"nothing can start\" only if no plan or backlog item has code left, and then list what "
+                f"waits on the owner in one short list.")
+        if wake_manager(tab, text, dict(q, handoff=m.get('handoff') or q.get('handoff'))):
+            e['done'] = at
+
+
+def manager_alive(q=None):
+    """A registered manager tab still exists ("cannot tell" counts as there): the supervisor stays up for it."""
+    q = jload(QUEUE, {}) if q is None else q
+    tabs = {m['surface'] for m in managers(q).values()} | ({q['manager_surface']} if q.get('manager_surface') else set())
+    return any(tab_exists(t) is not False for t in tabs)
 
 
 def begin(s, m, at, entry):
@@ -1089,6 +1133,21 @@ def _kept(s, st, m, why):
         slog(f"finished tab {s} ({os.path.basename(str(st.get('goal')))}) stays open: {why}")
 
 
+def _kept_tab_gone(s, st, m, at):
+    """A kept tab closed by hand, or lost in a cmux crash, is closed for good: without this it stayed in
+    `status` as "stays open" forever. Asks the backend at most every CLOSE_GRACE s; only a sure "not there" counts."""
+    if at - (m.get('gone_checked') or 0) < CLOSE_GRACE:
+        return False
+    m['gone_checked'] = at
+    if tab_exists(s) is not False:
+        return False
+    m['closed'] = st.get('finished_at')
+    for k in ('close_h', 'close_since', 'close_kept', 'gone_checked'):
+        m.pop(k, None)
+    slog(f"finished tab {s} ({os.path.basename(str(st.get('goal')))}) is already gone")
+    return True
+
+
 def kept_lines(mem=None):
     """`tab <s> (<goal>) stays open: <why>` for each finished lane tab the close rule keeps open (its last
     logged reason), so `supervisor status` says which tabs stay and why. A closed tab or a re-used one is not listed."""
@@ -1108,21 +1167,96 @@ def keep_screen(s, text):
             f.write('\n'.join(text.rstrip().splitlines()[-80:]) + '\n')
 
 
-def close_finished(s, st, m, q, at):
+_ROOTS = {}
+
+
+def goal_id(st):
+    """One goal file wherever a run of it worked: a run in the project's checkout and one in a lane worktree read the
+    same `.claude/plans/…/X.md`, so both give (main checkout, path inside it). None when the goal is not in its repo."""
+    goal, repo = st.get('goal') or '', st.get('repo') or ''
+    if not (goal and repo):
+        return None
+    g, r = os.path.realpath(goal), os.path.realpath(repo)
+    if not g.startswith(r + os.sep):
+        return None
+    if r not in _ROOTS:
+        from nightlane import dashboard_data
+        _ROOTS[r] = os.path.realpath(dashboard_data._main_checkout(r) or r) if os.path.isdir(r) else r
+    return (_ROOTS[r], os.path.relpath(g, r))
+
+
+def newer_runs(all_lanes):
+    """{surface: the surface of a later run of the same goal file} for every run a newer one replaced.
+    9 Dec: a lane ended "blocked: needs --allow-push" and its summary asked the owner; the manager re-ran the goal
+    with --allow-push in a new tab and it finished — but the old tab sat on its stale question for hours, its title
+    still "1/3", and the owner's "yes" there found the work "already done by another session"."""
+    best, out = {}, {}
+    for s, st in all_lanes:
+        k = goal_id(st)
+        if k and (k not in best or str(st.get('started') or '') > best[k][0]):
+            best[k] = (str(st.get('started') or ''), s)
+    for s, st in all_lanes:
+        k = goal_id(st)
+        if k and best[k][1] != s:
+            out[s] = best[k][1]
+    return out
+
+
+def close_superseded(s, st, m, q, at, by):
+    """A finished tab whose goal a newer run took over: its questions are the newer run's now, and someone having
+    typed in it does not keep it (the owner answered a question that was already moot). Still closed only when
+    nightlane opened it, the switch is on, it is idle at an empty prompt and its screen sat unchanged CLOSE_GRACE s."""
+    if (st.get('status') != 'finished' or m.get('closed') == st.get('finished_at') or s == q.get('manager_surface')
+            or (q.get('chains') or {}).get(s) or not config.close_finished_tabs() or st.get('launcher') != 'run'):
+        return False
+    a = bk(s).read_screen(s)
+    if a is None:
+        if tab_exists(s) is False:
+            m['closed'] = st.get('finished_at')
+            slog(f"finished tab {s} ({os.path.basename(st['goal'])}) is already gone")
+        return False
+    h = hashlib.sha1(a.encode()).hexdigest()
+    if m.get('close_h') != h:
+        m.update(close_h=h, close_since=at)
+        return False
+    ws = st.get('workspace')
+    if at - m['close_since'] < CLOSE_GRACE or not idle(s, ws):
+        return False
+    draft = bk(s).has_draft(s)
+    if (screen_draft(a) if draft is None else draft) is not False:
+        _kept(s, st, m, 'draft in the prompt')
+        return False
+    keep_screen(s, a)
+    ok = bk(s).close_tab(s, ws)
+    slog(f"CLOSE finished tab {s} ({os.path.basename(st['goal'])}): {'done' if ok else 'refused'} "
+         f"(a newer run of its goal is in tab {by})")
+    if ok:
+        m['closed'] = st.get('finished_at')
+        for k in ('close_h', 'close_since', 'close_kept'):
+            m.pop(k, None)
+    return bool(ok)
+
+
+def close_finished(s, st, m, q, at, newer=None):
     """Finished lane tabs pile up and stay open for hours unless something closes them: close the lane tab once its summary sat unchanged CLOSE_GRACE s (10 min) at an idle
     prompt, its hand-off is written, no question is open, and nightlane opened the tab. The summary
     need not end "Safe to /clear" (nightlane's own summary prompt never asks for it, so five finished tabs stayed
     open for hours); a summary that says "NOT safe to /clear" still keeps the tab, as does a "needs you" end.
     A screen that cannot be read is "gone" only when the backend says the tab is not there: on 2 Dec one failed
-    read marked five live tabs closed for good. Returns True when it closed the tab."""
+    read marked five live tabs closed for good. A run a newer run of the same goal replaced closes by
+    close_superseded (`newer` = that run's surface). Returns True when it closed the tab."""
+    if newer:
+        return close_superseded(s, st, m, q, at, newer)
     if not closable(s, st, m, q):
         if (st.get('status') == 'finished' and st.get('human_at') and m.get('closed') != st.get('finished_at')
                 and (st.get('summary_at') or st.get('summary_gaveup_at'))):
-            _kept(s, st, m, 'someone typed in it after it finished')
+            if not _kept_tab_gone(s, st, m, at):
+                _kept(s, st, m, 'someone typed in it after it finished')
         return False
     why = close_blocker(s, st, m)
     if why:
-        _kept(s, st, m, why)
+        if not _kept_tab_gone(s, st, m, at):
+            _kept(s, st, m, why)
         return False
     a = bk(s).read_screen(s)
     if a is None:
@@ -1253,9 +1387,14 @@ def tick(at=None):
     except Exception as e:
         report_error('manager wake', repr(e), at)
     closed = 0
+    try:
+        replaced = newer_runs(all_lanes)
+    except Exception as e:
+        replaced = {}
+        report_error('newer runs', repr(e), at)
     for s, st in tabs:  # after the wake: a tab whose news is still waiting for the manager stays open
         try:
-            closed += bool(close_finished(s, st, mem[s], q, at))
+            closed += bool(close_finished(s, st, mem[s], q, at, newer=replaced.get(s)))
         except Exception as e:
             report_error(s, repr(e), at)
     if closed:  # the panes changed — re-tile the lanes still running now, not a tick later
@@ -1269,6 +1408,10 @@ def tick(at=None):
     except Exception as e:
         report_error('manager tidy', repr(e), at)
     try:
+        nudge_idle_managers(q, mem, at, all_lanes)
+    except Exception as e:
+        report_error('manager nudge', repr(e), at)
+    try:
         deliver_error_wake(q, at)
     except Exception as e:
         report_error('manager alert', repr(e), at)
@@ -1281,10 +1424,37 @@ def tick(at=None):
         morning_report(q, mem, at)
     except Exception as e:
         report_error('morning report', repr(e), at)
+    try:
+        selfcheck_round(q, mem, at)
+    except Exception as e:
+        report_error('selfcheck', repr(e), at)
     save_mem(mem)
     after = fallback_after()
     write_heartbeat(at, all_lanes, {k: dict(r, move_at=r['since'] + after * 60 if after and r.get('state') == 'down'
                                             else None) for k, r in (mem.get('~backend') or {}).items()})
+
+
+SELFCHECK_EVERY = _num('NIGHTLANE_SUP_SELFCHECK_EVERY', 3600)
+
+
+def selfcheck_round(q, mem, at):
+    """Hourly: check this state dir's lanes' turns against Claude Code's transcripts (selfcheck.py), so nightlane
+    finds its own wrong guesses before the owner does (9 Dec: the owner found ~10 a day by hand). Findings not yet
+    told go, every tick until one lands, to the manager of a nightlane source checkout when one is registered."""
+    from nightlane import selfcheck
+    sc = mem.setdefault('~selfcheck', {})  # every mem entry is a dict: live() and tick() read them all as one
+    if at - sc.get('at', 0) >= SELFCHECK_EVERY:
+        sc['at'] = at
+        new = selfcheck.record(selfcheck.scan(ap.STATE_DIR, at=at), at)
+        if new:
+            slog(f'selfcheck: {len(new)} new wrong guess(es) — ' + '; '.join(x['kind'] for x in new))
+    mgrs = q.get('managers') if isinstance(q.get('managers'), dict) else {}
+    repo = next((r for r, m in sorted(mgrs.items()) if isinstance(m, dict) and m.get('surface')
+                 and selfcheck.is_nightlane_source(r)), None)
+    items = selfcheck.untold() if repo else []
+    if items and wake_manager(mgrs[repo]['surface'], selfcheck.wake_text(items),
+                              dict(q, handoff=mgrs[repo].get('handoff') or q.get('handoff'))):
+        selfcheck.mark_told([x['id'] for x in items], at)
 
 
 def failed_starts(mem, at):
@@ -1759,14 +1929,24 @@ def home_counts(project, all_lanes):
 
 
 def tend_home(q, all_lanes):
-    """The registered manager's cmux workspace keeps its name `<project> ★ talk here`, its live
-    description (`2 lanes running · 1 question for you` / `all quiet`) and its place (first in its pinned group
-    `<project> ★`). One `cmux tree` + one group list read a tick, only when a manager tab is registered on cmux;
-    only that workspace and its group are touched. Each fix is logged."""
+    """Each registered manager's cmux workspace keeps its name `<project> ★ talk here`, its tab `★ manager`, its
+    live description (`2 lanes running · 1 question for you` / `all quiet`) and its place (first in its pinned group
+    `<project> ★`). One `cmux tree` + one group list read a tick per manager registered on cmux; only those
+    workspaces and their groups are touched. Each fix is logged."""
     from nightlane.backends import cmux_home
-    mgr = (q or {}).get('manager_surface')
+    if not cmux_home.enabled():
+        return []
+    done = []
+    for v in cmux_home.views(q):  # every repo's manager, not only the one registered last
+        done += _tend_one_home(v, all_lanes)
+    return done
+
+
+def _tend_one_home(q, all_lanes):
+    from nightlane.backends import cmux_home
+    mgr = q.get('manager_surface')
     project = cmux_home.manager_project(q)
-    if not mgr or not project or not cmux_home.enabled():
+    if not mgr or not project:
         return []
     b = bk(mgr)
     if getattr(b, 'name', None) != 'cmux':
@@ -1780,7 +1960,7 @@ def tend_home(q, all_lanes):
     quiet = {'description'}  # the live line changes as lanes run: not news for the log
     fixed = [x for x in done if x not in quiet and not x.startswith('group-left')]
     if fixed:
-        slog(f"manager workspace: put back {', '.join(fixed)}")
+        slog(f"manager workspace ({os.path.basename(project)}): put back {', '.join(fixed)}")
     return done
 
 
@@ -2159,7 +2339,7 @@ def install_systemd(argv):
 def live(at=None):
     at = at or time.time()
     q, mem = jload(QUEUE, {}), jload(MEM, {})
-    if any(m.get('pending') or m.get('wake') for m in mem.values()):
+    if any(isinstance(m, dict) and (m.get('pending') or m.get('wake')) for m in mem.values()):
         return True
     for s, st in lanes():
         if st['status'] in ('running', 'stalled') and at < ts(st['deadline']) + 3600:
@@ -2280,7 +2460,8 @@ def _loop(f):
             idle_since = None
         else:
             idle_since = idle_since or time.time()
-            if time.time() - idle_since > 1800 and not os.environ.get('NIGHTLANE_SUP_FOREVER'):
+            if (time.time() - idle_since > 1800 and not os.environ.get('NIGHTLANE_SUP_FOREVER')
+                    and not _safe(manager_alive)):
                 slog('supervisor exit: nothing to supervise for 30 min')
                 return 0
         try:
@@ -2291,6 +2472,15 @@ def _loop(f):
             time.sleep(max(0.0, last + INTERVAL - time.time()))
         if why != 'timeout':
             slog(f'woke early ({why}): ticking now')
+
+
+def _safe(f):
+    """f(), or True when it fails: a check that cannot run must not stop the supervisor."""
+    try:
+        return f()
+    except Exception as e:
+        report_error('manager check', repr(e))
+        return True
 
 
 def keep_inbox():
@@ -2426,7 +2616,7 @@ def ensure():
         pid, replaced = running_pid(), True
     if pid:
         return 0
-    if not live():
+    if not live() and not _safe(manager_alive):  # a manager tab is reason enough: it is nudged when idle
         if replaced:  # s5: say so, or the log reads as if a new one started
             slog('ensure: nothing to watch now; the next lane start or hook starts the new code')
         return 0
@@ -2552,9 +2742,16 @@ def _set_manager(q, tab, here, cwd=None, path=None):
     # The manager's repo is the one of the hand-off file named with it, else of the tab's cwd; a hand-off
     # file kept from an earlier registration counts only when it is in that repo
     repo = repo_of(path) if path else q.get('manager_project')
-    h = path or q.get('handoff')
-    if repo:
-        _register(q, repo, tab, h if isinstance(h, str) and h and repo_of(h) == repo else None)
+    if repo:  # the repo's own file: the one named now, else the one it had, else a top-level one in this repo
+        had = (q['managers'].get(repo) or {}).get('handoff')
+        own = next((h for h in (path, had, q.get('handoff')) if isinstance(h, str) and h and repo_of(h) == repo), None)
+        _register(q, repo, tab, own)
+        # The top-level `handoff` is the current manager's file: one kept from another repo's manager named this
+        # manager's workspace after that repo (8 Dec)
+        if own:
+            q['handoff'] = own
+        else:
+            q.pop('handoff', None)
     if backends.target_id(here) == tab:  # a tmux/herdr manager needs no NIGHTLANE_BACKEND
         q.setdefault('tabs', {})[tab] = {'backend': here, 'socket': _here_socket(here), 'ts': int(time.time())}
 
@@ -2669,6 +2866,9 @@ def set_manager_cli(args, ask=None):
     if not args:
         print(t('sup.manager_usage'))
         return 2
+    if args[0] in ('-h', '--help') or args[0].startswith('-'):  # 8 Dec: "--help" was registered as the manager tab
+        print(t('sup.manager_usage'))
+        return 0 if args[0] in ('-h', '--help') else 2
     new = args[0]
     q0 = jload(QUEUE, {})  # the manager this replaces is the one of the same repo, not another repo's
     repo = repo_of(os.path.abspath(args[1])) if args[1:] else repo_of(os.getcwd(), folder=True)
@@ -2686,7 +2886,7 @@ def set_manager_cli(args, ask=None):
         _set_manager(q, new, backends.detect(), path=path)
     if other:
         print(t('sup.replaced', old=old, new=new))
-        hand_over(old)
+    hand_over(old if other else None)  # the new manager is marked now, not on the next tick (or never, with no supervisor)
     return 0
 
 

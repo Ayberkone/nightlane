@@ -116,7 +116,10 @@ class CmuxBackend(Backend):
         if sig is not None:
             if sig.get('any_agent_needs_input'):
                 return 'input'
-            return 'busy' if sig.get('any_agent_running') else 'idle'
+            if sig.get('any_agent_running'):
+                return 'busy'
+            # the signal misses some dialogs (a cross-session message to accept): the tab's own screen decides
+            return 'input' if self.dialog_open(target) else 'idle'
         return super().readiness(target, workspace)
 
     def tab_exists(self, target):

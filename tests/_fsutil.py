@@ -57,7 +57,11 @@ SANDBOX = _tempfile.mkdtemp(prefix='nightlane-tests-')
 _os.environ['NIGHTLANE_STATE_DIR'] = _os.path.join(SANDBOX, 'state')
 _os.environ['NIGHTLANE_DASHBOARD_DIR'] = _os.path.join(SANDBOX, 'dashboard')
 _os.environ['NIGHTLANE_CONFIG'] = _os.path.join(SANDBOX, 'config.toml')
-SANDBOX_VARS = ('NIGHTLANE_STATE_DIR', 'NIGHTLANE_DASHBOARD_DIR', 'NIGHTLANE_CONFIG')
+# 9 Dec: the supervisor's hourly selfcheck reads Claude Code transcripts and keeps a machine-wide findings file.
+_os.environ['NIGHTLANE_SELFCHECK_FILE'] = _os.path.join(SANDBOX, 'selfcheck.json')
+_os.environ['NIGHTLANE_SELFCHECK_PROJECTS'] = _os.path.join(SANDBOX, 'claude-projects')
+SANDBOX_VARS = ('NIGHTLANE_STATE_DIR', 'NIGHTLANE_DASHBOARD_DIR', 'NIGHTLANE_CONFIG', 'NIGHTLANE_SELFCHECK_FILE',
+                'NIGHTLANE_SELFCHECK_PROJECTS')
 # W46: a test lane's state may name a cmux surface; the suite runs inside a real cmux tab, so posting would reach
 # the owner's real sidebar. Off for the whole run; tests/test_cmux_notify.py turns it on with a fake cmux.
 _os.environ['NIGHTLANE_NOTIFY_CMUX'] = 'off'

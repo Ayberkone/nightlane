@@ -63,18 +63,15 @@ def _queues():
 
 def managers(start=None):
     """[(manager surface, its project)] of every registered manager whose project can be told."""
+    from nightlane.backends import cmux_home
     out = []
     for q in _queues():
-        s = q.get('manager_surface')
-        if not isinstance(s, str) or not s:
-            continue
-        h = q.get('handoff')
-        if isinstance(h, str) and h:
-            out.append((s, cmux_group.project_of(os.path.dirname(h))))
-        elif isinstance(q.get('manager_project'), str) and q['manager_project']:  # adopted by `run`
-            out.append((s, q['manager_project']))
-        elif s == start:
-            out.append((s, cmux_group.project_of(_here_cwd())))
+        for v in cmux_home.views(q):  # every repo's manager, not only the one registered last
+            s, p = v['manager_surface'], cmux_home.manager_project(v)
+            if p:
+                out.append((s, p))
+            elif s == start:
+                out.append((s, cmux_group.project_of(_here_cwd())))
     return out
 
 

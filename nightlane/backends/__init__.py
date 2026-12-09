@@ -43,6 +43,19 @@ def screen_busy(screen):
     if BACKGROUND_RE.search(tail):
         return 'background'
     return 'busy' if BUSY_RE.search(tail) else None
+
+
+# A Claude Code selection dialog: a permission prompt, a question, a cross-session message to accept. Its options are
+# numbered and the cursor `❯` sits on one ("❯ 1. Yes"); the input prompt never looks like that. 8 Dec: a lane sent its
+# manager a message, the manager tab showed the "deliver it?" dialog, cmux's needs-input signal stayed off, and the
+# supervisor's wake prompt (/clear + paste + Enter) answered the dialog → the message was declined unread.
+DIALOG_RE = re.compile(r'^[\s│]*❯\s*\d+\.\s', re.M)
+
+
+def screen_dialog(screen):
+    """True when the bottom of the screen shows a selection dialog waiting for an answer."""
+    tail = '\n'.join((screen or '').splitlines()[-25:])
+    return bool(DIALOG_RE.search(tail))
 # What a terminal program prints when it is not there at all (vs. a refusal, e.g. a draft in the prompt)
 DOWN_RE = re.compile(r'connection refused|failed to connect|could not connect|cannot connect|no server running|'
                      r'error connecting to', re.I)
@@ -145,8 +158,13 @@ class Backend:
         a = self.read_screen(target)
         return None if a is None else (screen_busy(a) or False)
 
+    def dialog_open(self, target):
+        """True = a selection dialog waits in the tab (never type into it); False = none or cannot be read."""
+        return screen_dialog(self.read_screen(target))
+
     def readiness(self, target, workspace=None):
-        return {True: 'idle', False: 'busy', None: None}[self.screen_idle(target)]
+        r = {True: 'idle', False: 'busy', None: None}[self.screen_idle(target)]
+        return 'input' if r == 'idle' and self.dialog_open(target) else r
 
     def is_busy(self, target, workspace=None):
         r = self.readiness(target, workspace)

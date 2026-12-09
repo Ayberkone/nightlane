@@ -943,7 +943,7 @@ def render_pr_body(reports, at=None):
                     '| | Unit | Status | Commit | Size |', '|---|---|---|---|---|']
             for u in units:
                 icon = ':white_check_mark:' if u['status'] == 'VERIFIED' else ':x:'
-                title = re.sub(r'\s*[—–-]\s*$', '', goalfile.DONE_RE.sub('', u['title'])).strip() or u['title']
+                title = re.sub(r'\s*[—–-]\s*$', '', goalfile.DONE_RE.sub('', goalfile.strip_done(u['title']))).strip() or u['title']
                 if u['id'] and title.startswith(u['id']):
                     title = title[len(u['id']):].strip()
                 name = _md(f"{u['id']} {title}" if u['id'] else title)[:90]
