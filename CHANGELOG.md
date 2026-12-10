@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.4.1 — 2026-12-11
 
 - **The kept-tests rule judges a lane's tests against where the lane started, not commit by commit.** A lane that renamed a test in one unit and named it back in a later one was rejected with "removes 1 test" at the first unit, though the lane as a whole removed nothing. Now a test that was there when the lane started counts as removed only if it is gone both at the checked commit and at the lane's current tip, so a rename put back later passes. A test that is really deleted, a test the lane added and then drops, a new skip and fewer asserts are still rejected as before. A unit checked without a known lane start (a nested repo) keeps the old commit-by-commit check.
