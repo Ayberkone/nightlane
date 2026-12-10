@@ -30,6 +30,8 @@ STRINGS = {
                        'Run `nightlane resume` in the tab to continue.',
         'core.stalled': '⚠️ nightlane STALLED — {goal}, cycle {cycle}: '
                         'the resume prompt did not reach the tab; retrying a few more times.',
+        'core.defer_forced': '⚠️ nightlane ended a cycle past hung background task(s) — {goal}, cycle {cycle}: '
+                             '{ids} still running after {reason}; /clear stops them.',
         # supervisor.py — Telegram alerts
         'sup.prefix': '🛟 nightlane supervisor — {text}',
         'sup.now_manager': 'This tab is now the manager: finished lanes report here (handoff file: {path}).',
@@ -517,6 +519,8 @@ STRINGS = {
                        'ulaşmadı. Sekmede `nightlane.py resume` ile devam eder.',
         'core.stalled': '⚠️ nightlane TAKILDI — {goal}, döngü {cycle}: '
                         'devam komutu sekmeye ulaşmadı; birkaç kez daha denenecek.',
+        'core.defer_forced': '⚠️ nightlane döngüyü takılı arka plan işlerine rağmen bitirdi — {goal}, döngü {cycle}: '
+                             '{ids} {reason} sonra hâlâ çalışıyordu; /clear onları durdurur.',
         'sup.prefix': '🛟 nightlane gözcü — {text}',
         'sup.now_manager': 'Bu sekme artık yönetici: biten hatlar buraya rapor verir (devir dosyası: {path}).',
         'sup.no_start': '{goal} hattı başlamadı: {backend} sekmesi {tab}, başlatmadan {secs} sn sonra hâlâ hat dosyası '

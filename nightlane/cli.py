@@ -99,7 +99,7 @@ lane (inside the agent's terminal tab):
                        units proven / claimed / total for the lane of this tab; outside a lane's tab
                        (or with --all): every lane
   stop | pause | unpause | resume
-                       stop the lane, hold it, release it, or re-send the prompt after a stall
+                       stop the lane (and end its agent), hold it, release it, or re-send the prompt after a stall
   recover [--dry-run]  after a terminal (or Mac) crash: restart the agent in every live lane tab that came back as
                        a bare shell (its own session, same env and mode), then resume the lane; also the manager tab
   recover --chats [--dry-run]

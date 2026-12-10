@@ -197,7 +197,8 @@ def tab_command(a, goal, backend, cwd, base):
     env = f'NIGHTLANE_BACKEND={backend} CLAUDE_CODE_RETRY_WATCHDOG=1 NIGHTLANE_RUN=1 {NO_SUGGESTION}'
     if a.permission_mode:  # `start` records it, so `doctor` can tell a lane that will stop at a prompt
         env += f' NIGHTLANE_PERMISSION_MODE={shlex.quote(a.permission_mode)}'
-    from nightlane import worktree
+    from nightlane import launcher, worktree
+    env += launcher.export()  # this tab hears when the lane finishes and lands (launcher.py)
     env += worktree.dep_export(cwd)  # the worktree's venv first on PATH (the tab's shell has none activated)
     agent = ' '.join(shlex.quote(w) for w in agent_words(a) + [first_prompt(a, goal, backend, base)])
     return f'cd {shlex.quote(cwd)} && export {env} && exec {agent}'
@@ -476,6 +477,10 @@ def run_headless(a, goal, cwd, out):
         print(f"already running: {goal} (lane {lane}, pid {old['runner_pid']}) — "
               f"`NIGHTLANE_LANE={lane} nightlane stop` first", file=out)
         return 1
+    from nightlane import launcher
+    me = launcher.from_env()
+    if me:  # the runner's `start` keeps this tab, which hears when the lane finishes and lands
+        os.environ[launcher.ENV] = json.dumps(me)
     p, logp = headless.spawn(headless_argv(a, goal, cwd), cwd, lane)
     time.sleep(0.5)
     if p.poll() not in (None, 0):
@@ -489,7 +494,15 @@ def run_headless(a, goal, cwd, out):
              f'`claude attach <id>`\n' if bg else '')
           + f'  control: NIGHTLANE_LANE={lane} nightlane status|pause|unpause|stop\n'
           f'  report:  nightlane report', file=out)
+    _news_line(out)
     return 0
+
+
+def _news_line(out):
+    from nightlane import launcher
+    line = launcher.run_line()
+    if line:
+        print(line, file=out)
 
 
 def say_trust(path, out, dry=False):
@@ -739,6 +752,7 @@ def cli(argv, out=None):
     adopt_manager(out, tab)
     print(f'nightlane: opened {backend} tab {tab} ({name}); the lane starts there with cycle 1.\n'
           f'  status: nightlane status --all\n  report: nightlane report', file=out)
+    _news_line(out)
     if backend == 'tmux' and not inside() and hasattr(b, 'server_args'):
         print(f'  attach: {" ".join(["tmux"] + b.server_args() + ["attach"])}', file=out)
     return 0

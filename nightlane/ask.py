@@ -332,7 +332,7 @@ def _reopen(st, s, qid, at):
     resume event, keeps the Mac awake and types /clear + the resume prompt through the spawn script)."""
     if st.get('status') == 'finished':  # blocked / quarantined: `resume` lifts those itself
         st['reopened'] = {'at': at.replace(microsecond=0).isoformat(), 'by': qid, 'was': st.get('finished_reason')}
-        for k in ('finished_reason', 'finished_at', 'summary_at', 'summary_gaveup_at', 'spawn'):
+        for k in ('finished_reason', 'finished_at', 'summary_at', 'summary_gaveup_at', 'stopped_in_tab_at', 'spawn'):
             st.pop(k, None)
         st['status'] = 'stalled'
         ap.save(st, s)

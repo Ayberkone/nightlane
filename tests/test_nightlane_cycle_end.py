@@ -71,6 +71,30 @@ class CycleEnd(unittest.TestCase):
         self.assertNotIn('deferred_end', st)
         self.assertEqual(self.log_().count('DRY spawn'), 1)
 
+    def test_a_background_task_holds_the_end_only_up_to_the_cap(self):
+        # 9 Dec: a forgotten background shell deferred every cycle end of a lane for hours
+        self.end_cycle(resume=False, background_tasks=[{'id': 'b1', 'status': 'running'}])
+        self.assertEqual(self.state()['cycle'], 1)
+        st = self.state(); st['deferred_since'] -= 1300; _wj(os.path.join(self.tmp, 'SURF-CE.json'), st)
+        self.run_('hook-stop', stdin=json.dumps({'last_assistant_message': 'still waiting\nNIGHTLANE: CONTINUE',
+                                                 'cwd': self.repo, 'session_id': 'late',
+                                                 'background_tasks': [{'id': 'b1', 'status': 'running'}]}))
+        st = self.state()
+        self.assertEqual(st['cycle'], 2)
+        self.assertNotIn('deferred_since', st)
+        self.assertIn('b1 still running 21 min after the cycle ended', self.log_())
+
+    def test_a_deferral_left_by_an_older_nightlane_is_capped_from_the_cycle_start(self):
+        # 9 Dec: a lane deferred before deferred_since existed restarted the 20-min wait on every Stop
+        self.end_cycle(resume=False, background_tasks=[{'id': 'b1', 'status': 'running'}])
+        st = self.state(); st.pop('deferred_since'); st['cycle_started'] -= 1300; st['deferred_cycle_started'] = st['cycle_started']
+        _wj(os.path.join(self.tmp, 'SURF-CE.json'), st)
+        self.run_('hook-stop', stdin=json.dumps({'last_assistant_message': 'still waiting\nNIGHTLANE: CONTINUE',
+                                                 'cwd': self.repo, 'session_id': 'late',
+                                                 'background_tasks': [{'id': 'b1', 'status': 'running'}]}))
+        self.assertEqual(self.state()['cycle'], 2)
+        self.assertIn('b1 still running', self.log_())
+
     def test_finished_background_tasks_do_not_defer(self):
         self.end_cycle(resume=False, background_tasks=[{'id': 'b1', 'status': 'completed'}, {'id': 'b2', 'status': 'failed'}])
         self.assertEqual(self.state()['cycle'], 2)

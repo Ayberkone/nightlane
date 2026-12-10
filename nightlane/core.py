@@ -24,14 +24,17 @@ Hooks: nightlane.py hook-stop | hook-prompt | hook-agent | hook-tool | hook-noti
                      fallback 45 min); billing / auth / account hold (and spend-limit wording) → status blocked + alert
        hook-tool     (PostToolUse) + hook-prompt + hook-agent: the session moves again → attention / limit cleared
 Cycle end (hook-stop): a Stop whose `background_tasks[]` still lists a live task defers the /clear to the next Stop
-       (the marker is remembered); cycles[] keeps {n, ended, marker, sha, units_done, next, progress} (last 60);
+       (the marker is remembered), at most DEFER_STOPS times (2) and DEFER_CAP s (1200); a cycle whose live tasks all
+       have an output file unchanged for DEFER_STALL s (600) ends at once. A forced end logs the task ids and reason,
+       writes a `defer_forced` event, notifies once and SIGTERMs each live task's `pid`.
+       cycles[] keeps {n, ended, marker, sha, units_done, next, progress} (last 60);
        3 consecutive cycles with no new commit, no new [x] tick and the same **Next:** → finish 'no progress in 3 cycles'
 Tokens: on each cycle end the transcript's `message.usage` since cycle_started (deduped by message.id+requestId,
        main vs sidechain/subagent files) → cycles[-1].tokens {main, side, messages}; lane totals in state.tokens.
        Optional statusLine scripts/statusline-tee.py tees rate_limits (5h/7d) to <state>/ratelimits.json.
 State: $NIGHTLANE_STATE_DIR/<CMUX_SURFACE_ID>.json   log: same dir, <surface>.log
 Timeline: same dir, <surface>.events.jsonl — one JSON line {ts, kind, cycle, detail} per transition
-       (start / cycle_end / resume / stall / recover / finish / pause / attention / limit)
+       (start / cycle_end / defer_forced / resume / stall / recover / finish / pause / attention / limit)
 """
 import datetime as dt
 import fcntl
@@ -183,7 +186,7 @@ SIDEBAR_LOOK = {
     'blocked': ('lock.fill', '#FF3B30', 'blocked'),
 }
 EVENT_LEVELS = {'start': 'info', 'cycle_end': 'progress', 'resume': 'info', 'recover': 'success', 'finish': 'success',
-                'stall': 'warning', 'attention': 'warning', 'limit': 'warning', 'pause': 'info', 'quarantine': 'error'}
+                'stall': 'warning', 'defer_forced': 'warning', 'attention': 'warning', 'limit': 'warning', 'pause': 'info', 'quarantine': 'error'}
 UNIT_RE = re.compile(r'^\s*[-*]\s*\[[ xX]\]', re.M)
 
 
@@ -450,12 +453,89 @@ def lane_in_the_way(goal, workdir, me=None):
         where = st.get('repo') or st.get('cwd')
         if root and where and real(str(where)) == root:
             return sid, st, f'works in {root}'
+    return agent_left_alive(goal, root, me)
+
+
+def _pid_alive(pid):
+    """True when `pid` runs and still leads its own process group (a headless agent starts in a new session, so a
+    reused pid that leads no group is not taken for it)."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+        return False
+    try:
+        os.kill(pid, 0)
+        return os.getpgid(pid) == pid
+    except PermissionError:
+        return False  # another user's process: not our agent
+    except OSError:
+        return False
+
+
+def _started_after(pid, when):
+    """True when process `pid` started after the ISO time `when` (then it is a reused pid, not the ended lane's agent);
+    False when it did not or that cannot be read."""
+    if not when:
+        return False
+    try:
+        r = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True, timeout=5,
+                           env=dict(os.environ, LC_ALL='C'))
+        began = dt.datetime.strptime(' '.join(r.stdout.split()), '%a %b %d %H:%M:%S %Y')
+        return began > dt.datetime.fromisoformat(when).replace(tzinfo=None) + dt.timedelta(seconds=2)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def agent_left_alive(goal, root, me=None):
+    """s33 U3: (id, state, what) of an ended lane (finished/stopped) on this goal file or worktree whose agent still
+    runs, else None. Its record no longer blocks a start, but a second agent would work in the same checkout: a headless
+    record's `agent_pid` still alive, or a tab `stop` left running (`agent_left`) whose tab still holds an agent.
+    `me`'s own record counts too (a headless restart reuses the lane id), except a tab record of the caller's tab."""
+    import glob
+    real = os.path.realpath
+    caller = _caller_tab()
+    for f in sorted(glob.glob(os.path.join(STATE_DIR, '*.json'))):
+        sid = os.path.basename(f)[:-5]
+        try:
+            with open(f) as fh:
+                st = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(st, dict) or st.get('status') in LIVE + HELD or not st.get('goal'):
+            continue
+        if not (st.get('agent_pid') or st.get('agent_left')):
+            continue
+        where = st.get('repo') or st.get('cwd')
+        if real(str(st['goal'])) != goal and not (root and where and real(str(where)) == root):
+            continue
+        if st.get('backend') == 'headless':
+            pid = st.get('agent_pid')
+            try:
+                mine = os.getsid(0) == pid
+            except OSError:
+                mine = False
+            if not mine and _pid_alive(pid) and not _started_after(pid, st.get('finished_at')):
+                return sid, st, f'agent pid {pid}'
+            continue
+        if not st.get('agent_left') or sid in (me, caller) or not backends:
+            continue
+        try:
+            b = backends.for_lane(st)
+            state = b.agent_state(sid)
+            alive = state == 'agent' or (state is None and b.tab_exists(sid) is True)
+        except Exception:
+            alive = False
+        if alive:
+            return sid, st, f'tab {sid}'
     return None
 
 
 def lane_in_the_way_text(hit):
     """The one line `run`, `start` and `headless` print when another lane has the goal or the worktree."""
     sid, st, what = hit
+    if st.get('status') not in LIVE + HELD:  # agent_left_alive: the record ended, its agent did not
+        end = (f'kill -TERM -{st.get("agent_pid")}' if what.startswith('agent pid')
+               else f'close tab {sid} (type /exit there, or close it by hand)')
+        return (f"lane {sid} on this goal/worktree ended ({st.get('status')}), but its agent still runs ({what}). "
+                f"Two agents there would redo each other's work; end it first: {end}")
     return (f"another lane already {what}: lane {sid} ({st.get('status')}, cycle {st.get('cycle', '?')}). "
             f"Two lanes there would redo each other's work; stop it first: NIGHTLANE_LANE={sid} nightlane stop")
 
@@ -1078,12 +1158,137 @@ def finish(st, s, reason, summarize=False):
         spawn_next_cycle(st, s, summary_prompt(st))
 
 
+def _caller_tab():
+    """The tab this command runs in, ignoring NIGHTLANE_LANE (which names the lane to act on, not the caller)."""
+    if backends:
+        try:
+            return backends.target_id(backends.resolve()) or os.environ.get('CMUX_SURFACE_ID') or ''
+        except Exception:
+            pass
+    return os.environ.get('CMUX_SURFACE_ID') or ''
+
+
+def _left(st, s):
+    """Mark a stopped tab lane whose agent the stop left running: `start`/`run` refuse its goal and worktree while the
+    tab still holds an agent (agent_left_alive)."""
+    st['agent_left'] = True
+    save(st, s)
+
+
+def _keep_tab(st, s):
+    """SAFETY: why `stop` must not close lane tab `s`, or ''. The finished-tab closer's checks (supervisor.close_blocker
+    and close_finished), minus the hand-off/question ones that only matter after a finish: the config switch, a tab
+    nightlane opened (`launcher == 'run'`; `start` typed in the owner's own tab is theirs), nobody typed in it, and no
+    unsent text in its prompt (a prompt that cannot be read counts as a draft). Not "idle": the agent a stop ends is
+    usually mid-turn, and ending it is the point."""
+    if config and not config.close_finished_tabs():
+        return 'close_finished_tabs is off'
+    if st.get('launcher') != 'run':
+        return 'not a tab nightlane opened'
+    if st.get('human_at'):
+        return 'someone typed in it'
+    try:
+        b = backends.for_lane(st)
+        draft = b.has_draft(s)
+        if draft is None:
+            from nightlane.backends.tmux import screen_draft
+            draft = screen_draft(b.read_screen(s))
+    except Exception:  # noqa: BLE001 — an unreadable tab is kept, not closed
+        draft = None
+    if draft is not False:
+        return 'text sits unsent in its prompt' if draft else 'its prompt cannot be read'
+    return ''
+
+
+def end_agent(st, s, was):
+    """s33 (9 Dec): `stop` ended the record but the agent kept working; a restart then put two agents in one worktree.
+    End lane `s`'s agent through its backend, right after finish(): a headless lane's agent process group (its runner
+    would notice only at its next poll, and nobody does if the runner is dead), a tab lane's tab the way finished tabs
+    are closed (and only when the closer's checks allow it: _keep_tab). Left alone: a tab the owner typed in (paused
+    with `owner_took`: it is theirs now), a tab _keep_tab keeps (not opened by nightlane, the switch off, a draft),
+    the tab the stop was typed in (closing it would close the caller's own screen; the finished-tab closer takes it later), and a lane that
+    was not live (`was` not in LIVE: blocked/quarantined, nothing works there). Returns the line to print and log, or ''."""
+    import signal
+    if was not in LIVE:
+        return ''
+    if st.get('owner_took'):
+        _left(st, s)
+        return f'agent left running: the owner typed in the tab {s}, so it is theirs now (close it by hand when done)'
+    if st.get('backend') == 'headless':
+        pid = st.get('agent_pid')
+        sid = (st.get('bg_open') or {}).get('id') if isinstance(st.get('bg_open'), dict) else None
+        if st.get('via') == 'claude-bg' and sid and not pid:
+            # a claude-bg lane's cycle is a background session, not a process of ours: stop it the way its runner
+            # does (the runner sees the stop only at its next poll, and never if it is dead)
+            from nightlane.backends import claude_bg
+            try:
+                ok = claude_bg.stop(sid)
+            except Exception as e:
+                return f'could not end the background session {sid}: {e}'
+            return (f'ended the background session {sid}' if ok else
+                    f'could not end the background session {sid}: end it with `{claude_bg.exe()} stop {sid}`')
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1 or pid == os.getpid():
+            return ''
+        try:
+            if os.getsid(0) == pid:  # the agent itself typed `nightlane stop`: its turn ends, the runner sees the stop
+                return ''
+            os.killpg(pid, signal.SIGTERM)  # the whole group: a tool's child process holds the agent's output open
+        except ProcessLookupError:
+            return ''  # already gone
+        except OSError as e:
+            return f'could not end the agent (pid {pid}): {e}'
+        return f'ended the agent (pid {pid}, its process group)'
+    if not backends or _caller_tab() == s:
+        # R2: no summary runs after a stop, so without this mark the finished-tab closer (supervisor.closable) never
+        # took the tab and agent_left_alive refused its goal for good. With it the closer takes the tab with its own
+        # checks (idle, prompt seen empty, nightlane opened it, nobody typed in it since); until then a start is refused
+        st['stopped_in_tab_at'] = time.time()
+        _left(st, s)
+        return ''
+    why = _keep_tab(st, s)
+    if why:  # the same checks the finished-tab closer makes: never close a tab that is not nightlane's to close
+        _left(st, s)
+        return f'agent left running in the lane tab {s}: {why} (end it there, or close the tab by hand)'
+    try:
+        ok = backends.for_lane(st).close_tab(s, st.get('workspace'))
+    except Exception as e:
+        ok, e_ = False, e
+    else:
+        e_ = None
+    if ok:
+        return f'closed the lane tab {s} (its agent ended with it)'
+    _left(st, s)
+    return f'could not close the lane tab {s}{f" ({e_})" if e_ else ""}: its agent may still run — close the tab by hand'
+
+
 # ---------------------------------------------------------------- cycle facts + no-progress breaker
 CYCLES_CAP = 60
 NO_PROGRESS_LIMIT = 3
 TICK_RE = re.compile(r'^\s*[-*]\s*\[[xX]\]', re.M)
 NEXT_RE = re.compile(r'\*\*Next:\*\*[ \t]*(.*(?:\n(?![ \t]*(?:[-*+] |\d+[.)] |\*\*|#|[A-Z][\w-]*(?:\([\w ]*\))?:(?:[ \t]|$)))[ \t]*\S.*)*)')  # wrapped lines too (same as goalfile.WRAPPED)
+DEFER_KEYS = ('deferred_end', 'deferred_cycle_started', 'deferred_since', 'deferred_stops')
 RUNNING_TASK_STATES = ('running', 'pending', 'in_progress', 'started', 'active')
+# A cycle end waits for its background tasks at most this long (s). 9 Dec: a forgotten background shell held a lane's
+# /clear from 16:56 on: every later end was deferred again and the lane sat at the prompt until the supervisor's
+# 50-min silence rescue. Past the cap the end goes ahead; /clear stops the leftover task.
+try:
+    DEFER_CAP = float(_cfg('NIGHTLANE_DEFER_CAP') or 1200)
+except ValueError:
+    DEFER_CAP = 1200.0
+# ...and at most this many deferred Stops. 10 Dec (issue #1): a hung `grep` waiting on stdin deferred cycle 11's end on
+# every Stop for 3 hours; each RESUME woke the same cycle again and its context grew without limit. The Stop after the
+# last deferral ends the cycle even inside DEFER_CAP.
+try:
+    DEFER_STOPS = max(0, int(_cfg('NIGHTLANE_DEFER_STOPS') or 2))
+except ValueError:
+    DEFER_STOPS = 2
+# A live task whose output file has not changed for this long (s) counts as hung; a cycle end whose live tasks are all
+# hung goes ahead at once (issue #1: the hung grep's output file stopped changing at 10:38, hours before anyone looked).
+try:
+    DEFER_STALL = float(_cfg('NIGHTLANE_DEFER_STALL') or 600)
+except ValueError:
+    DEFER_STALL = 600.0
+OUTPUT_FILE_KEYS = ('output_file', 'outputFile', 'output_path')
 
 
 def read_text(path):
@@ -1290,6 +1495,53 @@ def running_background_tasks(payload):
     return live
 
 
+def stalled_seconds(task, cwd=None):
+    """Seconds since a background task's output file last changed, or None when the task names no existing file.
+    The first of OUTPUT_FILE_KEYS that names an existing file is used; a relative path is taken from `cwd`."""
+    if not isinstance(task, dict):
+        return None
+    for key in OUTPUT_FILE_KEYS:
+        path = task.get(key)
+        if not isinstance(path, str) or not path:
+            continue
+        path = os.path.expanduser(path)
+        if not os.path.isabs(path) and cwd:
+            path = os.path.join(cwd, path)
+        try:
+            return max(0.0, time.time() - os.path.getmtime(path))
+        except OSError:
+            continue
+    return None
+
+
+def kill_tasks(live, log_line):
+    """SIGTERM each still-alive `pid` a live background task names (issue #1: a hung task the deferral caps gave up on
+    would otherwise outlive the /clear). Only an int > 1 that is neither this process nor its parent is signalled; an
+    entry without a pid is left to /clear. Each outcome goes to `log_line`. Returns the pids signalled."""
+    import signal
+    killed = []
+    for task in live:
+        if not isinstance(task, dict):
+            continue
+        pid = task.get('pid')
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1 or pid in (os.getpid(), os.getppid()):
+            continue
+        tid = task.get('id') or task.get('description') or '?'
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            continue  # already gone
+        except OSError:
+            pass  # alive but maybe not ours: the SIGTERM below reports why it fails
+        try:
+            os.kill(pid, signal.SIGTERM)
+            killed.append(pid)
+            log_line(f"killed {tid} (pid {pid})")
+        except OSError as e:
+            log_line(f"could not kill {tid}: {e}")
+    return killed
+
+
 def record_cycle(st, marker):
     """Append this cycle's facts to cycles[] and update the no-progress streak. Returns the streak."""
     fact = {'n': st['cycle'], 'ended': now().isoformat(timespec='seconds'), 'marker': marker,
@@ -1474,18 +1726,42 @@ def _hook_stop(payload, s):
         return 0  # same reply seen twice (another Stop hook re-fired) — schedule once
     live = running_background_tasks(payload)
     if live:
-        # /clear would kill a running background task (shell / subagent) → wait for the next Stop,
-        # which fires when its notification wakes the session
-        st['deferred_end'] = marks[-1]
-        st['deferred_cycle_started'] = st.get('cycle_started')
-        save(st, s)
         ids = ', '.join(str(t.get('id') or t.get('description') or '?') if isinstance(t, dict) else str(t)
                         for t in live)[:200]
-        log(f"cycle {st['cycle']} ended ({marks[-1]}) with {len(live)} background task(s) running ({ids}) — "
-            f"/clear deferred to the next Stop", s)
-        return 0
-    st.pop('deferred_end', None)
-    st.pop('deferred_cycle_started', None)
+        same = st.get('deferred_cycle_started') == st.get('cycle_started')
+        since = st.get('deferred_since') if same and isinstance(st.get('deferred_since'), (int, float)) else time.time()
+        if same and st.get('deferred_end') and 'deferred_since' not in st and isinstance(st.get('cycle_started'),
+                                                                                         (int, float)):
+            since = st['cycle_started']  # deferred by an older nightlane that kept no start time: count from the cycle
+        stops = st.get('deferred_stops') if same and isinstance(st.get('deferred_stops'), int) else 0
+        ages = [stalled_seconds(t_, payload.get('cwd')) for t_ in live]
+        stalled = all(a is not None and a >= DEFER_STALL for a in ages)  # every live task is hung: waiting is pointless
+        if not stalled and time.time() - since < DEFER_CAP and stops < DEFER_STOPS:
+            # /clear would kill a running background task (shell / subagent) → wait for the next Stop,
+            # which fires when its notification wakes the session
+            st['deferred_end'] = marks[-1]
+            st['deferred_cycle_started'] = st.get('cycle_started')
+            st['deferred_since'] = since
+            st['deferred_stops'] = stops + 1
+            save(st, s)
+            log(f"cycle {st['cycle']} ended ({marks[-1]}) with {len(live)} background task(s) running ({ids}) — "
+                f"/clear deferred to the next Stop ({stops + 1}/{DEFER_STOPS})", s)
+            return 0
+        mins = int((time.time() - since) // 60)
+        if stalled:
+            reason = f"stalled {int(min(ages) // 60)} min"
+        elif stops >= DEFER_STOPS:
+            reason = f"{stops} deferred Stops"
+        else:
+            reason = f"{mins} min"
+        log(f"cycle {st['cycle']}: background task(s) {ids} still running {mins} min after the cycle ended — "
+            f"deferral forced to end ({reason}); /clear stops them", s)
+        kill_tasks(live, lambda line: log(f"cycle {st['cycle']}: {line}", s))
+        event('defer_forced', st, s, f"{reason}: {ids}")
+        notify(t('core.defer_forced', goal=os.path.basename(st.get('goal') or '?'), cycle=st['cycle'], ids=ids,
+                 reason=reason), st)
+    for k in DEFER_KEYS:
+        st.pop(k, None)
     st['last_stop_key'] = msg_key
     st['ended_cycle_started'] = st.get('cycle_started')
     st['ended_session'] = sid
@@ -1707,8 +1983,8 @@ def hook_prompt(payload):
                "finished; new work goes to a new run.'")
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': ctx}}))
         return 0
-    elif (st and st.get('status') == 'finished' and (st.get('summary_at') or st.get('summary_gaveup_at'))
-          and prompt.strip()):
+    elif (st and st.get('status') == 'finished' and (st.get('summary_at') or st.get('summary_gaveup_at')
+                                                      or st.get('stopped_in_tab_at')) and prompt.strip()):
         st['human_at'] = time.time()  # someone reused the finished tab → the supervisor never closes it
         save(st)
     if active(st) and kind == RESUME_PREFIX:
@@ -2342,6 +2618,8 @@ def cli(argv):
         if os.environ.get('NIGHTLANE_RUN') == '1':  # launched by `nightlane run`, which knows the flags
             st['launcher'] = 'run'
             st['permission_mode'] = os.environ.get('NIGHTLANE_PERMISSION_MODE') or None
+        from nightlane import launcher
+        launcher.record(st)  # the tab that ran `nightlane run` hears how this lane ends
         st['launch'] = launch_record()  # what `recover` needs to start the agent again after a crash
         st['repo'] = repo_root(os.getcwd())
         st['start_sha'] = head_sha(st['repo']) if st['repo'] else None
@@ -2450,8 +2728,13 @@ def cli(argv):
     if cmd == 'stop':
         st = load(s)
         if st and st.get('status') in LIVE + HELD:
+            was = st.get('status')
             finish(st, s, 'stopped by command')
             print(f"nightlane stopped at cycle {st.get('cycle', '?')} — nightlane report shows what it did")
+            said = end_agent(st, s, was)
+            if said:
+                log(said, s)
+                print(said)
         elif st:
             print(f"nothing to stop: the lane in this tab already ended ({st.get('status')}) — nightlane report "
                   'shows what it did')

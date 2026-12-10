@@ -45,7 +45,7 @@ from nightlane import core as ap  # noqa: E402  (STATE_DIR, notify)
 from nightlane import goalfile  # noqa: E402  (U9 goal conventions)
 from nightlane.i18n import t  # noqa: E402
 from nightlane import backends  # noqa: E402  (terminal backends)
-from nightlane.backends.tmux import screen_draft  # noqa: E402  (is the prompt empty)
+from nightlane.backends.tmux import PROMPT_RE, screen_draft  # noqa: E402  (is the prompt empty)
 from nightlane import handoff  # noqa: E402  (the finished lane's hand-off for the manager)
 from nightlane import proctree  # noqa: E402  (busy commands in a lane's session)
 from nightlane import config  # noqa: E402  (close_finished_tabs)
@@ -216,6 +216,19 @@ def bk(s=None):
     if b.name == 'cmux':
         b.snap_wait = SNAP_WAIT
     return b
+
+
+def screen_hash(a):
+    """The hash the "screen unchanged for N s" timers compare. The status line under the prompt counts up on its
+    own (`ctx 8% · 7d 55%`: the weekly-usage figure rises while ANY lane works), so its digits are masked; a tab
+    whose own text never moved still counts as unchanged. 10 Dec: two finished feat247 tabs stayed open past
+    their 10-min grace: every rise of the shared 7d figure restarted both timers on the same tick."""
+    lines = a.rstrip().splitlines()
+    for i in range(len(lines) - 1, max(len(lines) - 20, -1), -1):
+        if PROMPT_RE.match(lines[i]):
+            lines = lines[:i + 1] + [re.sub(r'\d+', '#', x) for x in lines[i + 1:]]
+            break
+    return hashlib.sha1('\n'.join(lines).encode()).hexdigest()
 
 
 def readiness(s, ws=None):
@@ -542,7 +555,7 @@ def tidy_manager(q, mem, at):
     if a is None:
         return
     t = mem.setdefault('~mgr', {})
-    h = hashlib.sha1(a.encode()).hexdigest()
+    h = screen_hash(a)
     if t.get('h') != h:
         t.update(h=h, since=at)
         return
@@ -653,11 +666,25 @@ def handle(s, st, m, q, at, hold=None, woke=0, deliver=True):
         deliver_wake(s, m, q, st)
 
 
+def resume_cwd(st):
+    """A directory that exists for a `nightlane resume` child: the lane's repo, its launch cwd, then $HOME.
+    The launch cwd is `launch.cwd` in a tab lane (core.launch_record) and top-level `cwd` in a headless one.
+    The supervisor's own cwd may be gone (a removed worktree): a child started there printed
+    `shell-init: getcwd: cannot access parent directories` on every resume (issue #1)."""
+    st = st if isinstance(st, dict) else {}
+    launch = st.get('launch') if isinstance(st.get('launch'), dict) else {}
+    for d in (st.get('repo'), launch.get('cwd'), st.get('cwd'), os.path.expanduser('~')):
+        if isinstance(d, str) and d and os.path.isdir(d):
+            return d
+    return '/'
+
+
 def run_resume(s, name, why, crash_at=None):
     env = dict(os.environ, CMUX_SURFACE_ID=s)
     if crash_at:  # after a terminal crash, a cut cycle's resume prompt says so
         env[ap.CRASH_ENV] = str(int(crash_at))
-    r = subprocess.run([sys.executable, NIGHTLANE, 'resume'], env=env, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, NIGHTLANE, 'resume'], env=env, capture_output=True, text=True,
+                       cwd=resume_cwd(ap.load(s)))
     slog(f'RESUME {name} {why} → {r.stdout.strip() or r.stderr.strip()}')
 
 
@@ -902,6 +929,19 @@ def running_lines(mem=None, at=None):
     return out
 
 
+def deferral_overdue(st, at):
+    """The cycle ended but its /clear has waited on a background task longer than core.DEFER_CAP: nothing will end
+    it by itself (9 Dec: a forgotten shell kept a lane at its prompt), so an idle tab gets the resume after
+    STALL_GRACE instead of SILENT. A deferral written before deferred_since existed (or by an older nightlane)
+    counts from the later of the cycle start and the last heartbeat, so it is never exempt from the cap."""
+    since = st.get('deferred_since')
+    if not isinstance(since, (int, float)):
+        known = [v for v in (st.get('cycle_started'), st.get('heartbeat')) if isinstance(v, (int, float)) and v > 0]
+        since = max(known) if known else None
+    return (bool(st.get('deferred_end')) and isinstance(since, (int, float))
+            and st.get('deferred_cycle_started') == st.get('cycle_started') and at - since >= ap.DEFER_CAP)
+
+
 def act(s, st, m, q, at, hold=None, woke=0):
     status, name = st['status'], os.path.basename(st['goal'])
     ws = st.get('workspace')
@@ -955,7 +995,7 @@ def act(s, st, m, q, at, hold=None, woke=0):
             return
         if long_turn(s, st, m, at):
             return  # a reply is still running — never typed into, no resume try counted
-        if quiet < (SILENT if status == 'running' else STALL_GRACE):
+        if quiet < (STALL_GRACE if status != 'running' or deferral_overdue(st, at) else SILENT):
             return
         key = str(st['cycle'])
         n = (m.get('resumes') or {}).get(key, 0)
@@ -1083,10 +1123,16 @@ def limited_until(st, at):
     return u if u > at else 0
 
 
+def ended_mark(st):
+    """The mark that lets a finished tab be closed: its summary ran, its summary spawn gave up, or `nightlane stop`
+    was typed in it (R2: a stop runs no summary, so its tab was never closed and its goal stayed refused)."""
+    return st.get('summary_at') or st.get('summary_gaveup_at') or st.get('stopped_in_tab_at')
+
+
 def closable(s, st, m, q):
-    """A finished lane tab nobody needs: its summary ran (or its summary spawn gave up), nobody typed in it
-    since, nothing queued or pending."""
-    return bool(st.get('status') == 'finished' and (st.get('summary_at') or st.get('summary_gaveup_at'))
+    """A finished lane tab nobody needs: its summary ran (or its summary spawn gave up, or it was stopped from its own
+    tab: no summary follows a stop), nobody typed in it since, nothing queued or pending."""
+    return bool(st.get('status') == 'finished' and ended_mark(st)
                 and not st.get('human_at')
                 and s != q.get('manager_surface') and not (q.get('chains') or {}).get(s)
                 and not m.get('pending') and not m.get('wake') and m.get('closed') != st.get('finished_at'))
@@ -1215,7 +1261,7 @@ def close_superseded(s, st, m, q, at, by):
             m['closed'] = st.get('finished_at')
             slog(f"finished tab {s} ({os.path.basename(st['goal'])}) is already gone")
         return False
-    h = hashlib.sha1(a.encode()).hexdigest()
+    h = screen_hash(a)
     if m.get('close_h') != h:
         m.update(close_h=h, close_since=at)
         return False
@@ -1249,7 +1295,7 @@ def close_finished(s, st, m, q, at, newer=None):
         return close_superseded(s, st, m, q, at, newer)
     if not closable(s, st, m, q):
         if (st.get('status') == 'finished' and st.get('human_at') and m.get('closed') != st.get('finished_at')
-                and (st.get('summary_at') or st.get('summary_gaveup_at'))):
+                and ended_mark(st)):
             if not _kept_tab_gone(s, st, m, at):
                 _kept(s, st, m, 'someone typed in it after it finished')
         return False
@@ -1264,7 +1310,7 @@ def close_finished(s, st, m, q, at, newer=None):
             m['closed'] = st.get('finished_at')
             slog(f"finished tab {s} ({os.path.basename(st['goal'])}) is already gone")
         return False
-    h = hashlib.sha1(a.encode()).hexdigest()
+    h = screen_hash(a)
     if m.get('close_h') != h:
         m.update(close_h=h, close_since=at)
         return False
@@ -1386,6 +1432,12 @@ def tick(at=None):
         deliver_wakes(mem, q, dict(all_lanes), save=save_mem)
     except Exception as e:
         report_error('manager wake', repr(e), at)
+    from nightlane import launcher
+    for s, st in all_lanes:  # the tab that ran `nightlane run` hears the end and the land too
+        try:
+            launcher.tend(s, st, mem.setdefault(s, {}), q, at)
+        except Exception as e:
+            report_error(f'launcher note {s}', repr(e), at)
     closed = 0
     try:
         replaced = newer_runs(all_lanes)
@@ -1531,9 +1583,9 @@ def watchdog(s, st, m, at, hold=None):
 REFUSED_RE = re.compile(r'access denied|only processes started inside', re.I)
 MOVABLE = ('running', 'stalled')  # a paused lane stays paused: the owner paused it
 TAB_ONLY = ('workspace', 'backend_socket', 'shares_workspace', 'spawn', 'attention', 'human_at', 'summary_at',
-            'summary_gaveup_at',
+            'summary_gaveup_at', 'stopped_in_tab_at',
             'limit', 'interrupted', 'runner_pid', 'caffeinate_pid', 'launcher', 'last_stop_key', 'deferred_end',
-            'deferred_cycle_started', 'ended_session', 'ended_cycle_started', 'paused_from', 'paused_at', 'paused_end')
+            'deferred_cycle_started', 'deferred_since', 'deferred_stops', 'ended_session', 'ended_cycle_started', 'paused_from', 'paused_at', 'paused_end')
 
 
 def fallback_after():

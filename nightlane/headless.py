@@ -354,7 +354,6 @@ class Runner:
         (`guard`; off for the final summary, which runs after the lane finished)."""
         ad = adapter(st)
         argv = ad.argv(st, prompt, core.rules(st, self.s), resume=resume)
-        timeout = _num('NIGHTLANE_HEADLESS_TIMEOUT', DEFAULT_TIMEOUT)
         logf = os.path.join(core.STATE_DIR, f'{self.s}.agent.log')
         try:
             with open(logf, 'a') as err:
@@ -365,6 +364,30 @@ class Runner:
         except OSError as e:
             self.say(f'agent did not start: {e}')
             return None, None
+        self.agent_pid(st, p.pid)  # `nightlane stop` ends it at once through this pid
+        try:
+            return self._wait(st, p, ad, logf, guard)
+        finally:
+            self.agent_pid(st, None)
+
+    def agent_pid(self, st, pid):
+        """Record (pid) or clear (None) the running agent's pid in the lane state, in memory and on disk. The disk record
+        is written only while it is live: a stop that finished it meanwhile is never overwritten (a stale pid left in a
+        finished record is harmless: `stop` ends agents of live lanes only)."""
+        if pid:
+            st['agent_pid'] = pid
+        else:
+            st.pop('agent_pid', None)
+        cur = self.load()
+        if cur and cur.get('status') in core.LIVE and cur.get('agent_pid') != pid:
+            if pid:
+                cur['agent_pid'] = pid
+            else:
+                cur.pop('agent_pid', None)
+            core.save(cur, self.s)
+
+    def _wait(self, st, p, ad, logf, guard):
+        timeout = _num('NIGHTLANE_HEADLESS_TIMEOUT', DEFAULT_TIMEOUT)
         t0 = time.time()
         while True:
             try:
@@ -955,6 +978,8 @@ def start(a, out=None):
     if getattr(a, 'max_tokens', None) or getattr(a, 'max_cost', None) or 'max_tokens' not in st and 'max_cost_usd' not in st:
         core.set_caps(st, a)  # flags win; a continued lane keeps its caps unless new flags are given
     core.note_base(st)  # where the goal's Base: branch stood when this lane started (kept when continuing)
+    from nightlane import launcher
+    launcher.record(st)  # the tab that ran `nightlane run` hears how this lane ends
     st['runner_pid'] = os.getpid()
     st['heartbeat'] = int(time.time())
     touch(s)

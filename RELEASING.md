@@ -20,8 +20,18 @@ the maintainer makes, not a step a script or an agent takes.
   The one exception is the major tag (`v3`), which the GitHub Action's docs tell users to pin (`uses: …@v3`): it
   always points at the newest `v3.Y.Z` release. No other moving tags, no tags for internal milestones.
 - **Release candidates go to TestPyPI**, not PyPI.
-- **Only the maintainer uploads, tags and pushes a release.** Agents and nightlane lanes never run `twine upload`,
-  `git tag`, or `git push` for a release; they may prepare the release commit and the checklist output.
+- **Releases go through `scripts/release.sh`, and only through it.** The maintainer, or the maintainer's own agent
+  session with the maintainer's standing approval, runs it for a patch or minor release once fixes have collected and
+  `nightlane selfcheck` is clean. A major release is the maintainer's decision each time. nightlane lanes never
+  release, and nobody runs `twine upload`, `git tag` or `git push` for a release by hand.
+
+## The script
+
+`scripts/release.sh X.Y.Z` does the checklist below in order and stops at the first failure: `prepare` (candidate
+worktree from `origin/main` plus the integration branch's committed public files, version, CHANGELOG cut, private-word
+check, `release_check.sh`, full suite, the `.dev0` follow-up), then `publish` (PyPI upload first; only then the tag,
+`main`, the major tag, the GitHub release, and the integration branch synced). `scripts/release.sh prepare X.Y.Z`
+alone sends nothing anywhere. The comment at the top of the script has the details.
 
 ## Checklist
 

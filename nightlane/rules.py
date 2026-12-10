@@ -439,15 +439,40 @@ def check_tests(repo, sha, rows=None):
                             f'a test, or say why in the commit message with `no-test: <reason>`')
 
 
-def check_kept_tests(repo, sha, rows=None, parent=None):
-    """(ok, 'kept-tests', detail): no test removed, skipped or left with fewer asserts by the commit."""
+def check_kept_tests(repo, sha, rows=None, parent=None, base=None, tip=None):
+    """(ok, 'kept-tests', detail): no test removed, skipped or left with fewer asserts by the commit.
+
+    Without `base` the commit is compared with its parent. With `base` (the lane's start commit) the test files the
+    commit touches are compared as they were at the base with the same files at `sha`: a base test counts as removed
+    only if neither `sha` nor the lane's `tip` has it, so a test renamed in one commit and named back in a later one
+    is not a removed test. Copies of a name are counted, so dropping one of two same-named tests counts. A test the
+    lane itself added and this commit drops still counts, unless the commit puts as many base tests back (the second
+    half of a rename and back). Skip markers and asserts are counted in the touched test files before and after the
+    commit, as without `base` (a rename changes neither)."""
     parent = parent or parent_of(repo, sha)
     rows = changes(repo, sha, parent) if rows is None else rows
-    olds = [_show(repo, parent, o) for st, o, n in rows if o and is_test_file(o)]
-    news = [_show(repo, sha, n) for st, o, n in rows if n and is_test_file(n)]
-    if not olds:
-        return True, 'kept-tests', 'no existing test changed' if not news else 'only new tests'
-    gone = sorted((_names(''.join(olds)) - _names(''.join(news))).keys())
+    if base:
+        paths = sorted({p for st, o, n in rows for p in (o, n) if p and is_test_file(p)})
+        news = [_show(repo, sha, p) for p in paths]
+        at_base, at_sha = _names(''.join(_show(repo, base, p) for p in paths)), _names(''.join(news))
+        at_tip = _names(''.join(_show(repo, tip, p) for p in paths)) if tip and tip != sha else Counter()
+        olds = [t for t in (_show(repo, parent, p) for p in paths) if t]
+        at_parent = _names(''.join(olds))
+        # copies are counted, not names: two TestCase classes may share a name like test_empty
+        kept = at_sha | at_tip
+        base_gone = at_base - kept
+        lane_gone = at_parent - (at_base | kept)
+        back = (at_sha & at_base) - at_parent
+        gone = list((base_gone + (lane_gone if sum(lane_gone.values()) > sum(back.values()) else Counter())).keys())
+        if not olds and not gone:
+            return True, 'kept-tests', 'no existing test changed' if not any(news) else 'only new tests'
+    else:
+        olds = [_show(repo, parent, o) for st, o, n in rows if o and is_test_file(o)]
+        news = [_show(repo, sha, n) for st, o, n in rows if n and is_test_file(n)]
+        if not olds:
+            return True, 'kept-tests', 'no existing test changed' if not news else 'only new tests'
+        gone = list((_names(''.join(olds)) - _names(''.join(news))).keys())
+    gone = sorted(gone)
     if gone:
         word = 'test' if len(gone) == 1 else 'tests'
         return False, 'kept-tests', f'commit {sha[:7]} removes {len(gone)} {word}: {_files_text(gone)}'
@@ -460,6 +485,16 @@ def check_kept_tests(repo, sha, rows=None, parent=None):
         return False, 'kept-tests', (f'commit {sha[:7]} leaves the changed tests with fewer asserts '
                                      f'({asserts[0]} before, {asserts[1]} after)')
     return True, 'kept-tests', 'no test removed, skipped or weakened'
+
+
+def lane_tip(repo, sha, base=None):
+    """The checkout's HEAD when it is the lane the commit `sha` (and the lane start `base`) belong to, else None."""
+    head = verify._git(repo, 'rev-parse', '--verify', '-q', 'HEAD')
+    if not head or not verify._is_ancestor(repo, sha, head):
+        return None
+    if base and not verify._is_ancestor(repo, base, head):
+        return None
+    return head
 
 
 def added_lines(repo, sha, parent=None):
@@ -677,11 +712,13 @@ def check_lint(repo, where, sha, rows=None, parent=None, timeout=VERIFY_TIMEOUT)
     return True, 'lint', '; '.join(parts)
 
 
-def check_practice(repo, where, sha, timeout=VERIFY_TIMEOUT):
-    """[(ok, rule, detail)] of every U2 check for the commit `sha`; `where` is a checkout at it."""
+def check_practice(repo, where, sha, timeout=VERIFY_TIMEOUT, base=None):
+    """[(ok, rule, detail)] of every U2 check for the commit `sha`; `where` is a checkout at it. With `base` (the
+    lane's start commit) kept-tests judges the lane's tests against it, up to the lane's tip."""
     parent = parent_of(repo, sha)
     rows = changes(repo, sha, parent)
-    return [check_tests(repo, sha, rows), check_kept_tests(repo, sha, rows, parent),
+    tip = lane_tip(repo, sha, base) if base else None
+    return [check_tests(repo, sha, rows), check_kept_tests(repo, sha, rows, parent, base, tip),
             check_lint(repo, where, sha, rows, parent, timeout), check_secrets(repo, sha, parent),
             check_deps(repo, sha, rows)]
 
@@ -721,7 +758,7 @@ def check_tick(repo, goal, unit, since=None, base=None, cwd_rel='.', timeout=VER
         else:
             vcheck = check_verify(co.path, unit, sha, timeout, at, sub)
         judge = check_judge(at, unit, sha, goal_rel, since, va, cwd_rel)
-        out = [first, judge] + check_practice(at, co.path, sha, timeout) + [vcheck]
+        out = [first, judge] + check_practice(at, co.path, sha, timeout, since) + [vcheck]
         out.append(gate_verify_all(goal, co.path, where, va, sha, base, all_timeout, log_path, since, sub, cwd_rel,
                                    goal_rel))
     return out

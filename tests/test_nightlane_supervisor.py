@@ -107,6 +107,38 @@ class Supervisor(unittest.TestCase):
         self.sup('tick')
         self.assertIn('RESUME by command', self.lane_log())
 
+    def test_an_end_held_past_the_cap_by_a_background_task_is_resumed_without_the_long_silence(self):
+        self.start(); self.env['NIGHTLANE_SUP_STALL_GRACE'] = '0'
+        started = time.time() - 1500
+        self.patch(cycle_started=started, deferred_end='CONTINUE', deferred_cycle_started=started,
+                   deferred_since=time.time() - 1300, heartbeat=0)
+        self.sup('tick')
+        self.assertIn('RESUME by command', self.lane_log())
+
+    def test_a_deferral_from_an_older_nightlane_without_its_start_time_is_still_capped(self):
+        self.start(); self.env['NIGHTLANE_SUP_STALL_GRACE'] = '0'
+        started = time.time() - 1500
+        self.patch(cycle_started=started, deferred_end='CONTINUE', deferred_cycle_started=started,
+                   heartbeat=time.time() - 1300)
+        self.sup('tick')
+        self.assertIn('RESUME by command', self.lane_log())
+
+    def test_a_fresh_deferral_from_an_older_nightlane_still_waits(self):
+        self.start(); self.env['NIGHTLANE_SUP_STALL_GRACE'] = '0'
+        started = time.time() - 1500
+        self.patch(cycle_started=started, deferred_end='CONTINUE', deferred_cycle_started=started,
+                   heartbeat=time.time() - 60)
+        self.sup('tick')
+        self.assertNotIn('RESUME', self.lane_log())
+
+    def test_a_fresh_background_deferral_still_waits(self):
+        self.start()
+        started = time.time() - 1500
+        self.patch(cycle_started=started, deferred_end='CONTINUE', deferred_cycle_started=started,
+                   deferred_since=time.time() - 60, heartbeat=0)
+        self.sup('tick')
+        self.assertNotIn('RESUME', self.lane_log())
+
     def test_resume_gives_up_after_five_tries_and_wakes_the_manager_once(self):
         self.start(); self.sup('manager', 'MGR', self.goal)
         for _ in range(8):
