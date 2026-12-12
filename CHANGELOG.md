@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.4.2 — 2026-12-12
 
 - **A split of a split is a unit id: `U2c1`, `U4b3`, `U9c4`.** Ids matched only `U<n>` with one letter, so such units had no id. Their `after:` and `BLOCKED(dep:)` links did not hold, and an end reason read `needs you: None: blocked by nightlane's checks …`. They are ids now everywhere (goal, ticks, `accept`, report, land), and a unit without any id is named by its title, never `None`.

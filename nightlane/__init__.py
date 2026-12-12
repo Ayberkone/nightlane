@@ -3,7 +3,7 @@
 The modules stay importable as plain files too (the hook commands run `python3 …/core.py`), so the package has no
 import-time side effects here.
 """
-__version__ = '3.4.2'
+__version__ = '3.4.3.dev0'
 
 import sys as _sys
 
