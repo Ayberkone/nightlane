@@ -49,6 +49,7 @@ PROGRESS_LINE = 'Decided: <choice> (why; to undo: <how>), one line each, only wh
 # "needs you: <question>" as its end reason, instead of idling (or spinning) until the deadline.
 QUESTION_MAX = 200
 NEEDS_YOU = 'needs you: '
+PARKED = 'parked: waiting on '  # only units that wait on a date or an outside event (BLOCKED(wait)) are left
 
 
 def _questions(g):
@@ -70,6 +71,12 @@ def waiting_end(goal):
         return None
     qs = _questions(g) + [f"{r['id']}: blocked by nightlane's checks, rejected twice: " + (r['rejections'] or ['see the goal file'])[-1]
                           for r in g.get('rules_blocked') or []]  # a unit blocked by the tick checks
+    if not qs and g.get('waits'):  # nothing for the owner: the lane is parked until a date or an event
+        w = g['waits']
+        first = f"{w[0]['id']}: {w[0]['until']}" if w[0].get('id') else w[0]['until']
+        more = f' (+{len(w) - 1} more)' if len(w) > 1 else ''
+        room = QUESTION_MAX - len(more)
+        return PARKED + (first if len(first) <= room else first[:room - 1].rstrip() + '…') + more
     if not qs:
         return NEEDS_YOU + 'every open unit waits on a unit that is not in the goal'
     more = f' (+{len(qs) - 1} more)' if len(qs) > 1 else ''

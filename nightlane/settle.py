@@ -71,7 +71,7 @@ def _write(goal, lines):
 
 
 def is_uid(key):
-    return bool(re.fullmatch(r'U\d+[a-z]?', key or ''))
+    return bool(re.fullmatch(r'U\d+(?:[a-z]\d*)*', key or ''))
 
 
 def _find_item(lines, text):

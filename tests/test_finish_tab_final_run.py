@@ -1,7 +1,7 @@
 """A tab lane gets the final full Verify-all before DONE, like a headless lane. When the lane's last full
 run is older than its last commit (rules.needs_final), the DONE cycle takes the detached `rules-end` path (never the
 Stop hook itself: it takes minutes), which runs rules.final_gate, logs a `rules` event `final passed|failed — …`, shows
-`checking cycle N (all tests)` while it runs, and turns a failure into another cycle."""
+`final check: the whole test suite at <sha>` while it runs, and turns a failure into another cycle."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import json, os, shutil, subprocess, sys, tempfile, time, unittest  # noqa: E401
@@ -169,7 +169,7 @@ class FinalRun(unittest.TestCase):
         with mock.patch.object(rules, 'final_gate', side_effect=gate), \
                 mock.patch.object(core, 'finish') as fin2, mock.patch.object(core, 'spawn_next_cycle') as spawn2:
             self.assertEqual(core.cli(['rules-end', self.s]), 0)
-        self.assertTrue(seen[0].startswith('checking cycle 3 (all tests) since'), seen)
+        self.assertTrue(seen[0].startswith('final check: the whole test suite at '), seen)
         fin2.assert_called_once()
         spawn2.assert_not_called()
         self.assertEqual(self.rules_events(), ['final passed — ' + PASS[2]])

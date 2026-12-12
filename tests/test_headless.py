@@ -163,6 +163,7 @@ class FullRun(Base):
         self.assertIn('finish', kinds)
 
     def test_missing_progress_entry_gets_one_follow_up_in_the_same_session(self):
+        write(self.goal, '# goal\n- [ ] U1 a\n')  # one unit: its DONE is a real one
         self.steps({'commit': True, 'tick': True}, dict(next='U2', result='entry written\nNIGHTLANE: DONE'), {})
         rc, out, st = self.run_lane()
         self.assertEqual(rc, 0, out)
@@ -191,6 +192,7 @@ class FullRun(Base):
 
 class Failures(Base):
     def test_usage_limit_waits_for_the_reset_then_reruns_the_same_cycle(self):
+        write(self.goal, '# goal\n- [ ] U1 a\n')  # one unit: its DONE is a real one
         reset = int(time.time()) + 2
         self.steps({'is_error': True, 'result': f'Claude AI usage limit reached|{reset}'},
                    dict(WORK, next='U2', result='NIGHTLANE: DONE'), {})
@@ -220,6 +222,7 @@ class Failures(Base):
         self.assertEqual(st['status'], 'blocked')
 
     def test_crashes_retry_then_stall_and_the_same_command_continues(self):
+        write(self.goal, '# goal\n- [ ] U1 a\n')  # one unit: its DONE is a real one
         self.steps({'raw': 'boom', 'exit': 1}, {'raw': 'boom', 'exit': 1}, {'raw': '', 'exit': 1},
                    dict(WORK, next='U2', result='NIGHTLANE: DONE'), {})
         rc, out, st = self.run_lane()

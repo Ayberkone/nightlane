@@ -48,6 +48,8 @@ from nightlane import backends  # noqa: E402  (terminal backends)
 from nightlane.backends.tmux import PROMPT_RE, screen_draft  # noqa: E402  (is the prompt empty)
 from nightlane import handoff  # noqa: E402  (the finished lane's hand-off for the manager)
 from nightlane import proctree  # noqa: E402  (busy commands in a lane's session)
+from nightlane import turnlog  # noqa: E402  (what the lane's transcript says when its screen looks idle)
+from nightlane import netcheck  # noqa: E402  (which link is down while a lane cannot reach the API)
 from nightlane import config  # noqa: E402  (close_finished_tabs)
 from nightlane import __version__ as VERSION  # noqa: E402  (the package version, not a hand-kept tag)
 
@@ -800,6 +802,52 @@ def long_turn_secs():
     return max(1.0, _num('NIGHTLANE_LONG_TURN_MIN', 30)) * 60
 
 
+def api_down_secs():
+    """A retry streak this long (NIGHTLANE_API_DOWN_MIN, config `api_down_min`, minutes, default 5) is alerted as
+    the API being unreachable — well before the long-reply limit: unanswered requests are not a slow reply."""
+    return max(1.0, _num('NIGHTLANE_API_DOWN_MIN', 5)) * 60
+
+
+def api_watch(all_lanes, mem, at):
+    """One alert for every live lane whose reply sits in the API retry loop past api_down_secs, naming them and
+    the link that is down (netcheck.probe on the lane's own path), and one note when the API answers again.
+    11 Dec: a lane lost 34 min behind a dead proxy upstream and DNS; the alert came only at the 30-min limit and
+    could not say which link was down."""
+    stuck = []
+    for s, st in all_lanes:
+        if st.get('status') not in ap.LIVE:
+            continue
+        tl = turnlog.read(st, at)
+        if tl and tl.get('retrying_since'):
+            stuck.append((s, st, tl))
+    api = mem.get('~api') if isinstance(mem.get('~api'), dict) else {}
+    if not stuck:
+        if api.get('alerted'):
+            mins = max(1, int((at - api.get('since', at)) // 60))
+            names = ', '.join(api.get('lanes') or []) or '?'
+            slog(f'API back: {names} after {mins} min of retries')
+            ap.notify(t('sup.prefix', text=t('sup.api_back', lanes=names, min=mins)))
+        mem.pop('~api', None)
+        return None
+    since = min(tl['retrying_since'] for _, _, tl in stuck)
+    names = [os.path.basename(st.get('goal') or s) for s, st, _ in stuck]
+    api.update(since=min(since, api.get('since', since)), lanes=sorted(set(names) | set(api.get('lanes') or [])))
+    mem['~api'] = api
+    if api.get('alerted') or at - api['since'] < api_down_secs():
+        return None
+    s0, st0, _ = stuck[0]
+    kind, detail = netcheck.probe(st0.get('net') or netcheck.path_from_env())
+    mins = int((at - api['since']) // 60)
+    lanes_txt = ', '.join(names)
+
+    def text(lang=None):
+        return t('sup.api_down', lang, lanes=lanes_txt, min=mins, why=t(f'net.{kind}', lang, detail=detail))
+    api['alerted'], api['probe'] = True, kind
+    slog(f'API DOWN for {lanes_txt}: retrying {mins} min — probe {kind}: {detail}')
+    alert(mem.setdefault(s0, {}), f"api:{int(api['since'])}", text(), text('en'), st=st0)
+    return kind
+
+
 LONG_TURN_PRIME = 300  # the process table is first read this long before the limit
 
 
@@ -866,6 +914,12 @@ def long_turn(s, st, m, at):
             busy_command(s, st, m, at)  # a first CPU read, so the limit compares two
         return None
     kind = bk(s).turn_state(s)
+    if not kind:
+        tl = turnlog.read(st, at)
+        if tl and tl['retrying_since']:  # Claude Code's API retry loop shows no working footer
+            kind = 'retrying'
+            if mark:
+                mark['retries'] = tl['retries']
     if kind is None:
         return mark
     if not kind:
@@ -878,6 +932,8 @@ def long_turn(s, st, m, at):
         kind = 'tests'  # a command in the reply is still using CPU — not a stuck reply
     if not mark:
         mark = m['long_turn'] = {'cycle': key, 'since': since, 'kind': kind}
+        if kind == 'retrying':
+            mark['retries'] = (turnlog.read(st, at) or {}).get('retries', 0)
         slog(f"LONG TURN {os.path.basename(st['goal'])} in {s}: cycle {key} has been inside one reply for "
              f"{int((at - since) // 60)} min ({kind}{' ' + cmd if cmd else ''}) — not typed into")
     mark['kind'] = kind
@@ -900,12 +956,16 @@ def tell_long_turn(s, st, m, mark, at):
     told = mark.get('told')
     if isinstance(told, (int, float)) and at - told < LONG_TURN_REPEAT:
         return
+    if mark.get('kind') == 'retrying':  # api_watch already said it, sooner, with the link that is down
+        return
     mark['told'] = at
     name, mins = os.path.basename(st['goal']), int((at - mark['since']) // 60)
 
     def screen(lang_=None):
         if mark.get('kind') == 'tests' and mark.get('cmd'):  # past the hard cap
             return t('sup.long_turn_cmd', lang_, cmd=mark['cmd'], cap=int(long_turn_cap_secs() // 60))
+        if mark.get('kind') == 'retrying':
+            return t('sup.long_turn_retry', lang_, n=mark.get('retries') or '?')
         return t('sup.long_turn_bg' if mark.get('kind') == 'background' else 'sup.long_turn_busy', lang_)
     alert(m, f"long:{name}:{mark['cycle']}:{mark['since']}:{int(at)}",
           t('sup.long_turn', name=name, min=mins, screen=screen()),
@@ -1016,6 +1076,18 @@ def act(s, st, m, q, at, hold=None, woke=0):
             return
         if not state:
             return  # the session is working (long cycle / false stall) — never /clear over it
+        tl = turnlog.read(st, at)
+        if tl and (tl['queued'] or tl['retrying_since']):
+            # the screen looks idle but the reply is still open: typing would only queue behind it (11 Dec: five
+            # /clear + resume prompts piled up behind a reply stuck 8 h in the API retry loop)
+            why = (f"retrying the API ({tl['retries']} tries)" if tl['retrying_since']
+                   else f"{tl['queued']} typed input(s) still queued")
+            said = f"{key}:{'retrying' if tl['retrying_since'] else 'queued'}"
+            if m.get('not_typed') != said:
+                m['not_typed'] = said
+                slog(f'NOT RESUMED {name} cycle {key}: the screen looks idle but its transcript shows the reply open '
+                     f'({why}) — not typed into')
+            return
         if n >= MAX_RESUMES:
             alert(m, f'resume:{name}:{key}', t('sup.resume_failed', name=name, cycle=key, n=MAX_RESUMES),
                   f'{name} cycle {key} did not resume after {MAX_RESUMES} tries (draft or dialog in tab {s}?).', st=st)
@@ -1428,6 +1500,10 @@ def tick(at=None):
         failed_starts(mem, at)
     except Exception as e:
         report_error('start check', repr(e), at)
+    try:
+        api_watch(all_lanes, mem, at)
+    except Exception as e:
+        report_error('api check', repr(e), at)
     try:
         deliver_wakes(mem, q, dict(all_lanes), save=save_mem)
     except Exception as e:
@@ -2046,11 +2122,16 @@ def started_code(at=None):
     return _STARTED
 
 
-def old_code():
+def old_code(pid=None):
     """The warning line when the running supervisor's heartbeat names other code than is on disk now, else
-    None (no heartbeat, or one from before U1, says nothing)."""
+    None (no heartbeat, or one from before U1, says nothing). A heartbeat written by another process than the one
+    holding the supervisor lock (`pid`, else running_pid()) says nothing about the running code: on 11 Dec a fresh
+    supervisor had not beaten yet, its predecessor's heartbeat read "older code", and the next `ensure` killed it."""
     hb = jload(HEARTBEAT, {})
     if not isinstance(hb, dict) or not hb.get('code'):
+        return None
+    holder = running_pid() if pid is None else pid
+    if holder and holder > 0 and hb.get('pid') and hb.get('pid') != holder:
         return None
     # Compare with the files of the copy the supervisor runs from (heartbeat `pkg`), not the caller's copy
     pkg = hb.get('pkg') if isinstance(hb.get('pkg'), str) and os.path.isdir(hb['pkg']) else None
@@ -2130,6 +2211,19 @@ def _inherited_lock():
         return None
     os.set_inheritable(fd, False)
     return os.fdopen(fd, 'a+')
+
+
+def claim_heartbeat(code):
+    """At start, before the first (minutes-long) tick: the heartbeat names this process and its code at once, so
+    `doctor`/`status` never read the predecessor's as ours. The lanes and backends of the last beat are kept."""
+    hb = jload(HEARTBEAT, {})
+    hb = hb if isinstance(hb, dict) else {}
+    hb.update(ts=int(time.time()), pid=os.getpid(), version=VERSION, code=code['code'], started=code['at'],
+              pkg=PKG_DIR)
+    try:
+        jsave(HEARTBEAT, hb)
+    except OSError as e:
+        report_error('heartbeat', repr(e))
 
 
 def write_heartbeat(at, all_lanes, reach=None):
@@ -2490,6 +2584,7 @@ def _loop(f):
     f.flush()
     code = started_code()
     slog(f"supervisor up (pid {os.getpid()}, nightlane {VERSION}, code {code['code']})")
+    claim_heartbeat(code)
     idle_since = None
     seen = {}
     while True:
@@ -2663,7 +2758,7 @@ def ensure():
         return 0
     pid = running_pid()
     replaced = False
-    if pid and pid > 0 and old_code() and may_replace():
+    if pid and pid > 0 and old_code(pid) and may_replace():
         stop_old(pid)
         pid, replaced = running_pid(), True
     if pid:

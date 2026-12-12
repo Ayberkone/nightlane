@@ -77,6 +77,56 @@ class HandoffBlock(unittest.TestCase):
         handoff.write('LANE', self.st, state_dir=self.state)
         self.assertIn('… and 3 more (git log nightlane/demo)', self.text())
 
+    def review_left_open(self):
+        """Review round 2 left two must-fix findings open (the lane ends after MAX_ROUNDS) on an all-ticked goal."""
+        self.all_ticked()
+        must = [{'kind': 'must-fix', 'where': 'app/core.py:12', 'what': 'final_marker lets DONE through',
+                 'why': 'a known regression lands'},
+                {'kind': 'must-fix', 'where': '', 'what': 'no  test\n for the skip', 'why': 'w'}]
+        self.st['review'] = {'rounds': [{'round': 1}, {'round': 2, 'must_fix': must}], 'done': True, 'open': must,
+                             'nits': []}
+
+    def all_ticked(self):
+        git(self.repo, 'commit', '-q', '--allow-empty', '-m', 'feat: U3 third')
+        sha = git(self.repo, 'rev-parse', '--short=7', 'HEAD')
+        _w(self.goal, _r(self.goal).replace('- [ ] U3 third\n  - BLOCKED(owner): which colour should the button be? '
+                                            '— since 2026-11-30\n', f'- [x] U3 third done: {sha}\n'))
+
+    def test_open_review_findings_are_listed_in_the_handoff(self):
+        self.review_left_open()
+        handoff.write('LANE', self.st, state_dir=self.state)
+        text = self.text()
+        self.assertIn('- Open review findings:\n  - app/core.py:12 — final_marker lets DONE through\n'
+                      '  - - — no test for the skip\n', text)
+        self.assertLess(text.index('- Open review findings:'), text.index('- Next:'))
+
+    def test_no_open_findings_no_line(self):
+        self.st['review'] = {'rounds': [{'round': 1}], 'done': True, 'open': [], 'nits': []}
+        handoff.write('LANE', self.st, state_dir=self.state)
+        self.assertNotIn('Open review findings', self.text())
+
+    def test_the_morning_report_says_the_lane_has_open_findings(self):
+        from nightlane import report
+        old = core.STATE_DIR
+        core.STATE_DIR = self.state
+        try:
+            self.all_ticked()
+            r = report.lane_report('LANE', self.st)
+            self.assertEqual(r['outcome'], 'r_ready')  # without the findings: ready to merge
+            self.assertFalse(report.needs_you(r))
+            self.review_left_open()
+            r = report.lane_report('LANE', self.st)
+        finally:
+            core.STATE_DIR = old
+        self.assertEqual(r['outcome'], 'r_needs_review')
+        self.assertTrue(report.needs_you(r))
+        text = report.render([r], lang='en', width=200)
+        self.assertIn('needs you: 2 review must-fix left open (app/core.py:12 — final_marker lets DONE through)', text)
+        self.assertIn('⚠ Open review findings (2):', text)
+        self.assertIn('app/core.py:12 — final_marker lets DONE through', text)
+        self.assertNotIn('Land it', text)
+        self.assertIn('needs you', report.render([r], lang='en', width=200).split('\n')[0])
+
     def test_summary_prompt_names_the_handoff_file_and_gives_the_owner_no_to_dos(self):
         old = core.STATE_DIR
         core.STATE_DIR = self.state
@@ -92,7 +142,10 @@ class HandoffBlock(unittest.TestCase):
 
 class HandoffFromTheSupervisor(unittest.TestCase):
     """The real hook + supervisor: the finish writes the block once; ticks never add a second one."""
-    setUp = base.Supervisor.setUp
+    def setUp(self):
+        base.Supervisor.setUp(self)
+        _w(self.goal, '- [x] a\n- [x] b\n')  # the lane's DONE is real: a DONE with units open is refused
+
     for _n in ('mkgoal', 'screen', 'sup', 'ap', 'st', 'patch', 'calls', 'lane_log', 'suplog', 'mem', 'start', 'finish'):
         locals()[_n] = getattr(base.Supervisor, _n)
     del _n
@@ -125,7 +178,10 @@ class HandoffFromTheSupervisor(unittest.TestCase):
 
 class HandoffFromAHeadlessLane(unittest.TestCase):
     """The tick skipped headless lanes after the watchdog, so a finished one never woke the manager."""
-    setUp = base.Supervisor.setUp
+    def setUp(self):
+        base.Supervisor.setUp(self)
+        _w(self.goal, '- [x] a\n- [x] b\n')  # the lane's DONE is real: a DONE with units open is refused
+
     for _n in ('mkgoal', 'screen', 'sup', 'ap', 'st', 'patch', 'calls', 'lane_log', 'suplog', 'mem', 'start', 'finish'):
         locals()[_n] = getattr(base.Supervisor, _n)
     del _n

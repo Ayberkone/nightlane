@@ -103,6 +103,7 @@ class GeminiLane(Base):
         self.assertNotIn('--approval-mode', self.calls()[0]['argv'])  # none given → gemini's own settings decide
 
     def test_gemini_quota_error_on_stderr_waits_then_reruns_the_same_cycle(self):
+        write(self.goal, '# goal\n- [ ] U1 a\n')  # one unit: its DONE is a real one
         self.steps({'fail': 'You have exhausted your capacity on this model. Your quota will reset after 1s.',
                     'type': 'TerminalQuotaError', 'code': 429},
                    dict(WORK, next='U2', result='NIGHTLANE: DONE'), {})

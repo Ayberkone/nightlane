@@ -42,6 +42,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from collections import Counter
 
 from nightlane import baseline as _baseline
@@ -270,6 +271,9 @@ def _gate_log(log_path, cmd, sha, runs):
         return False
 
 
+SKIP_BASELINE_RUNNING = 'skipped: no baseline to compare with (the baseline is still running)'
+
+
 def check_verify_all(where, cmd, sha, base, timeout=None, log_path=None):
     """(ok, 'verify-all', detail): Verify-all run in `where` (a checkout at `sha`) against the baseline `base`
     (the lane's baseline result). No new failing test id is ok; a red run without readable ids is ok only when the baseline
@@ -285,6 +289,8 @@ def check_verify_all(where, cmd, sha, base, timeout=None, log_path=None):
 def _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote):
     if not cmd:
         return True, 'verify-all', 'the goal has no Verify-all'
+    if isinstance(base, dict) and base.get('status') == 'running':
+        return True, 'verify-all', SKIP_BASELINE_RUNNING
     if not isinstance(base, dict) or base.get('status') != 'done':
         return True, 'verify-all', 'skipped: no baseline to compare with'
     timeout = timeout or _baseline.timeout_secs()
@@ -825,6 +831,15 @@ def gate_verify_all(goal, root, where, cmd, sha, base, timeout=None, log_path=No
     the plain check_verify_all: the whole suite. The detail says which ran: `Verify-all (picked 12 modules) …` or
     `Verify-all (full) …`. A pass moves the record on (`last_ok`; a full pass also `last_full`)."""
     path = checks_path(log_path)
+    if path and cmd and isinstance(base, dict) and base.get('status') == 'running':
+        # Nothing ran: keep a record of the skip, so the DONE cycle still owes the whole suite (needs_final). A
+        # nested repo's sha is not in the root's history: it is kept per nested repo, run there at the end.
+        record = read_checks(path)
+        if sub:
+            record.setdefault('skip_subs', {})[sub] = sha
+        else:
+            record['last_skip'] = sha
+        _write_checks(path, record)
     if not path or not cmd or not isinstance(base, dict) or base.get('status') != 'done':
         return check_verify_all(where, cmd, sha, base, timeout, log_path)
     record = read_checks(path)
@@ -843,6 +858,7 @@ def gate_verify_all(goal, root, where, cmd, sha, base, timeout=None, log_path=No
         record.update(last_ok=sha, last_kind=p.kind, last_reason=p.reason, last_cmd=p.cmd)
         if p.kind == 'full':
             record.update(last_full=sha, since_full=0)
+            _settle_sub(record, sub)
         else:
             record['since_full'] = int(record.get('since_full') or 0) + 1
         _write_checks(path, record)
@@ -869,22 +885,46 @@ def doing_label(kind):
     return 'all tests' if kind == 'full' else 'picked tests'
 
 
-def needs_final(repo, log_path, head=None):
-    """The sha a DONE lane must still run the whole Verify-all at before it finishes, or None. Only for a lane
-    whose gate kept a record (it picked at least once, or counted its full runs): when its last full pass is
-    older than the lane's last commit. A record from a nested repo (its shas are not in `repo`) needs nothing here:
-    every check there is full."""
-    path = checks_path(log_path)
-    record = read_checks(path) if path else {}
+def _settle_sub(record, sub):
+    """A full pass in nested repo `sub` settles its skipped checks."""
+    subs = record.get('skip_subs') or {}
+    if sub and sub in subs:
+        subs.pop(sub)
+        if not subs:
+            record.pop('skip_subs', None)
+
+
+def _is_commit(repo, sha):
+    return bool(sha and repo and _git_out(repo, 'rev-parse', '--verify', '-q', f'{sha}^{{commit}}'))
+
+
+def final_target(repo, record, head=None):
+    """(sha, sub) — where a DONE lane must still run the whole Verify-all, or None. The root repo (sub None) when
+    the gate's record has a root commit and its last full pass is older than the root's last commit (`head` when
+    it is a root commit). Else the last commit of a nested repo where a tick check was skipped while the baseline
+    still ran (`skip_subs`; other nested checks are always full, so they need nothing here)."""
     if not record or not repo:
         return None
-    head = head or _git_out(repo, 'rev-parse', 'HEAD')
-    if not head or record.get('last_full') == head:
-        return None
-    seen = record.get('last_ok') or record.get('last_full')
-    if seen and not _git_out(repo, 'rev-parse', '--verify', '-q', f'{seen}^{{commit}}'):
-        return None
-    return head
+    root_head = head if _is_commit(repo, head) else _git_out(repo, 'rev-parse', 'HEAD')
+    seen = [record.get(k) for k in ('last_skip', 'last_ok', 'last_full') if record.get(k)]
+    if root_head and record.get('last_full') != root_head and any(_is_commit(repo, s) for s in seen):
+        return root_head, None
+    for sub in sorted(record.get('skip_subs') or {}):
+        at = os.path.join(os.path.realpath(repo), sub)
+        sha = head if _is_commit(at, head) else _git_out(at, 'rev-parse', 'HEAD')
+        if sha:
+            return sha, sub
+    return None
+
+
+def needs_final(repo, log_path, head=None):
+    """The sha a DONE lane must still run the whole Verify-all at before it finishes, or None. Only for a lane
+    whose gate kept a record (it picked at least once, counted its full runs, or skipped a check while the
+    baseline still ran): when its last full pass is older than the lane's last commit, or a nested repo's skipped
+    check is still unproven (final_target)."""
+    path = checks_path(log_path)
+    t = final_target(repo, read_checks(path) if path else {}, head)
+    return t[0] if t else None
 
 
 def _git_out(repo, *args):
@@ -899,27 +939,71 @@ def final_check(goal, repo, base, log_path, cwd_rel='.', timeout=None, head=None
     """A picked-only pass is never the final word. (ok, 'verify-all', `Verify-all (full, final) …`) for the
     whole Verify-all at the lane's last commit, run against the same baseline; None when no final run is needed
     (no record, the last full pass is at the last commit, no baseline, no Verify-all). A pass records
-    `last_full`."""
+    `last_full`. A nested repo with a skipped tick check is run too (final_target), after the root; the first
+    red run is the answer."""
     cmd = _baseline.verify_all(goal)
     if not cmd or not isinstance(base, dict) or base.get('status') != 'done':
         return None
-    sha = needs_final(repo, log_path, head)
-    if not sha:
-        return None
-    with Checkout(repo, sha) as co:
+    path = checks_path(log_path)
+    res = None
+    for _ in range((1 + len(read_checks(path).get('skip_subs') or {})) if path else 0):  # root, then nested repos
+        t = final_target(repo, read_checks(path), head)
+        if not t:
+            break
+        head = None
+        res = _final_run(repo, t[0], t[1], cmd, base, log_path, cwd_rel, timeout)
+        if not res[0]:
+            break
+    return res
+
+
+def _final_run(repo, sha, sub, cmd, base, log_path, cwd_rel, timeout):
+    """The whole Verify-all at `sha` (of nested repo `sub` when given, its checkout placed like check_tick's).
+    A pass is recorded: the root's `last_full`, or the nested repo's skipped checks settled."""
+    at = os.path.join(os.path.realpath(repo), sub) if sub else repo
+    with Checkout(at, sha, sub) as co:
         if not co.path:
             return False, 'verify-all', f'could not check out {sha[:7]}: {_one_line(co.error, 120)}'
-        where = os.path.join(co.path, cwd_rel) if cwd_rel and cwd_rel != '.' and not cwd_rel.startswith('..') \
-            else co.path
+        if sub:
+            _beside(repo, co.path, sub)
+            where = verify.sub_cwd(cmd, co.path, sub)
+        else:
+            where = os.path.join(co.path, cwd_rel) if cwd_rel and cwd_rel != '.' and not cwd_rel.startswith('..') \
+                else co.path
         ok, rule, detail = check_verify_all(where, cmd, sha, base, timeout or _baseline.timeout_secs(), log_path)
     res = ok, rule, _tag(detail, 'full, final' if ok else f'full, final at {sha[:7]}')  # the commit no tick named
     if ok:
         path = checks_path(log_path)
         record = read_checks(path)
-        record.update(last_ok=sha, last_full=sha, since_full=0, last_kind='full', last_reason='final run at DONE',
-                      last_cmd=cmd)
+        if sub:
+            _settle_sub(record, sub)
+        else:
+            record.update(last_ok=sha, last_full=sha, since_full=0, last_kind='full',
+                          last_reason='final run at DONE', last_cmd=cmd)
+            record.pop('last_skip', None)
         _write_checks(path, record)
     return res
+
+
+# The baseline never finished (timed out, crashed): the final run is judged as if nothing failed before the lane.
+NO_BASELINE = {'status': 'done', 'failed': [], 'exit': None, 'tail': []}
+BASELINE_POLL = 30
+
+
+def wait_baseline(st, lane, state_dir, deadline=None):
+    """The lane's baseline once it is no longer running: waits (time.sleep, BASELINE_POLL s) while the background
+    run is still going, at most until its own timeout (plus a minute) has passed. Copies a finished result into `st`
+    (the caller saves). Returns the baseline dict or None."""
+    b, _ = _baseline.read(st, lane, state_dir)
+    if not isinstance(b, dict) or b.get('status') != 'running':
+        return b
+    if deadline is None:
+        started = b.get('started') or time.time()
+        deadline = started + int(b.get('timeout') or _baseline.timeout_secs()) + 60
+    while b.get('status') == 'running' and time.time() < deadline:
+        time.sleep(max(1, min(BASELINE_POLL, deadline - time.time())))
+        b, _ = _baseline.read(st, lane, state_dir)
+    return b
 
 
 def final_row(goal, check):
@@ -935,10 +1019,16 @@ def final_row(goal, check):
 def final_gate(st, lane, state_dir, head=None, today=None):
     """The DONE lane's last check: (check, actions). `check` is None when no final run was needed; a failed
     run unticks the last ticked unit (`actions` as apply() returns them). Runs minutes: the caller beats."""
-    b, _ = _baseline.read(st, lane, state_dir)
     repo = st.get('repo')
     cwd_rel = os.path.relpath(st.get('cwd') or repo, repo) if repo else '.'
     log_path = os.path.join(state_dir, f'{lane}.gate.log')
+    b, _ = _baseline.read(st, lane, state_dir)
+    if (not isinstance(b, dict) or b.get('status') != 'done') and _baseline.verify_all(st['goal']) \
+            and needs_final(repo, log_path, head):
+        if isinstance(b, dict) and b.get('status') == 'running':
+            b = wait_baseline(st, lane, state_dir)  # every tick check was skipped: the final run is the only one
+        if not isinstance(b, dict) or b.get('status') != 'done':  # still running, timed out or errored: run it plain
+            b = NO_BASELINE
     check = final_check(st['goal'], repo, b, log_path, cwd_rel, head=head)
     if not check or check[0]:
         return check, []
@@ -1312,10 +1402,18 @@ def apply(goal, results, today):
     return list(reversed(actions))
 
 
+def _check_word(ok, rule, detail):
+    """`rule ok` / `rule failed`; a Verify-all check skipped because the baseline still ran says so: nothing ran, so
+    it must never read as `verify-all ok` in the lane log or `nightlane status`."""
+    if ok and rule == 'verify-all' and detail == SKIP_BASELINE_RUNNING:
+        return 'verify-all skipped (baseline still running)'
+    return f"{rule} {'ok' if ok else 'failed'}"
+
+
 def event_text(result, action=None):
     """One plain line for the lane's `rules` event: `U2 rejected — kept-tests: … | commit ok, tests ok, …`."""
     checks = result.get('checks') or []
-    summary = ', '.join(f"{rule} {'ok' if ok else 'failed'}" for ok, rule, _ in checks)
+    summary = ', '.join(_check_word(ok, rule, detail) for ok, rule, detail in checks)
     if result.get('ok'):
         return f"{result['unit']} passed — {summary}"
     rule, detail = first_failure(result) or ('checks', '')

@@ -296,7 +296,7 @@ def text_match(title, rows):
 _STOP = frozenset('a an the and or of to in on for with by from at as into under up is are be it its this that via '
                   'all so then when our my your their'.split())
 _WORD_RE = re.compile(r'[a-z0-9]+')
-_UID_TOKEN_RE = re.compile(r'^[ur]\d+[a-z]?$')
+_UID_TOKEN_RE = re.compile(r'^[ur]\d+(?:[a-z]\d*)*$')
 NEAR_MIN = 0.35        # word-overlap score from which a commit is shown as `maybe:`
 NEAR_GENERIC_W = 0.3   # weight of a verb every plan and every subject uses ("add", "create", …)
 

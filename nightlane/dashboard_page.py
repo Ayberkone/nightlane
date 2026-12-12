@@ -267,12 +267,16 @@ def now_card(model, l, at):
     words = LK('dash.v3.st.' + state)
     if state == 'stalled':
         words += f' · {LK("dash.v3.stalled_for")} {rel(l.get("last_activity") or at, at, "dur")}'
-    if l.get('long_turn'):
+    why = []
+    if l.get('doing'):  # the lane's own phase (tick checks, final full run), the line `nightlane status` prints
+        why.append(ESC(str(l['doing'])[:200]))
+    if l.get('long_turn'):  # kept beside `doing`: a headless lane always has one, and a stuck reply must still show
         from nightlane.dashboard_data import long_turn_words
         lt = l['long_turn']  # `running tests for N min` while its tests still use CPU
-        words += f' · <span class="why">{L(long_turn_words(lt, "tr"), long_turn_words(lt, "en"))}</span>'
-    elif state in ('needs-you', 'blocked', 'quarantined', 'limit') and l.get('reason'):
-        words += f' · <span class="why">{ESC(str(l["reason"])[:200])}</span>'
+        why.append(L(long_turn_words(lt, 'tr'), long_turn_words(lt, 'en')))
+    if not why and state in ('needs-you', 'blocked', 'quarantined', 'limit') and l.get('reason'):
+        why.append(ESC(str(l['reason'])[:200]))
+    words += ''.join(f' · <span class="why">{w}</span>' for w in why)
     watch = copy_cmd(l['bg_watch'], LK('dash.v3.bg_watch')) if l.get('bg_watch') else ''
     log = [str(x) for x in l.get('log_tail') or []]
     prog = (f'<span class="pr">{bar(p, t, len(l.get("claimed") or []))}<span class="pn">{p}/{t}</span></span>'

@@ -32,7 +32,14 @@ import uuid
 from nightlane import config, core, goalfile, worktree
 
 TEMP_PREFIX = 'nightlane-land/'
-UNIT_SUBJECT_RE = re.compile(r'^\w+(?:\([^)]*\))?!?:\s*(U\d+[a-z]?\b.*)$')
+UNIT_SUBJECT_RE = re.compile(r'^(\w+)(?:\([^)]*\))?!?:\s*([UR]\d+(?:[a-z]\d*)*\b.*)$')  # U<n> unit, R<n> review fix
+BOOKKEEPING_TYPES = {'progress', 'goal'}  # a lane's own notes about its goal file: not a change to the code
+
+
+def unit_subject(s):
+    """'feat: U2 x' -> 'U2 x'; None for a non-unit commit or a bookkeeping one ('progress: U1 ticked')."""
+    m = UNIT_SUBJECT_RE.match(s.strip())
+    return m.group(2).strip() if m and m.group(1).lower() not in BOOKKEEPING_TYPES else None
 FAIL_LINE_RE = re.compile(r'\b(FAIL|FAILED|ERROR|Error|Traceback|failed|AssertionError)\b')
 MSG_MAX = 200
 UNION_DEFAULT = 'CHANGELOG.md'
@@ -167,9 +174,9 @@ def merge_message(repo, base, branch):
     ok, out = _git(repo, 'log', '--reverse', '--format=%s', f'{base}..{branch}')
     units = []
     for s in (out.splitlines() if ok else []):
-        m = UNIT_SUBJECT_RE.match(s.strip())
-        if m:
-            units.append(m.group(1).strip())
+        u = unit_subject(s)
+        if u:
+            units.append(u)
     msg = f'Merge {branch}'
     if units:
         tail = ', '.join(units)
@@ -185,10 +192,10 @@ W_LABEL_RE = re.compile(r'^W\d+[a-z]?\b:?\s*')
 
 def clean_subject(s):
     """'feat: U2 W69b: precisedelta handles inf' -> 'Precisedelta handles inf'; None for a non-unit commit."""
-    m = UNIT_SUBJECT_RE.match(s.strip())
-    if not m:
+    u = unit_subject(s)
+    if not u:
         return None
-    t = W_LABEL_RE.sub('', re.sub(r'^U\d+[a-z]?\b:?\s*', '', m.group(1))).strip()
+    t = W_LABEL_RE.sub('', re.sub(r'^[UR]\d+(?:[a-z]\d*)*\b:?\s*', '', u)).strip()
     return (t[:1].upper() + t[1:]) if t else None
 
 

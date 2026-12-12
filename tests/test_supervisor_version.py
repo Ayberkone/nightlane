@@ -79,6 +79,9 @@ class Base(unittest.TestCase):
     def beat(self, fp_at_start, fp_now):
         with mock.patch.object(supervisor, 'code_fingerprint', return_value=fp_at_start):
             supervisor.write_heartbeat(self.now - 30, [])
+        hb = supervisor.jload(supervisor.HEARTBEAT, {})
+        hb['pid'] = 4242  # the supervisor these tests say holds the lock wrote it
+        supervisor.jsave(supervisor.HEARTBEAT, hb)
         return mock.patch.object(supervisor, 'code_fingerprint', return_value=fp_now)
 
 

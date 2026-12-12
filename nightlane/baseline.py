@@ -9,6 +9,9 @@ someone reads it (`read`):
     {"status": "done" | "timeout" | "error", "exit": 1, "duration": 312.4, "failed": ["tests.test_a.T.test_x"],
      "tail": [...last 20 lines, only when no test id could be read...], "sha": "...", "cmd": "..."}
 
+`duration` is monotonic (it stops while the Mac sleeps); `slept` (seconds) is added when the wall clock ran more than
+2 min past it, i.e. the machine slept during the run.
+
 Failing test ids are read from unittest (`FAIL: test_x (mod.Class)` / `ERROR: …`) and pytest (`FAILED path::test`,
 `ERROR path::test`) output. Settings: `baseline = off` (NIGHTLANE_BASELINE) or `--no-baseline` skip it;
 `baseline_timeout` (NIGHTLANE_BASELINE_TIMEOUT: minutes, or a duration like 30m / 1h; default 20 min). A goal with
@@ -36,6 +39,9 @@ GIT_TIMEOUT = 120
 UNITTEST_RE = re.compile(r'^(FAIL|ERROR): (\S+) \(([^)\s]+)\)')
 # pytest's short summary: "FAILED tests/test_a.py::test_x - AssertionError" / "ERROR tests/test_b.py - ImportError"
 PYTEST_RE = re.compile(r'^(FAILED|ERROR) (\S+?)(?: - .*)?$')
+
+
+SLEPT_NOTE_SECS = 120  # as core.SLEPT_NOTE_SECS: wall past monotonic by more than this = the machine slept
 
 
 def parse_failures(output):
@@ -147,12 +153,15 @@ def run(out_path, cmd, repo, sha, cwd, timeout):
             res['deps'] = said
         rel = os.path.relpath(cwd, repo) if cwd else '.'
         where = os.path.join(wt, rel) if not rel.startswith('..') else wt
-    t0 = time.monotonic()
+    t0, w0 = time.monotonic(), time.time()
     try:
         rc, output = _run_cmd(cmd, where, timeout)
     except OSError as e:
         rc, output = -1, str(e)
     res['duration'] = round(time.monotonic() - t0, 1)
+    slept = time.time() - w0 - res['duration']  # time.monotonic stops while the Mac sleeps; time.time does not
+    if slept > SLEPT_NOTE_SECS:
+        res['slept'] = int(slept)
     if rc is None:
         res.update(status='timeout', exit=None, failed=[], tail=output.rstrip().splitlines()[-TAIL_LINES:])
     else:
@@ -271,6 +280,9 @@ def prompt_text(b):
     elif b.get('status') == 'timeout':
         out.append(f'Verify-all did not finish within {max(1, int(round(dur / 60)))} min when this lane started: '
                    f'run it in the background and wait for it inside this cycle.')
+    if b.get('slept'):
+        out.append(f"(The machine slept {max(1, int(b['slept'] // 60))} min during that run; "
+                   f'the time above leaves the sleep out.)')
     out.append(RECORD)
     return ' '.join(out)
 

@@ -82,6 +82,9 @@ class TypeRespectsAStoppedLane(unittest.TestCase):
         self.assertEqual(self.sends(), [])
 
     def test_the_final_summary_is_still_typed(self):
+        _w(self.goal, '# goal\n- [x] U1 a\n')  # a DONE with units open is refused; U1 counts as ticked before the
+        self.set_state(ticked_before=['U1'],       # cycle, so the finish is not held behind this cycle's tick checks
+                       no_review=True)             # (or a review round: this test is about the summary)
         _w(self.goal[:-3] + '-PROGRESS.md', '- did a unit\n')
         fast = dict(NIGHTLANE_ACK_WAIT='0', NIGHTLANE_CLEAR_DELAY='0', NIGHTLANE_PASTE_DELAY='0',
                     NIGHTLANE_STALL_WAIT='0', NIGHTLANE_STALL_RETRIES='0', NIGHTLANE_DOWN_WAIT='0')

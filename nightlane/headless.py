@@ -493,10 +493,8 @@ class Runner:
         takes minutes). Returns the marker, DONE turned into CONTINUE when a rejected unit left work to do."""
         if not core.rules_pending(st):
             return marker
-        label = self.check_label(st)
+        label = core.set_ticks_doing(st, self.s)  # minutes of Verify-all must not look like a stuck lane
         self.say(f"cycle {st['cycle']}: checking the ticked units (commit, tests, verify, Verify-all on {label})")
-        core.set_doing(st, f"checking cycle {st['cycle']} ({label})",
-                       'checking ticks')  # minutes of Verify-all must not look like a stuck lane
         core.save(st, self.s)
         box = self.beating(lambda: core.check_ticks(st, self.s))
         actions = box.get('result') or []
@@ -512,12 +510,7 @@ class Runner:
 
     def check_label(self, st):
         """`picked tests` | `all tests` — what the tick check's Verify-all will run (read before it runs)."""
-        try:
-            b = st.get('baseline') if isinstance(st.get('baseline'), dict) else None
-            kind = rules.next_check_kind(st['goal'], os.path.join(core.STATE_DIR, f'{self.s}.gate.log'), b)
-        except Exception:  # a label never stops the checks
-            kind = 'full'
-        return rules.doing_label(kind)
+        return core.check_label(st, self.s)
 
     def beating(self, fn):
         """Run `fn` (minutes of checks) in a thread, beating the lane's heartbeat while it runs. {'result'} or
@@ -547,7 +540,7 @@ class Runner:
         if not sha:
             return 'DONE'
         self.say(f"cycle {st['cycle']}: DONE — the whole Verify-all at {sha[:7]} first (the last full run is older)")
-        core.set_doing(st, f"checking cycle {st['cycle']} (all tests)", 'checking all tests')
+        core.set_final_doing(st, sha)
         core.save(st, self.s)
         box = self.beating(lambda: rules.final_gate(st, self.s, core.STATE_DIR, head=sha))
         if 'error' in box:
@@ -762,7 +755,7 @@ class Runner:
                 st = self.load()
                 if not st or st.get('status') not in core.LIVE:
                     continue
-            marker = review.hold_done(st, self.s, marker)  # never DONE with the fallback Review unit open
+            marker = review.hold_done(st, self.s, marker)  # never DONE with a unit open (stand-ins: closed below)
             core.save(st, self.s)
             if marker == 'DONE':
                 marker = self.final_check(st)
@@ -770,7 +763,14 @@ class Runner:
                 if not st or st.get('status') not in core.LIVE:
                     continue
             if marker == 'DONE':
+                review.close_stand_ins(st, self.s)  # after the final full run passed
+                core.save(st, self.s)
                 core.finish(st, self.s, core.done_reason(st))
+                self.summarize(self.load())
+                return 0
+            why = review.refused_end(st)  # DONE refused twice in a row with nothing new ticked: stop, never as DONE
+            if why:
+                core.finish(st, self.s, why)
                 self.summarize(self.load())
                 return 0
             if (st.get('no_progress') or 0) >= core.NO_PROGRESS_LIMIT:

@@ -88,6 +88,8 @@ class Sidebar(unittest.TestCase):
 
     def test_finish_clears_status_and_progress(self):
         self.start(); self.reset_calls()
+        _w(self.goal, '# g\n- [x] U1 a\n- [x] U2 b\n- [x] U3 c\n')  # a DONE with units open is refused; ticked
+        self.patch(ticked_before=['U1', 'U2', 'U3'])  # before this cycle, so no tick check holds the finish
         time.sleep(0.01); _w(self.st()['progress'], '- unit\n', 'a')
         self.ap('hook-stop', stdin=json.dumps({'last_assistant_message': 'NIGHTLANE: DONE'}))
         self.assertEqual(self.st()['status'], 'finished')

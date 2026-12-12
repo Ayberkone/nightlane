@@ -1,7 +1,7 @@
 """A picked-only pass is never the final word. A DONE lane whose last full Verify-all is older than its last
 commit runs the whole suite at that commit before it finishes; a new failure there unticks the last ticked unit and
 the lane goes on. The running row says which run is under way: `checking cycle N (picked tests)` /
-`checking cycle N (all tests)`."""
+`final check: the whole test suite at <sha>`."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401
 import io
@@ -134,7 +134,7 @@ class Runner(Base):
             return real(*a, **k)
         with mock.patch.object(rules, 'final_gate', spy):
             self.assertEqual(r.final_check(st), 'DONE')
-        self.assertEqual(seen['doing']['what'], 'checking cycle 3 (all tests)')
+        self.assertTrue(seen['doing']['what'].startswith('final check: the whole test suite at '), seen)
         self.assertIn('DONE — the whole Verify-all at', r.out.getvalue())
         self.assertEqual(json.loads(u2.read(self.record))['last_reason'], 'final run at DONE')
         self.assertIsNone(rules.needs_final(self.repo, self.log))

@@ -101,6 +101,7 @@ class CodexLane(Base):
         self.assertLess(a.index('--sandbox'), a.index('resume'))  # exec flags go before `resume`
 
     def test_codex_usage_limit_waits_then_reruns_the_same_cycle(self):
+        write(self.goal, '# goal\n- [ ] U1 a\n')  # one unit: its DONE is a real one
         self.steps({'fail': "You've hit your usage limit. Try again in 1 second."},
                    dict(WORK, next='U2', result='NIGHTLANE: DONE'), {})
         rc, out, st = self.run_lane('--agent', 'codex')

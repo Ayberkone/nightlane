@@ -109,6 +109,9 @@ def block(s, st):
     if r.get('manager_questions'):  # another lane's files or work: the manager answers these
         lines.append('- Questions for the manager:')
         lines += [f'  - {q}' for q in r['manager_questions']]
+    if r.get('open_findings'):  # the review ended after its last round with must-fix left: a known problem
+        lines.append('- Open review findings:')
+        lines += [f'  - {x}' for x in r['open_findings']]
     lines.append(f"- Next: {r.get('next_text') or '-'}")
     return '\n'.join(lines) + '\n'
 

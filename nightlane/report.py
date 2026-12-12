@@ -20,6 +20,7 @@ from nightlane import core as ap
 from nightlane import decide
 from nightlane import goalfile
 from nightlane import i18n
+from nightlane import review
 from nightlane import verify
 
 LIVE = ('running', 'stalled', 'paused')
@@ -313,6 +314,7 @@ def lane_report(s, st, state_dir=None):
         'tests': tests_of(s, st, state_dir),
         'manager_questions': manager_qs,
         'decided': decide.decided(st.get('progress'), st.get('started')),
+        'open_findings': review.open_lines(st),
     }
     if st.get('status') in LIVE:  # the supervisor marked the current reply as too long
         from nightlane import dashboard_data
@@ -324,7 +326,7 @@ def lane_report(s, st, state_dir=None):
 
 
 # ---------------------------------------------------------------- One result per lane
-UNIT_HEAD_RE = re.compile(r'^\s*((?:U|R)\d+[a-z]?)\b[:\s]')
+UNIT_HEAD_RE = re.compile(r'^\s*((?:U|R)\d+(?:[a-z]\d*)*)\b[:\s]')
 FILES_SHOWN = 10
 DOC_LAG_SHOWN = 3  # 'docs?' hint lines before '+N more'
 
@@ -378,6 +380,9 @@ def outcome(r):
         return 'r_needs_held', {'v': r['verdict'], 'why': r['verdict_args'].get('why', '')}
     if c['unproven']:
         return 'r_needs_check', {'u': ', '.join(c['unproven'])}
+    if r.get('open_findings'):  # the review's last round left a must-fix: never "ready to merge"
+        f = r['open_findings']
+        return 'r_needs_review', {'n': len(f), 'f': f[0]}
     if r.get('tests') and r['tests'][0] == 'tests_new':
         return 'r_needs_tests', {'ids': r['tests'][1].get('ids', '')}
     if c['total'] and c['done'] >= c['total']:
@@ -583,7 +588,7 @@ def size_text(sz, w):
 ROWS_MAX = 10
 
 
-DRIFT_RE = re.compile(r'^\s*(?:U|R)\d+[a-z]?\s+drift:\s*(.*)$')
+DRIFT_RE = re.compile(r'^\s*(?:U|R)\d+(?:[a-z]\d*)*\s+drift:\s*(.*)$')
 
 
 def rules_line(d, w):
@@ -793,6 +798,7 @@ def render(reports, lang=None, at=None, width=None):
             for q in r['questions'][:5]:
                 lines += wrap(goalfile.relabel(q, lang or default_lang()), width)
         lines += decided_rows(r, w, lang, width)
+        lines += open_finding_rows(r, w, width)
         nxt = r['next_text'] or r['next']
         if r['verdict'] in ('doneopen', 'openwork'):  # the agent said DONE, yet units are open: the next step is a run
             nxt = run_cmd(r)
@@ -802,6 +808,22 @@ def render(reports, lang=None, at=None, width=None):
             lines.append('  → ' + w['next'].format(n=verify.clip(nxt, 200)))
         lines += result_tail(r, w, lang, width) if r.get('outcome') else []
     return '\n'.join(lines)
+
+
+OPEN_SHOWN = 5
+
+
+def open_finding_rows(r, w, width):
+    """'⚠ Open review findings (2):' and one '<file>:<line> — <what>' row each (none open: no rows)."""
+    f = r.get('open_findings') or []
+    if not f:
+        return []
+    out = [f"  ⚠ {w['open_findings'].format(n=len(f))}:"]
+    for x in f[:OPEN_SHOWN]:
+        out += wrap(x, width)
+    if len(f) > OPEN_SHOWN:
+        out.append(f'   … +{len(f) - OPEN_SHOWN}')
+    return out
 
 
 DECIDED_SHOWN = 8
@@ -827,7 +849,7 @@ NEEDS_YOU = ('goalmissing', 'owner', 'rulesblocked', 'noprog', 'doneopen', 'done
 def needs_you(r):
     """A lane the owner has to look at: an unproven tick, a question, or a run that ended badly."""
     return bool(r['claimed']['unproven'] or r.get('questions') or r['verdict'] in NEEDS_YOU
-                or r.get('stuck_min') is not None)
+                or r.get('stuck_min') is not None or r.get('open_findings'))
 
 
 def summary(reports, w):

@@ -11,7 +11,7 @@ and answers in a fixed format, one line per finding:
     REVIEW: CLEAN                                   (no must-fix finding)
 
 Must-fix findings become new units `R<n>` (the finding is their AC) the lane works like any other; nits are kept for
-the report. At most MAX_ROUNDS rounds: must-fix findings in the last round are recorded as open and the lane ends.
+the report. At most MAX_ROUNDS rounds: must-fix findings in the last round become R units too, with no further round.
 An answer with neither a FINDING line nor `REVIEW: CLEAN` gets the prompt once more with a one-line format
 reminder (a round of its own); still off-format after MAX_ROUNDS, the plan's own "Review: …" unit stays open and the
 lane works it as a normal unit (`review.fallback`) — it never finishes DONE with that unit open. A "Review: …"
@@ -31,7 +31,7 @@ DIFF_CHARS = 60000  # more than this → the reviewer gets the start and runs `g
 FINDING_RE = re.compile(r'^\s*(?:[-*]\s*)?\**FINDING\**\s*:\**\s*\**(must[- ]?fix|nit)\**\s*\|\s*([^|\n]*?)\s*\|'
                         r'\s*([^|\n]+?)\s*(?:\|\s*([^\n]*?))?\s*$', re.I | re.M)
 CLEAN_RE = re.compile(r'^\s*(?:[-*]\s*)?\**REVIEW\**\s*:\**\s*\**CLEAN\b', re.I | re.M)
-REVIEW_UNIT_RE = re.compile(r'^(?:\*\*)?(?:U\d+[a-z]?\s+)?(?:\[P\]\s+)?\**Review\b\s*:', re.I)
+REVIEW_UNIT_RE = re.compile(r'^(?:\*\*)?(?:U\d+(?:[a-z]\d*)*\s+)?(?:\[P\]\s+)?\**(?:Review|Final check)\b\s*:', re.I)
 
 
 def add_args(p):
@@ -300,6 +300,22 @@ def note_open(goal, findings, today):
         fh.write('\n'.join(lines))
 
 
+def open_lines(st):
+    """The review's must-fix findings still open when the lane ends (their R unit unticked, or one that could not
+    become a unit), one line each:
+    '<file>:<line> — <what>'. [] when the review ended clean or never ran."""
+    r = (st or {}).get('review') or {}
+    found = [f for f in r.get('open') or [] if isinstance(f, dict)]
+    rows = [row for row in r.get('rounds') or [] if row.get('units')]
+    if rows:  # a finding that became an R unit is open while that unit is (the lane ran out of cycles or time)
+        g = goalfile.parse_goal((st or {}).get('goal'))
+        still = {u.get('id') for u in (g or {}).get('units') or [] if not u['done']}
+        for row in rows:
+            musts = [f for f in row.get('must_fix') or [] if isinstance(f, dict)]
+            found += [f for f, uid in zip(musts, row['units']) if uid in still]
+    return [f"{f.get('where') or '-'} — {_one_line(f.get('what') or '?', 160)}" for f in found]
+
+
 def finding_text(f):
     return f"{f['kind']} {f['where'] or '-'}: {_one_line(f['what'], 120)}"
 
@@ -347,14 +363,18 @@ def record(st, s, text, agent=None):
         r['open'] = []
         core.event('review', st, s, f"round {n}: clean{nit_part}" + (f"; {', '.join(keys)} done" if keys else ''))
         return 'DONE'
-    if n >= MAX_ROUNDS:
-        r['done'] = True
-        r['open'] = must
-        note_open(st['goal'], must, today)
-        core.event('review', st, s, f"round {n}: {len(must)} must-fix still open after {MAX_ROUNDS} rounds, the lane "
-                                    f"ends — " + '; '.join(finding_text(f) for f in must)[:400])
-        return 'DONE'
     ids = add_units(st['goal'], must, n, today)
+    if n >= MAX_ROUNDS:  # no further round, but a known must-fix is never left behind: the lane works it as a unit
+        r['done'] = True  # and nightlane's tick checks (tests, judge against the finding) prove it like any other
+        row['units'] = ids
+        if not ids:  # could not be added to the goal: recorded open, and the lane cannot end DONE (hold_done)
+            r['open'] = must
+            note_open(st['goal'], must, today)
+        core.event('review', st, s, f"round {n} (last): {len(must)} must-fix → {', '.join(ids) or 'recorded open'} — "
+                                    f"the lane fixes {'it' if len(must) == 1 else 'them'} before it can end; "
+                                    + '; '.join(finding_text(f) for f in must)[:300])
+        return 'CONTINUE'
+
     row['units'] = ids
     core.event('review', st, s, f"round {n}: {len(must)} must-fix → {', '.join(ids)} added{nit_part} — "
                                 + '; '.join(finding_text(f) for f in must)[:300])
@@ -366,6 +386,8 @@ def hold_done(st, s, marker):
     DONE with every unit ticked. Returns the marker to use."""
     left = fallback_open(st) if marker == 'DONE' else []
     from nightlane import core
+    if marker != 'DONE':
+        st.pop('done_refused', None)  # a CONTINUE breaks a run of refused DONEs
     r = st.get('review') or {}
     if marker == 'DONE' and r.get('fallback') and not left and not r.get('fallback_done'):
         r['fallback_done'] = True  # the report's Review line says plainly how the lane ended
@@ -373,11 +395,122 @@ def hold_done(st, s, marker):
         core.event('review', st, s, f"the reviewer's answer could not be read in {len(r.get('rounds') or [])} rounds "
                                     f"— {', '.join(r['fallback'])} {'was' if one else 'were'} worked by the lane as "
                                     f"a normal unit and {'is' if one else 'are'} ticked")
-    if not left:
+    if left:
+        core.event('review', st, s, f"the agent said DONE with {', '.join(left)} open — the review unit is not done; "
+                                    f"the lane goes on until it is reviewed and ticked")
+        return 'CONTINUE'
+    if marker != 'DONE':
         return marker
-    core.event('review', st, s, f"the agent said DONE with {', '.join(left)} open — the review unit is not done; the "
-                                f"lane goes on until it is reviewed and ticked")
-    return 'CONTINUE'
+    if r.get('open'):  # a must-fix that could not become a unit
+        core.event('review', st, s, f"the agent said DONE with {len(r['open'])} review must-fix open — the lane goes on")
+        return 'CONTINUE'
+    stand_in = set(stand_ins(st))  # Review / Final check units nightlane's own final run and review prove
+    still = [u for u in open_units(st.get('goal')) if u not in stand_in]
+    if still and not core.push_blocked(st):  # a lane that may not push ends `blocked: needs --allow-push` instead
+        core.event('rules', st, s, f"the agent said DONE with {', '.join(still[:8])}{' …' if len(still) > 8 else ''} "
+                                   f"open — not done; the lane goes on (it ends on its limits or after "
+                                   f"{core.NO_PROGRESS_LIMIT} cycles without progress, never as DONE)")
+        core.log(f"cycle {st.get('cycle')}: DONE refused — {', '.join(still)} still open", s)
+        refused(st, still)
+        return 'CONTINUE'
+    st.pop('done_refused', None)
+    return marker
+
+
+REFUSED_LIMIT = 2  # DONE refused this many cycles in a row with nothing new ticked → the lane ends (never as DONE)
+
+
+def refused(st, units):
+    """Count a refused DONE in st['done_refused'] ({'units', 'ticked', 'count'}): the next prompt tells the agent
+    why (refused_note), and core ends the lane once the count reaches REFUSED_LIMIT with nothing new ticked between.
+    11 Dec: a lane whose units waited on staff traffic and a date said DONE 8 cycles in a row, 30 s apart, and was
+    refused each time without being told why, until its cycle budget ran out."""
+    from nightlane import rules
+    ticked = sorted(rules.ticked(st.get('goal')))
+    prev = st.get('done_refused') or {}
+    count = prev.get('count', 0) + 1 if prev.get('ticked') == ticked else 1
+    st['done_refused'] = {'units': list(units), 'ticked': ticked, 'count': count}
+    return count
+
+
+def refused_end(st):
+    """The finish reason once DONE was refused REFUSED_LIMIT cycles in a row with nothing new ticked, else None."""
+    d = st.get('done_refused') or {}
+    if d.get('count', 0) < REFUSED_LIMIT:
+        return None
+    units = d.get('units') or []
+    return (f"stopped: the agent said DONE {d['count']} cycles in a row with {', '.join(units[:6])}"
+            f"{' …' if len(units) > 6 else ''} open")
+
+
+def refused_note(st):
+    """One line for the next prompt after a refused DONE, or ''."""
+    d = st.get('done_refused') or {}
+    if not d.get('units'):
+        return ''
+    units = ', '.join(d['units'][:8]) + (' …' if len(d['units']) > 8 else '')
+    return (f"nightlane refused your last `NIGHTLANE: DONE`: {units} {'is' if len(d['units']) == 1 else 'are'} "
+            f"still open. Work the next one. A unit that cannot be worked now gets a line under it: "
+            f"`- BLOCKED(wait): <until what date or event>` (a date gate, traffic, a deploy window), "
+            f"`- BLOCKED(owner): <question>` (only the owner can answer), or `- BLOCKED(dep:U<n>)` (it comes after "
+            f"that unit); then DONE ends the lane as parked or needs-you. A second DONE with nothing new ticked ends "
+            f"the lane as stopped.")
+
+
+def stand_ins(st):
+    """Open "Review: …" / "Final check: …" units without a check of their own that nightlane closes itself at DONE
+    (close_stand_ins): when the review is off, or done with no must-fix open and no fallback unit."""
+    r = st.get('review') or {}
+    if r.get('open') or r.get('fallback') or due(st):
+        return []
+    if not (st.get('no_review') or off() or not st.get('repo') or r.get('done')):
+        return []
+    return open_review_units(st.get('goal'))
+
+
+def close_stand_ins(st, s):
+    """Right before a lane finishes DONE (its final full Verify-all has passed, or it has none): tick the stand-in
+    units with `done: <HEAD>` and say why, so a finished lane never reads "6/7 done". Returns their keys."""
+    keys = stand_ins(st)
+    goal = st.get('goal')
+    text = goalfile.read_text(goal) if keys else None
+    if text is None:
+        return []
+    from nightlane import core
+    sha = core.head_sha(st['repo']) if st.get('repo') else None
+    r = st.get('review') or {}
+    rounds = len(r.get('rounds') or [])
+    how = ('review off' if (st.get('no_review') or off() or not rounds)
+           else f"review: {rounds} round{'s' if rounds != 1 else ''}, every must-fix fixed and ticked")
+    va = _verify_all(goal)
+    proof = f"the whole Verify-all passed at {sha[:7]}" if (va and sha) else 'no Verify-all in the goal'
+    lines, done = text.split('\n'), []
+    for i in reversed(range(len(lines))):
+        m = goalfile.CHECK_RE.match(lines[i])
+        if not m or m.group(2) != ' ':
+            continue
+        title = m.group(3).rstrip()
+        key = goalfile.unit_id(title) or verify._short(title)
+        if key not in keys:
+            continue
+        lines[i] = f"{m.group(1)}- [x] {title}" + (f' done: {sha[:7]}' if sha else '')
+        lines.insert(_body_end(lines, i), f"{m.group(1)}  - closed by nightlane: {proof}; {how} — "
+                                          f"{core.now().date().isoformat()}")
+        done.append(key)
+    if done:
+        with open(goal, 'w', encoding='utf-8') as fh:
+            fh.write('\n'.join(lines))
+        st['ticked_before'] = sorted(set(st.get('ticked_before') or ()) | set(done))
+        core.event('closed', st, s, f"{', '.join(reversed(done))} closed by nightlane: {proof}; {how}")
+    return done
+
+
+def open_units(goal):
+    """Ids of the goal's open units the lane can still work (`actionable`): the ones that wait on the owner are left
+    out, decide.end_of_cycle ends the lane on those with "needs you"."""
+    g = goalfile.parse_goal(goal)
+    return [u.get('id') or goalfile.unit_id(u['title']) or verify._short(u['title'])
+            for u in (g or {}).get('units') or [] if not u['done'] and not u.get('stuck')]
 
 
 def view(st):

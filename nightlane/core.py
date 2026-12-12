@@ -782,10 +782,17 @@ def _lessons_line(st):
 def resume_prompt(st):
     news = base_news(st)  # one line, so a lane checks its base before redoing merged work
     learn = _lessons_line(st)  # past lanes' lessons, read first
+    refused = _review_refused_note(st)  # the last DONE was refused: say why, once per prompt
     return (f"{RESUME_PREFIX} cycle {st['cycle']}/{st['max_cycles']} — goal: {st['goal']} — progress: {st['progress']}. "
-            + (f"{news}. " if news else '') + (f"{learn} " if learn else '') +
+            + (f"{news}. " if news else '') + (f"{learn} " if learn else '') + (f"{refused} " if refused else '') +
             f"Read both files, do the NEXT ONE unit, append what you did to the progress file, then end your reply "
-            f"with `NIGHTLANE: CONTINUE` (more units left) or `NIGHTLANE: DONE` (goal met or blocked on the owner).")
+            f"with `NIGHTLANE: CONTINUE` (more units left) or `NIGHTLANE: DONE` (every unit ticked, or every open unit "
+            f"marked BLOCKED).")
+
+
+def _review_refused_note(st):
+    from nightlane import review
+    return review.refused_note(st)
 
 
 CRASH_ENV = 'NIGHTLANE_CRASH_AT'  # `recover` sets it (epoch) on the `resume` it runs after a terminal crash
@@ -1602,7 +1609,7 @@ def final_marker(st, s, marker):
     if not sha:
         return marker
     from nightlane import rules as _rules
-    set_doing(st, f"checking cycle {st['cycle']} (all tests)", 'checking all tests')
+    set_final_doing(st, sha)
     save(st, s)
     log(f"cycle {st['cycle']}: DONE — the whole Verify-all at {sha[:7]} first (the last full run is older)", s)
     try:
@@ -1815,12 +1822,18 @@ def done_reason(st):
     'blocked: needs --allow-push' — the agent stopped because it could not publish, not because the work is done."""
     if st.get('allow_push'):
         return 'model reported DONE'
+    return PUSH_BLOCKED if push_blocked(st) else 'model reported DONE'
+
+
+def push_blocked(st):
+    """Units still open in a lane that may not push, after the push guard denied a push or the newest progress
+    entry says a push was denied or is needed: the agent stopped because it could not publish."""
+    if st.get('allow_push'):
+        return False
     done, total = units_count(st.get('goal'))
     if done is None or not total or done >= total:
-        return 'model reported DONE'
-    if st.get('push_blocked') or PUSH_NEED_RE.search(last_entry(read_text(st.get('progress')))):
-        return PUSH_BLOCKED
-    return 'model reported DONE'
+        return False
+    return bool(st.get('push_blocked') or PUSH_NEED_RE.search(last_entry(read_text(st.get('progress')))))
 
 
 def end_cycle(st, s, marker, streak):
@@ -1850,9 +1863,14 @@ def end_cycle(st, s, marker, streak):
         log(f"cycle {st['cycle']} scheduled (/clear + review round {st['review_pending']})", s)
         spawn_next_cycle(st, s, review.prompt(st))
         return 0
-    marker = review.hold_done(st, s, marker)  # never DONE with the fallback Review unit open
+    marker = review.hold_done(st, s, marker)  # never DONE with a unit open (Review / Final check: nightlane closes)
     if marker == 'DONE':
+        review.close_stand_ins(st, s)  # the final full run already passed (final_marker, in rules-end)
         finish(st, s, done_reason(st), summarize=True)
+        return 0
+    why = review.refused_end(st)  # DONE refused twice in a row with nothing new ticked: stop, never as DONE
+    if why:
+        finish(st, s, why, summarize=True)
         return 0
     if streak >= NO_PROGRESS_LIMIT:
         # No new commit, no new tick and the same **Next:** for 3 cycles → the lane is spinning
@@ -2227,6 +2245,11 @@ def heartbeat(s, payload):
         sid = payload.get('session_id')
         if sid and isinstance(sid, str):
             st['agent_session'] = sid
+        tp = payload.get('transcript_path')
+        if tp and isinstance(tp, str):
+            st['transcript_path'] = tp  # turnlog: what the reply is doing when the screen cannot tell
+        from nightlane import netcheck  # the hook runs in the agent's environment: its proxy and API host
+        st['net'] = netcheck.path_from_env()  # (never credentials), probed by the supervisor while it retries
         ensure_repo(st, payload.get('cwd'))
         save(st, s)
     except Exception:
@@ -2432,8 +2455,13 @@ def cli(argv):
         pend = (st or {}).pop('rules_end', None)
         if not st or not pend or pend.get('cycle') != st.get('cycle') or st.get('status') not in ('running', 'stalled', 'paused'):
             return 0
+        set_ticks_doing(st, sid)  # minutes to hours of Verify-all must not look like a stuck lane (10 Dec: 5 h blank)
         save(st, sid)  # claimed: a second rules-end for the same cycle finds nothing pending
-        marker = rules_marker(st, pend.get('marker'), check_ticks(st, sid))
+        try:
+            actions = check_ticks(st, sid)
+        finally:
+            st.pop('doing', None)
+        marker = rules_marker(st, pend.get('marker'), actions)
         cur = load(sid) or st
         if marker == 'DONE' and cur.get('status') in ('running', 'stalled', 'paused'):
             st['status'] = cur['status']  # its mid-run save must not undo a pause
@@ -2849,11 +2877,59 @@ def bg_watch(st):
     return f'{os.path.basename(claude_bg.exe())} attach {sid}'
 
 
+def set_final_doing(st, sha):
+    """The final full run of a DONE lane (tab or headless): `final check: the whole test suite at 1acc205`."""
+    set_doing(st, f'final check: the whole test suite at {sha[:7]}', 'final check')
+
+
+def check_label(st, s):
+    """`picked tests` | `all tests` — what the tick check's Verify-all will run (read before it runs)."""
+    from nightlane import rules as _rules
+    try:
+        b = st.get('baseline') if isinstance(st.get('baseline'), dict) else None
+        kind = _rules.next_check_kind(st['goal'], os.path.join(STATE_DIR, f'{s}.gate.log'), b)
+    except Exception:  # a label never stops the checks
+        kind = 'full'
+    return _rules.doing_label(kind)
+
+
+def set_ticks_doing(st, s):
+    """The tick checks of a cycle (tab or headless): `checking cycle 3 (picked tests|all tests)`. Returns the label.
+    On 10 Dec a tab lane's DONE cycle spent hours in these checks with no doing at all (only headless set one)."""
+    label = check_label(st, s)
+    set_doing(st, f"checking cycle {st['cycle']} ({label})", 'checking ticks')
+    return label
+
+
 def set_doing(st, what, short):
     """What a lane is doing right now (agent cycle, tick checks, the final full run, review, a wait), with since.
-    Rows read like `checking cycle 3 (picked tests)` / `checking cycle 3 (all tests)`. The caller saves.
+    Rows read like `checking cycle 3 (picked tests)` / `final check: the whole test suite at 1acc205`. The caller saves.
     `status` and `status --all` print it while the lane is live."""
-    st['doing'] = {'what': what, 'short': short, 'since': now().isoformat(timespec='seconds')}
+    st['doing'] = {'what': what, 'short': short, 'since': now().isoformat(timespec='seconds'),
+                   'mono': round(time.monotonic(), 1)}
+
+
+SLEPT_NOTE_SECS = 120  # wall clock past the monotonic one by more than this: the machine slept
+
+
+def slept_secs(wall_secs, mono_start):
+    """How long the machine slept during a run that began `wall_secs` ago at monotonic `mono_start`: 0 when under
+    SLEPT_NOTE_SECS or unknown. time.monotonic stops while a Mac sleeps (time.time does not), and it counts from boot
+    for every process, so `status` can read it against what the run recorded. A restart since (monotonic went back)
+    gives 0."""
+    if not isinstance(mono_start, (int, float)) or isinstance(mono_start, bool):
+        return 0
+    mono = time.monotonic() - mono_start
+    if mono < 0:
+        return 0
+    slept = wall_secs - mono
+    return int(slept) if slept > SLEPT_NOTE_SECS else 0
+
+
+def dur_text(secs):
+    """`42 min` / `5 h 48 min`."""
+    m = max(0, int(secs // 60))
+    return f'{m} min' if m < 60 else f'{m // 60} h {m % 60} min'
 
 
 def doing_text(st, short=False):
@@ -2868,7 +2944,10 @@ def doing_text(st, short=False):
         return d['short' if short and d.get('short') else 'what']
     if short:
         return f"{d.get('short') or d['what']} since {t0:%H:%M}"
-    return f"{d['what']} since {t0:%H:%M} ({max(0, int((now() - t0).total_seconds() // 60))} min)"
+    wall = (now() - t0).total_seconds()
+    slept = slept_secs(wall, d.get('mono'))
+    note = f', the machine slept {dur_text(slept)} of it' if slept else ''
+    return f"{d['what']} since {t0:%H:%M} ({dur_text(wall)}{note})"
 
 
 def _short_goal(goal):

@@ -17,6 +17,7 @@ class Ensure(Base):
             supervisor.write_heartbeat(self.now - 30, [])
         hb = supervisor.jload(supervisor.HEARTBEAT, {})
         hb['pkg'] = beat_pkg
+        hb['pid'] = 4242  # written by the supervisor that holds the lock
         supervisor.jsave(supervisor.HEARTBEAT, hb)
         with mock.patch.object(supervisor, 'code_fingerprint', return_value='new'), \
                 mock.patch.object(supervisor, 'running_pid', side_effect=[4242, None, None]), \

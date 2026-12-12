@@ -43,6 +43,9 @@ with --multi; they drop it otherwise) -->
 - `verify: <command>` — per-unit check; run it before ticking.
 - `BLOCKED(owner): <question> — since <date>` / `BLOCKED(dep:U<m>)` — not actionable; the supervisor does not
   restart a lane whose only open units are blocked, it asks the owner instead.
+- `BLOCKED(wait): <until what date or event>` — the unit waits on a date or an outside event (a date gate, real
+  traffic, a deploy window), not on the owner. A unit that comes after it gets `BLOCKED(dep:U<m>)`. When only waiting
+  units are left, `NIGHTLANE: DONE` ends the lane as `parked: waiting on …`; never say DONE with a workable unit open.
 - Tick with the commit: `- [x] U<n> Title. done: <sha>`. Always write `done: <sha>`, also for a unit that changes no code (cite that cycle's commit). A tick without it is flagged *unverified*.
 
 ## Units

@@ -207,7 +207,7 @@ class Supervisor(unittest.TestCase):
 
     def test_lane_stopped_by_command_never_wakes_the_manager(self):
         # 27 Nov 23:5x: manager stopped a dead lane tab by hand, v2 then woke the manager about its own stop
-        self.start(self.mkgoal('NIGHTLANE-full.md', '- [ ] a\n')); self.finish(); self.sup('manager', 'MGR')
+        self.start(self.mkgoal('NIGHTLANE-full.md', '- [x] a\n')); self.finish(); self.sup('manager', 'MGR')
         self.patch(finished_reason='stopped by command')
         self.sup('tick')
         self.assertNotIn('finished', self.calls())
@@ -246,7 +246,10 @@ class Supervisor(unittest.TestCase):
 
     def test_done_with_open_units_holds_the_chain_and_wakes_the_manager(self):
         nxt = self.mkgoal('NIGHTLANE-two.md', '- [ ] z\n')
-        self.start(); self.finish(); self.sup('queue', 'LANE', nxt); self.sup('manager', 'MGR')
+        # a lane can no longer finish DONE with units open; a unit reopened after the finish (or a finish by an
+        # older nightlane) still holds the chain
+        _w(self.goal, '- [x] a\n- [x] b\n'); self.start(); self.finish(); _w(self.goal, '- [x] a\n- [ ] b\n')
+        self.sup('queue', 'LANE', nxt); self.sup('manager', 'MGR')
         self.sup('tick'); self.sup('tick')
         c = self.calls()
         self.assertNotIn('paste --surface LANE', c)

@@ -33,7 +33,7 @@ nightlane never trusts that last line on its own. After every cycle it asks git 
 |---|---|
 | The agent says "done" but nothing landed | Ticks only count with a `done: <sha>` that git confirms. The report and dashboard show unproven ticks separately. |
 | The agent ticks a unit it did not really finish, or deletes a failing test | nightlane checks every tick itself: a real commit, a test with the code change, no test removed or skipped, the repo's linters, no secrets, the unit's `verify:` and Verify-all at that commit. A broken rule unticks the unit (`REJECTED(nightlane)`); twice blocks it (`BLOCKED(nightlane)`) and the lane goes on with the rest. |
-| Nobody read the code before "done" | When every unit is ticked, a fresh agent with no memory of writing it reviews the whole diff. Must-fix findings become `R<n>` units; at most 2 rounds, then what is still open is recorded for the morning. |
+| Nobody read the code before "done" | When every unit is ticked, a fresh agent with no memory of writing it reviews the whole diff. Must-fix findings become `R<n>` units the lane must fix; at most 2 rounds, and a finding from the last round is still fixed before the lane can end. A lane is never DONE with a unit open: the agent saying DONE with work left is refused. |
 | It loops on the same thing for hours | No-progress breaker: 3 cycles with no commit, no tick and the same **Next:** stops the lane. |
 | Context fills up and quality drops | Every cycle starts from a clean context; the goal and PROGRESS files carry the state. |
 | A usage limit hits at 3 am | The `StopFailure` hook (or the headless runner) records the reset time; the lane waits it out plus jitter, never past the deadline. Two lanes on a limit pause everything. |

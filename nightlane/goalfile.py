@@ -10,6 +10,7 @@ are its body. Conventions, all optional (an old-style `- [ ] text` goal keeps pa
     - [x] U1 Title. done: a43ee02             a tick with its commit sha
       - REJECTED(nightlane): tests: … — 2026-11-30   nightlane's own tick checks unticked it (not a question)
       - BLOCKED(nightlane): rejected twice, see above  not retried by the lane; a morning item, not an owner question
+      - BLOCKED(wait): until 2026-12-23 (date gate)   waits on a date or an outside event; not workable now
       - ACCEPTED(owner) a43ee02: …            `nightlane accept` settled the rejections above it (history now)
     - [ ] U4 Hard refactor model:opus          `model:` on the unit line = the model for that unit's cycle
 
@@ -24,9 +25,10 @@ import re
 
 CHECK_RE = re.compile(r'^(\s*)[-*]\s*\[([ xX])\]\s?(.*)$')
 HEAD_RE = re.compile(r'^#{1,6}\s')
-ID_RE = re.compile(r'^\s*(?:\*\*)?U(\d+[a-z]?)\b')  # U3, or a split unit U5a / U7h
+UNIT_ID = r'U\d+(?:[a-z]\d*)*'  # U3, a split unit U5a / U7h, or a split of a split U4b3 / U9c4
+ID_RE = re.compile(r'^\s*(?:\*\*)?U(\d+(?:[a-z]\d*)*)\b')
 R_ID_RE = re.compile(r'^\s*(?:\*\*)?R(\d+)\b')  # R1, a unit the fresh review added (review.py)
-AFTER_RE = re.compile(r'\bafter:\s*(U\d+[a-z]?(?:\s*,\s*U\d+[a-z]?)*)', re.I)
+AFTER_RE = re.compile(rf'\bafter:\s*({UNIT_ID}(?:\s*,\s*{UNIT_ID})*)', re.I)
 PAR_RE = re.compile(r'\[P\]')
 # `verify:` written in backticks (prose that names the convention) is not a command
 VERIFY_RE = re.compile(r'(?<!`)\bverify:(?!`)\s*`?([^`\n]+?)`?\s*$', re.I | re.M)
@@ -58,11 +60,13 @@ ALREADY_RE = re.compile(r'\balready\s+done:\s*`?([0-9a-f]{7,40})\b', re.I)
 # (a wrapped description line that starts "BLOCKED(owner) on the unit…" is prose) and `answered` closes it.
 BLOCK_OWNER_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(owner\)\**\s*:\**\s*(?!\s|answered\b)(.*)', re.I)
 BULLET_RE = re.compile(r'^[-*]\s')
-BLOCK_DEP_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(dep:\s*(U\d+[a-z]?)\s*\)', re.I | re.M)
+BLOCK_DEP_RE = re.compile(rf'^(?:[-*]\s+)?\**BLOCKED\(dep:\s*({UNIT_ID})\s*\)', re.I | re.M)
 CODE_RE = re.compile(r'`[^`\n]*`')
 # nightlane's own tick checks write these under a unit (rules.apply); same "start of a body line" rule
 NL_REJECTED_RE = re.compile(r'^(?:[-*]\s+)?\**REJECTED\(nightlane\)\**\s*:\**\s*(\S.*)', re.I)
 BLOCK_NL_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(nightlane\)\**\s*:\**\s*(\S.*)', re.I)
+# a unit that waits on a date or an outside event (traffic, a deploy window): not workable now, and not a question
+BLOCK_WAIT_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(wait\)\**\s*:\**\s*(\S.*)', re.I)
 # `nightlane accept` on a unit the checks rejected writes `- ACCEPTED(owner) <sha>: …`; the REJECTED lines above
 # it stay as history but no longer count (no BLOCKED, and the gate's count of rejections starts again after it)
 ACCEPTED_RE = re.compile(r'^(?:[-*]\s+)?\**ACCEPTED\(owner\)', re.I)
@@ -99,7 +103,7 @@ def entry_heads(text):
     if any(CYCLE_RE.search(h.group(1)) for h in two):
         return two
     return list(ENTRY_RE.finditer(text or ''))
-UNIT_IN_HEAD_RE = re.compile(r'\bU(\d+[a-z]?)\b')
+UNIT_IN_HEAD_RE = re.compile(r'\bU(\d+(?:[a-z]\d*)*)\b')
 # A field that wraps onto following lines (indented or not) is one text. A continuation line is not blank,
 # not a bullet, not a heading, not `**…`, and does not start a new `Word:` field (Evidence:, Decided:, Learned: …).
 WRAPPED = r'(?:\n(?![ \t]*(?:[-*+] |\d+[.)] |\*\*|#|[A-Z][\w-]*(?:\([\w ]*\))?:(?:[ \t]|$)))[ \t]*\S.*)*'
@@ -135,7 +139,7 @@ def goal_base(path):
 
 
 def _ids(s):
-    return [f'U{n}' for n in re.findall(r'U(\d+[a-z]?)', s)]
+    return [f'U{n}' for n in re.findall(r'U(\d+(?:[a-z]\d*)*)', s)]
 
 
 def unit_id(title):
@@ -191,6 +195,8 @@ def _annotate(u):
                            for m in [NL_REJECTED_RE.match(_mask_code(line))] if m]
     nl = next((line[m.start(1):].strip() for line in live
                for m in [BLOCK_NL_RE.match(_mask_code(line))] if m), None)
+    wait = next((line[m.start(1):].strip() for line in u['body_lines']
+                 for m in [BLOCK_WAIT_RE.match(_mask_code(line))] if m), None)
     q = _owner_question(u['body_lines'])
     if q is not None:
         since = SINCE_RE.search(q)
@@ -199,6 +205,8 @@ def _annotate(u):
         u['blocked'] = {'kind': 'owner', 'question': q, 'since': since.group(1) if since else None}
     elif nl is not None:
         u['blocked'] = {'kind': 'nightlane', 'reason': nl}
+    elif wait is not None:
+        u['blocked'] = {'kind': 'wait', 'until': wait}
     elif dep:
         on = dep.group(1)
         u['blocked'] = {'kind': 'dep', 'on': 'U' + on[1:]}
@@ -257,7 +265,7 @@ def _summarise(units):
             return stuck_memo[key]
         if u['done']:
             res = False
-        elif u['blocked'] and u['blocked']['kind'] in ('owner', 'nightlane'):
+        elif u['blocked'] and u['blocked']['kind'] in ('owner', 'nightlane', 'wait'):
             res = True
         else:
             res = False
@@ -290,8 +298,10 @@ def _summarise(units):
         'unverified': [u['id'] for u in units if u['unverified']],
         'owner_questions': [{'id': u['id'], 'question': u['blocked']['question'], 'since': u['blocked']['since']}
                             for u in open_ if u['blocked'] and u['blocked']['kind'] == 'owner'],
+        'waits': [{'id': u['id'] or u['title'][:40], 'until': u['blocked']['until']}
+                  for u in open_ if u['blocked'] and u['blocked']['kind'] == 'wait'],
         # Units nightlane's checks rejected twice — a morning item, never an owner question
-        'rules_blocked': [{'id': u['id'], 'reason': u['blocked']['reason'], 'rejections': u['rules_rejected']}
+        'rules_blocked': [{'id': u['id'] or u['title'][:40], 'reason': u['blocked']['reason'], 'rejections': u['rules_rejected']}
                           for u in open_ if u['blocked'] and u['blocked']['kind'] == 'nightlane'],
     }
 

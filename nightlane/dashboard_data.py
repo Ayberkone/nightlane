@@ -375,6 +375,7 @@ def build_lane(d, s, st, last, at, queue, cache=None):
         'tokens': st.get('tokens'), 'cost_usd': st.get('cost_usd'), 'max_tokens': st.get('max_tokens'),
         'max_cost_usd': st.get('max_cost_usd'), 'log_tail': log_tail(d, s), 'chain_queue': chain,
         'long_turn': long_turn(d, s, st, at),
+        'doing': (ap.doing_text(st) if ap else '') or None,  # `final check: … since 18:21 (42 min)`, as status says
         'bg_watch': (ap.bg_watch(st) if ap else '') or None,  # `claude attach <id>` for a claude-bg lane
         'manager': s == queue.get('manager_surface'),
         **project_facts(st, cache), 'run_units': run_units(s, st, proof),

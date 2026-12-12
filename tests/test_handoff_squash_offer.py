@@ -60,6 +60,19 @@ class SquashOffer(unittest.TestCase):
         self.assertEqual(subject, 'Fix these rough edges seen on real use')
         self.assertEqual(body, ['A', 'B thing'])
 
+    def test_progress_ticks_are_left_out_and_review_fixes_kept(self):
+        # the subjects of a real lane (stop-ends-agent, 10 Dec): its ticks leaked in as "Ticked", "Tick on its
+        # line", "+U2 ticked at 0b9ae8d", and its review fixes (R1, R2) were dropped
+        subject, body = land.squash_message(
+            ['feat: U1 regression test for stop', 'progress: U1 ticked', 'progress: U1 tick on its line',
+             'feat: U2 stop ends the agent', 'progress: U1+U2 ticked at 0b9ae8d', 'goal: U3 ticked (abc1234)',
+             'feat: R1 stop closes a tab only when the closer would', 'progress: R1 ticked at 594a2ee',
+             'fix(core): R2b a stop typed in its own tab is closed later'], 'Stop ends the agent too')
+        self.assertEqual(subject, 'Stop ends the agent too')
+        self.assertEqual(body, ['Regression test for stop', 'Stop ends the agent',
+                                'Stop closes a tab only when the closer would', 'A stop typed in its own tab is closed later'])
+        self.assertIsNone(land.clean_subject('Progress: U5 ticked at 0ec61db, Verify-all passed'))
+
     def test_plan_files_in_the_branch_are_left_out_of_the_squash(self):
         self.assertNotIn('git reset', handoff.block('LANE', self.st))
         d = os.path.join(self.repo, '.claude', 'plans', 'active'); os.makedirs(d)

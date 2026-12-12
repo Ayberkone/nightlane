@@ -104,7 +104,9 @@ class CycleEnd(unittest.TestCase):
         self.assertEqual(self.state()['status'], 'running')
         self.run_('hook-stop', stdin=json.dumps({'last_assistant_message': 'NIGHTLANE: DONE', 'cwd': self.repo,
                                                  'session_id': 'x2'}))
-        self.assertEqual(self.state()['status'], 'finished')
+        # the deferral is over and the DONE is handled; with U1–U3 open it is refused, the next cycle starts
+        self.assertEqual(self.state()['cycle'], 2)
+        self.assertIn('DONE refused — U1, U2, U3 still open', self.log_())
 
     def test_deferred_marker_does_not_leak_into_the_next_cycle(self):
         self.end_cycle(resume=False, background_tasks=[{'id': 'b1'}])

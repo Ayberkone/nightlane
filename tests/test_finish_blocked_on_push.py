@@ -65,15 +65,19 @@ class DoneWithoutPush(unittest.TestCase):
         st = self.done('Result: the rest needs a push, and git push was denied (no --allow-push).')
         self.assertEqual(st['finished_reason'], 'blocked: needs --allow-push')
 
-    def test_done_with_open_units_and_no_push_talk_stays_model_reported_done(self):
+    def test_done_with_open_units_and_no_push_talk_is_not_done(self):
+        # a lane is never called done with work open: it goes on (it ends on its limits or no progress, never DONE)
         self.start()
         st = self.done()
-        self.assertEqual(st['finished_reason'], 'model reported DONE')
+        self.assertEqual(st['status'], 'running')
+        self.assertNotIn('finished_reason', st)
+        self.assertIn('DONE refused — U2, U3 still open', _r(os.path.join(self.tmp, 'SURF-U1.log')))
 
     def test_allow_push_lane_is_never_blocked_for_push(self):
         self.start('--allow-push')
         st = self.done('Result: git push was denied by the remote.')
-        self.assertEqual(st['finished_reason'], 'model reported DONE')
+        self.assertEqual(st['status'], 'running')  # open units: not done, and not "blocked: needs --allow-push"
+        self.assertNotEqual(st.get('finished_reason'), 'blocked: needs --allow-push')
 
     def test_all_units_ticked_is_not_blocked(self):
         self.start()

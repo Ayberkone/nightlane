@@ -147,6 +147,18 @@ STRINGS = {
         'sup.long_turn_bg': "the screen says 'Waiting for background work', usually a background loop/sleep "
                             '(deploy or CI poll)',
         'sup.long_turn_busy': 'the screen shows it still working',
+        'sup.long_turn_retry': 'Claude Code keeps retrying the API ({n} tries with no answer, its screen looks idle), '
+                               'so the network, proxy or API is likely down',
+        'sup.api_down': "{lanes} can't reach the API: Claude Code has been retrying for {min} min with no answer. {why}. "
+                        'The lanes wait in their retry loop and go on by themselves once it answers; nothing is typed.',
+        'sup.api_back': 'The API answers again ({lanes}, after {min} min of retries).',
+        'net.proxy_down': 'The proxy the lane uses does not answer ({detail}): start it again',
+        'net.proxy_upstream': 'The proxy the lane uses answers but cannot reach the API host ({detail}): its upstream '
+                              'or its DNS is down',
+        'net.dns': 'The API host does not resolve ({detail}): DNS is down on this network',
+        'net.net': 'The API host does not answer ({detail}): the network is down or blocks it',
+        'net.ok': 'The path to the API host works now ({detail}): the API itself may be failing, or the retry is '
+                  'about to get through',
         'lane.long_turn': 'stuck in one reply · {min} min',
         # A long reply whose command (tests, a build) still uses CPU is not stuck
         'lane.running_tests': 'running tests for {min} min',
@@ -365,6 +377,8 @@ STRINGS = {
         'report.r_needs_held': 'needs you: the lane is {v}: {why}',
         'report.r_needs_tests': 'needs you: new test failures ({ids})',
         'report.r_needs_goal': 'needs you: the goal file is gone',
+        'report.r_needs_review': 'needs you: {n} review must-fix left open ({f})',
+        'report.open_findings': 'Open review findings ({n})',
         'report.r_files': 'files: {f}',
         'report.r_rules': 'rules: {d}',
         'report.r_drift': 'drift: {d}',
@@ -634,6 +648,19 @@ STRINGS = {
         'sup.long_turn_bg': "ekranda 'Waiting for background work' yazıyor; genelde arka planda bir döngü/sleep "
                             '(deploy ya da CI bekleme)',
         'sup.long_turn_busy': 'ekran hâlâ çalıştığını gösteriyor',
+        'sup.long_turn_retry': 'Claude Code API isteğini tekrar tekrar deniyor ({n} deneme, yanıt yok; ekran boşta '
+                               'görünüyor); büyük olasılıkla ağ, proxy ya da API çalışmıyor',
+        'sup.api_down': '{lanes} API\'ye ulaşamıyor: Claude Code {min} dakikadır yanıt almadan yeniden deniyor. {why}. '
+                        'Şeritler deneme döngüsünde bekliyor, API yanıt verince kendiliğinden devam eder; hiçbir şey '
+                        'yazılmadı.',
+        'sup.api_back': 'API yeniden yanıt veriyor ({lanes}, {min} dakikalık denemeden sonra).',
+        'net.proxy_down': 'Şeridin kullandığı proxy yanıt vermiyor ({detail}): yeniden başlat',
+        'net.proxy_upstream': 'Şeridin kullandığı proxy yanıt veriyor ama API sunucusuna ulaşamıyor ({detail}): '
+                              'üst bağlantısı ya da DNS\'i çalışmıyor',
+        'net.dns': 'API sunucusunun adı çözülmüyor ({detail}): bu ağda DNS çalışmıyor',
+        'net.net': 'API sunucusu yanıt vermiyor ({detail}): ağ kopuk ya da onu engelliyor',
+        'net.ok': 'API sunucusuna giden yol şu an çalışıyor ({detail}): sorun API\'nin kendisinde olabilir ya da '
+                  'deneme birazdan geçecek',
         'lane.long_turn': 'tek bir yanıtta takılı · {min} dk',
         'lane.running_tests': '{min} dakikadır testler çalışıyor',
         'lane.running_cmd': '{min} dakikadır {cmd} çalışıyor',
@@ -850,6 +877,8 @@ STRINGS = {
         'report.r_needs_held': 'sana ihtiyaç var: hat {v} durumda: {why}',
         'report.r_needs_tests': 'sana ihtiyaç var: yeni test hataları ({ids})',
         'report.r_needs_goal': 'sana ihtiyaç var: hedef dosyası yok',
+        'report.r_needs_review': 'sana ihtiyaç var: incelemede {n} düzeltilmesi gereken bulgu açık kaldı ({f})',
+        'report.open_findings': 'Açık inceleme bulguları ({n})',
         'report.r_files': 'dosyalar: {f}',
         'report.r_rules': 'kurallar: {d}',
         'report.r_drift': 'kayma (drift): {d}',

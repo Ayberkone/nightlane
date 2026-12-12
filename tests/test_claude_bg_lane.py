@@ -138,6 +138,10 @@ class Base(unittest.TestCase):
             with mock.patch.object(supervisor, 'slog', lambda *a, **k: None):
                 self.ticks.append(supervisor.watchdog(self.lane, st, {}, self.clock[0]))
 
+    def units(self, n):
+        """A goal of n units, for a test whose DONE comes after n ticks (a DONE with units open is refused)."""
+        write(self.goal, '# goal\n' + ''.join(f'- [ ] U{i} u{i}\n' for i in range(1, n + 1)))
+
     def steps(self, *steps):
         write(os.path.join(self.fake, 'plan.json'), json.dumps(list(steps)))
 
@@ -193,6 +197,7 @@ class EndToEnd(Base):
 
     def test_the_prompt_echo_is_not_read_as_the_marker(self):
         # the logs show the prompt ("… `NIGHTLANE: CONTINUE` … or `NIGHTLANE: DONE` …"); the answer has no marker
+        self.units(2)
         self.steps(dict(WORK, next='U2', result='did a unit, forgot the line'),
                    dict(WORK, next='-', result='NIGHTLANE: DONE'), {'result': 'summary'})
         rc, out, st = self.run_lane()
@@ -200,6 +205,7 @@ class EndToEnd(Base):
         self.assertEqual([c['marker'] for c in st['cycles']], ['NONE', 'DONE'])
 
     def test_missing_progress_entry_resumes_the_same_session_once(self):
+        self.units(1)
         self.steps(dict(WORK, result='NIGHTLANE: CONTINUE'), dict(next='U2', result='entry written\nNIGHTLANE: DONE'),
                    {'result': 'summary'})
         rc, out, st = self.run_lane()
@@ -213,6 +219,7 @@ class EndToEnd(Base):
 
 class Stalls(Base):
     def test_usage_limit_parks_then_reruns_the_same_cycle_in_a_new_session(self):
+        self.units(1)
         self.steps({'state': 'failed', 'result': "You've hit your session limit · resets 3am"},
                    dict(WORK, next='-', result='NIGHTLANE: DONE'), {'result': 'summary'})
         parked = []
@@ -229,6 +236,7 @@ class Stalls(Base):
 
     def test_a_session_waiting_for_input_is_stopped_after_the_grace_and_retried_fresh(self):
         os.environ['NIGHTLANE_BG_WAIT_GRACE'] = '10'
+        self.units(1)
         self.steps({'state': 'blocked', 'working': 0, 'result': 'Allow this command?'},
                    dict(WORK, next='-', result='NIGHTLANE: DONE'), {'result': 'summary'})
         rc, out, st = self.run_lane()

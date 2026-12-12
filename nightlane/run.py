@@ -297,6 +297,8 @@ def failed_start_rows(at=None):
             continue
         if lane_started(e.get('goal') or '', e.get('ts') or 0):
             continue  # started late (someone answered a prompt in the tab)
+        if not os.path.isfile(str(e.get('goal') or '')):
+            continue  # its goal is gone (the worktree was removed after a land): nothing left to look at
         rows.append(f"{'not started':9} {os.path.basename(str(e.get('goal')))}  its {e.get('backend')} tab {tab} "
                     f"wrote no lane file within {START_GRACE} s; look at that tab. Launch: {e.get('launch')}")
     return rows

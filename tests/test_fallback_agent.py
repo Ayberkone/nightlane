@@ -101,6 +101,7 @@ class Fallback(Base):
         self.assertEqual(lane, 'on fallback codex until X')
 
     def test_a_limited_fallback_waits_for_the_sooner_reset(self):
+        write(self.goal, '# goal\n- [ ] U1 a\n')  # one unit: its DONE is a real one
         self.steps(limit_reply(2), DONE)
         self.codex_steps({'error': "You've hit your usage limit. Try again in 5 hours."})
         t0 = time.time()
@@ -146,7 +147,7 @@ class Fallback(Base):
 
 class ModelTag(Base):
     def test_model_tag_overrides_model_for_that_units_cycle(self):
-        write(self.goal, '# goal\n- [ ] U1 a model:claude-haiku-5-5\n- [ ] U2 b, a `model:` mention\n- [ ] U3 c\n')
+        write(self.goal, '# goal\n- [ ] U1 a model:claude-haiku-5-5\n- [ ] U2 b, a `model:` mention\n')
         self.steps(WORK, DONE)
         rc, out, st = self.run_lane('--model', 'opus')
         models = [c['argv'][c['argv'].index('--model') + 1] for c in self.calls()[:2]]

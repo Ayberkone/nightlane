@@ -251,18 +251,21 @@ class Lane(unittest.TestCase):
         self.assertEqual(st['review']['open'], [])
 
     def test_two_rounds_with_must_fix_end_the_lane_with_the_findings_recorded(self):
+        # 11 Dec: a last-round must-fix ended the lane DONE with a known bug in it (s38, done-needs-full-run). Now it
+        # becomes a unit like any round's; the lane fixes it before it can end, and there is no third round
         st = self.run_lane([MUST, 'FINDING: must-fix | app.py:1 | still unchecked | same reason'])
         self.assertEqual(st['finished_reason'], 'model reported DONE', self.text)
-        self.assertEqual(self.kinds(), ['work', 'work', 'review', 'work', 'review', 'work'])
-        self.assertEqual([f['what'] for f in st['review']['open']], ['still unchecked'])
+        self.assertEqual(self.kinds()[:6], ['work', 'work', 'review', 'work', 'review', 'work'])
+        self.assertNotIn('review', self.kinds()[5:])  # no third round
         self.assertTrue(st['review']['done'])
+        self.assertFalse(st['review'].get('open'))
+        self.assertEqual(st['review']['rounds'][1]['units'], ['R2'])
         last = self.review_events()[-1]
-        self.assertTrue(last.startswith('round 2: 1 must-fix still open after 2 rounds, the lane ends — '
-                                        'must-fix app.py:1: still unchecked'), last)
+        self.assertTrue(last.startswith('round 2 (last): 1 must-fix → R2 — the lane fixes it before it can end'), last)
         goal = read(self.goal)
-        self.assertNotIn('R2', goal)
-        self.assertRegex(goal, r'(?m)^- \[ \] U3 Review: .*\n  - review: 1 must-fix finding still open after 2 rounds')
-        self.assertIn('must-fix still open after 2 rounds — recorded for the morning', self.text)
+        self.assertRegex(goal, r'(?m)^- \[x\] R2 Review finding: still unchecked \(app.py:1\) done: [0-9a-f]{7}$')
+        self.assertRegex(goal, r'(?m)^- \[x\] U3 Review: .* done: [0-9a-f]{7}\n  - closed by nightlane: ')
+        self.assertNotRegex(goal, r'(?m)^- \[ \]')  # a lane that ends DONE has nothing open
 
     def test_no_review_skips_it(self):
         st = self.run_lane([MUST], '--no-review')
@@ -270,6 +273,9 @@ class Lane(unittest.TestCase):
         self.assertNotIn('review', self.kinds())
         self.assertNotIn('review', st)
         self.assertEqual(self.review_events(), [])
+        # nobody reviews, so nightlane closes the plan's Review unit itself, saying so
+        self.assertRegex(read(self.goal), r'(?m)^- \[x\] U3 Review: .* done: [0-9a-f]{7}\n'
+                                          r'  - closed by nightlane: no Verify-all in the goal; review off')
 
     def test_review_model_runs_the_review_on_that_model(self):
         self.run_lane(['REVIEW: CLEAN'], '--review-model', 'opus-x', '--model', 'small-y')

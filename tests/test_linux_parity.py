@@ -7,7 +7,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from test_headless import Base, git  # noqa: E402
+from test_headless import Base, git, write  # noqa: E402
 from nightlane import core, headless, supervisor  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
 from _fsutil import _r  # noqa: E402
@@ -210,6 +210,7 @@ class Watchdog(WatchdogBase):
     def test_real_restart_continues_the_lane_at_its_cycle(self):
         """End to end: a lane whose runner is gone at cycle 2 → the watchdog starts a real detached runner, which
         picks the lane up at cycle 2 with the fake agent, finishes it, and logs to <lane>.runner.log."""
+        write(self.goal, '# goal\n- [ ] U1 a\n')  # one unit: its DONE is a real one
         self.steps({'commit': True, 'tick': True, 'next': 'U2', 'result': 'did U1\nNIGHTLANE: DONE'})
         self.lane(start_sha=git(self.repo, 'rev-parse', 'HEAD'), start_units=0, started=core.now().isoformat(),
                   cycle_started=time.time(), agents_this_cycle=0)
