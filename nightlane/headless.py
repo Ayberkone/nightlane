@@ -959,6 +959,7 @@ def start(a, out=None):
               'backend': 'headless', 'cwd': cwd, 'repo': repo, 'cycle_started': time.time(),
               'start_sha': core.head_sha(repo) if repo else None, 'start_units': core.units_done(goal),
               'start_next': core.progress_next(progress)}
+        st['window'] = int((deadline - core.now()).total_seconds())  # a revive past the deadline gets this span again
         core.record_branch(st)
         from nightlane import baseline  # only a new lane; a continued one keeps the baseline it has
         base_line = baseline.begin(st, s, core.STATE_DIR, no_flag=getattr(a, 'no_baseline', False))

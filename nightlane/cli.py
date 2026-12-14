@@ -106,8 +106,10 @@ lane (inside the agent's terminal tab):
                        your other tabs that came back as a shell: list them, ask once (y/N), restart each with the
                        command cmux recorded for it (never done by the supervisor)
   remind add <HH:MM|YYYY-MM-DD HH:MM> "<text>" [--tab T] | remind list | remind rm <id>
-  selfcheck [--days N] [--all] [--json]   check nightlane's guesses about its tabs against Claude Code's transcripts
                        a reminder the supervisor types into the manager tab when due (survives crash + reboot)
+  selfcheck [--days N] [--all] [--json] [--dry-run]
+                       check nightlane's guesses about its tabs against Claude Code's transcripts, and list every nudge
+                       ("continue", "why idle") you had to type, with why nothing moved (--dry-run: report only, record nothing)
   report [--since 12h] [--lang en|tr] [--json | --pr-body] [--lane L] [--out F] [--notify]
                        the morning report: what is proven, what is only claimed, what needs you
                        (--pr-body: as a GitHub PR description, for gh pr create --body-file)

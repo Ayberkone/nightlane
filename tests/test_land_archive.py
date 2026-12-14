@@ -1,6 +1,6 @@
 """The lane's goal and progress files don't land in the base: the merge result leaves them out (they stay in
 the lane branch's history) and `land` copies both to an archive folder (config `land_archive`, default
-`<state dir>/landed/<repo name>/`). When the base already tracks them they are left as they are."""
+`<state dir>/landed/<repo name>/`). When the base already tracks them they are merged as they are, and archived too."""
 import os, sys, unittest
 from unittest import mock
 
@@ -67,7 +67,12 @@ class LandArchive(u1.LandCase):
         self.assertIn('NIGHTLANE-demo.md', files)
         self.assertIn('NIGHTLANE-demo-PROGRESS.md', files)
         self.assertEqual(git(self.repo, 'show', 'base:NIGHTLANE-demo-PROGRESS.md'), '# progress\n\nU1 done')
-        self.assertFalse(os.path.exists(self.archive()))
+        # 13 Dec: still archived, or the report reads the landed lane as "goal file moved or deleted" once the
+        # worktree is gone (`nightlane run` asks for the goal to be committed before the lane starts)
+        with open(os.path.join(self.archive(), 'NIGHTLANE-demo-PROGRESS.md')) as f:
+            self.assertEqual(f.read(), '# progress\n\nU1 done\n')
+        self.assertTrue(os.path.isfile(os.path.join(self.archive(), 'NIGHTLANE-demo.md')))
+        self.assertNotIn('left out of', out)
 
     def test_land_archive_config_relative_to_repo_root(self):
         self.lane_with_progress()

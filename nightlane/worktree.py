@@ -85,11 +85,21 @@ def lane_worktrees(repo):
 
 
 def info(repo):
-    """{'branch': name or None (detached), 'worktree': True when repo is a linked worktree} — for state/report."""
-    ok, br = _git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')
-    branch = br if ok and br and br != 'HEAD' else None
-    ok1, gd = _git(repo, 'rev-parse', '--git-dir')
-    ok2, cd = _git(repo, 'rev-parse', '--git-common-dir')
+    """{'branch': name or None (detached), 'worktree': True when repo is a linked worktree} — for state/report.
+    One git call; an unborn branch (no commit yet) fails it as a whole, and then each part is asked alone."""
+    ok, out = _git(repo, 'rev-parse', '--git-dir', '--git-common-dir', '--abbrev-ref', 'HEAD')
+    lines = out.splitlines() if ok else []
+    if len(lines) == 3:
+        gd, cd, br = lines
+        ok1 = ok2 = True
+    elif 'not a git repository' in out:
+        return {'branch': None, 'worktree': False}
+    else:
+        ok, br = _git(repo, 'rev-parse', '--abbrev-ref', 'HEAD')
+        br = br if ok else ''
+        ok1, gd = _git(repo, 'rev-parse', '--git-dir')
+        ok2, cd = _git(repo, 'rev-parse', '--git-common-dir')
+    branch = br if br and br != 'HEAD' else None
     linked = bool(ok1 and ok2) and (os.path.realpath(os.path.join(repo, gd))
                                     != os.path.realpath(os.path.join(repo, cd)))
     return {'branch': branch, 'worktree': linked}

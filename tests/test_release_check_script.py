@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _fsutil  # noqa: E402  (first: clean NIGHTLANE_* env, sandboxed HOME)
+import _release_check  # noqa: E402
 import shutil
 import stat
 import subprocess
@@ -47,7 +48,7 @@ class ReleaseCheck(unittest.TestCase):
         self.assertIn('unknown option: --bogus', p.stderr)
 
     def test_quick_runs_every_first_run_step_and_passes(self):
-        p = run('--quick')
+        p = _release_check.quick_run()  # the same run test_readme_on_pypi checks the pypi-page row of
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         rows = table(p.stdout)
         for s in ('build', 'twine', 'venv'):

@@ -349,8 +349,11 @@ def archive_dir(repo):
 
 
 def lane_files(lane, repo, old):
-    """The lane's goal and progress files the base does not track: [(path from the repo root, file in the lane
-    worktree or None, committed on the lane branch?)]. Files the base already tracks are left out (left alone)."""
+    """The lane's goal and progress files: [(path from the repo root, file in the lane worktree or None, left out of
+    the merge?)]. A file the base does not track and the lane branch committed is left out of the merge; a file the
+    base already tracks stays in the merge as it is (third field False), but is still archived: `nightlane run` asks
+    for the goal to be committed before the lane starts, and without its copy the report read the landed lane as
+    "goal file moved or deleted" once its worktree was gone (13 Dec)."""
     goal, wt, branch = lane.get('goal'), lane.get('worktree'), lane['branch']
     if goal:
         names = {os.path.basename(goal), os.path.basename(worktree.progress_of(goal))}
@@ -366,10 +369,9 @@ def lane_files(lane, repo, old):
                 rels.add(os.path.relpath(_real(f), _real(wt)))
     rows = []
     for rel in sorted(rels):
-        if _git(repo, 'cat-file', '-e', f'{old}:{rel}')[0]:
-            continue  # the base keeps it in git: leave it as it is
+        tracked = _git(repo, 'cat-file', '-e', f'{old}:{rel}')[0]  # the base keeps it in git: merged as it is
         src = os.path.join(wt, rel) if wt and os.path.isfile(os.path.join(wt, rel)) else None
-        rows.append((rel, src, rel in committed))
+        rows.append((rel, src, rel in committed and not tracked))
     return rows
 
 
@@ -609,8 +611,10 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
     if cmd:
         say(f'checking the merge: {cmd}')
         try:
-            r = subprocess.run(cmd, shell=True, cwd=wt, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, stdin=subprocess.DEVNULL)
+            from nightlane import slots
+            with slots.Slot(f'land {branch}: {cmd}', say=lambda m: say('  ' + m)):
+                r = subprocess.run(cmd, shell=True, cwd=wt, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, stdin=subprocess.DEVNULL)
             rc, output = r.returncode, r.stdout or ''
         except OSError as e:
             rc, output = 1, str(e)
@@ -654,7 +658,7 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
     dest, copied = archive(repo, branch, extra) if extra else (archive_dir(repo), [])
     if copied:
         names = ', '.join(os.path.basename(c) for c in copied)
-        say(f'  goal and progress files ({names}) are not in {base}; copied to {dest}')
+        say(f'  goal and progress files ({names}) copied to {dest}' + (f'; left out of {base}' if drop else ''))
     if not keep:
         _, lines = cleanup(repo, lane, base, home, copied)
         for line in lines:

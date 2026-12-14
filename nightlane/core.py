@@ -21,7 +21,9 @@ Hooks: nightlane.py hook-stop | hook-prompt | hook-agent | hook-tool | hook-noti
        hook-notify   (Notification): permission / needs-input / elicitation → state.attention, one Telegram per episode;
                      quota_auto_resume_stale|disabled → attention limit_stale|limit_parked; _fired → logged
        hook-stopfail (StopFailure): rate_limit → state.limit {until, kind, raw} (reset parsed from the message,
-                     fallback 45 min); billing / auth / account hold (and spend-limit wording) → status blocked + alert
+                     fallback 45 min); billing / auth / account hold (and spend-limit wording) → status blocked + alert;
+                     any other error (proxy, server) → state.stopfail {error, raw, ts, n, since}: the supervisor
+                     resumes within minutes (backoff ≤ 10 min), alerts at 2 in a row; a tool use clears it
        hook-tool     (PostToolUse) + hook-prompt + hook-agent: the session moves again → attention / limit cleared
 Cycle end (hook-stop): a Stop whose `background_tasks[]` still lists a live task defers the /clear to the next Stop
        (the marker is remembered), at most DEFER_STOPS times (2) and DEFER_CAP s (1200); a cycle whose live tasks all
@@ -558,6 +560,43 @@ def duration_secs(text):
         return None
     secs = int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60
     return secs or None
+
+
+def fresh_window(st, s, how):
+    """The owner revived lane `st` (unpause after their chat, `nightlane resume`, a pasted CONTINUE marker) after its
+    deadline, with units still open: it gets a fresh window (now + its original start→deadline span) instead of
+    running one cycle and finishing "deadline reached" (12 Dec: three lanes revived past a deadline lost to a proxy
+    outage did exactly that with 2/4, 1/9 and 4/8 units done). In place, logged; the new deadline, or None."""
+    try:
+        dl = dt.datetime.fromisoformat(st['deadline'])
+        # the window the lane was started with: `started` never moves, so after a first revive deadline − started
+        # holds the whole dead gap and every later revive would get a bigger window (review R1)
+        span = dt.timedelta(seconds=int(st['window'])) if st.get('window') else \
+            dl - dt.datetime.fromisoformat(st['started'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    at = now()
+    if at < dl or span.total_seconds() <= 0:
+        return None
+    try:
+        from nightlane import review
+        left = review.open_units(st['goal'])
+    except Exception:  # noqa: BLE001 — an unreadable goal: no fresh window, the lane ends as before
+        return None
+    if not left:
+        return None
+    new = (at + span).replace(microsecond=0)
+    st['deadline'] = new.isoformat(timespec='seconds')
+    st['window'] = int(span.total_seconds())  # a record from before `window`: keep this span for later revives
+    # the fresh window replaces the time lost before the revive: an open StopFailure run must not add its whole
+    # outage on top when clear_attention ends it (review R4), and a retry streak counts only from here on
+    st['fresh_at'] = int(time.time())
+    sf = st.get('stopfail')
+    if isinstance(sf, dict) and sf.get('since'):
+        sf['since'], sf['slept'] = st['fresh_at'], 0
+    log(f"deadline moved to {new:%H:%M} (revived {how} after the deadline {dl:%H:%M} with {len(left)} units open: "
+        f"a fresh {int(span.total_seconds() // 60)} min window)", s)
+    return new
 
 
 def budget_left(st, at=None):
@@ -1902,6 +1941,7 @@ def overnight_hint():
 
 
 _PASTED_RE = re.compile(r'\s*<pasted_content\b[^>]*>\s*')
+_TYPED_CONTINUE_RE = re.compile(r'\s*(?:<pasted_content\b[^>]*>\s*)?NIGHTLANE:?\s*CONTINUE\b')
 
 
 # Text nightlane itself types into a live lane tab besides its own prompts: an owner's inbox answer (ask.message),
@@ -1975,6 +2015,11 @@ def hook_prompt(payload):
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit',
                                                  'additionalContext': OWNER_TOOK_CTX}}))
         return 0
+    if st and not kind and st.get('status') in ('running', 'stalled') and _TYPED_CONTINUE_RE.match(prompt):
+        # the owner pasted the lane's own marker to revive it (06 Dec, 12 Dec): past the deadline it gets a fresh window
+        if fresh_window(st, surface(), 'by a typed CONTINUE'):
+            awake_again(st)
+            save(st)
     if st and kind:
         if st.get('status') == 'stalled' and kind in (RESUME_PREFIX, REVIEW_PREFIX):
             # Before, the review prompt was never acked → the spawn script marked the lane stalled
@@ -2215,18 +2260,64 @@ def hook_stopfail(payload):
         notify(t('core.limit', goal=os.path.basename(st['goal']), cycle=st['cycle'], kind=kind, at=until[11:16])
                + ('' if parsed else t('core.limit_guess')))
         return 0
-    log(f'StopFailure {err or "?"} (logged only): {text[:200]}', s)
+    # any other failure (a proxy that refused the tunnel, a server error) ended the reply and left the tab idle: it
+    # is marked, so the supervisor resumes the lane within minutes, not after its 50-min silence check (12 Dec: a lane
+    # lost 3 h to three proxy failures, each one sitting until the silence check). `n` counts the failures in a row:
+    # real work (a tool use) clears the mark.
+    old = st.get('stopfail') if isinstance(st.get('stopfail'), dict) else {}
+    nowts = int(time.time())
+    n = int(old.get('n') or 0) + 1
+    st['stopfail'] = {'error': err or '?', 'raw': text[:300], 'ts': nowts, 'n': n, 'since': old.get('since') or nowts,
+                     'cycle_started': st.get('cycle_started'), 'slept': old.get('slept') or 0}
+    save(st, s)
+    log(f'StopFailure {err or "?"} (failure {n} in a row; the supervisor resumes the lane in minutes): {text[:200]}', s)
+    event('stall', st, s, f'reply failed ({err or "?"}, {n} in a row): {text[:120]}')
     return 0
 
 
-def clear_attention(s, why):
-    """The session moved again (a prompt or a tool use) → the attention / limit episode is over."""
+DEAD_MIN = 60  # a dead turn shorter than this does not move the deadline
+
+
+def shift_deadline(st, secs):
+    """Move `st`'s deadline later by `secs` (in place): time the lane could not work (the Mac asleep, a reply dead on
+    an API error) must not use up its window. The new deadline (datetime), or None when there is none to move."""
+    if not st.get('deadline') or secs <= 0:
+        return None
+    new = dt.datetime.fromisoformat(st['deadline']) + dt.timedelta(seconds=int(secs))
+    st['deadline'] = new.isoformat(timespec='seconds')
+    awake_again(st)
+    return new
+
+
+def awake_again(st):
+    """The deadline of a working lane moved: its caffeinate was set for the old one and would let the Mac idle-sleep
+    through the time the lane just got back (review R5). A paused lane gets it again at unpause."""
+    if st.get('status') in ('running', 'stalled'):
+        keep_awake(st)
+
+
+def clear_attention(s, why, work=False):
+    """The session moved again (a prompt or a tool use) → the attention / limit episode is over. Real work (`work`:
+    a tool or subagent ran, not just a prompt typed) also ends a run of failed replies (`stopfail`)."""
     try:
         st = load(s)
-        if not st or not (st.get('attention') or st.get('limit')):
+        sf = work and st and st.get('stopfail')
+        if not st or not (st.get('attention') or st.get('limit') or sf):
             return
+        if sf:
+            st.pop('stopfail', None)
+            log(f"reply failures over: {why} (after {sf.get('n') if isinstance(sf, dict) else '?'} in a row)", s)
+            # the reply sat dead from the first failure until now: that time goes back on the deadline (12 Dec: lanes
+            # dead 1-9 h on a proxy outage were revived past their deadline and finished with units open)
+            lost = (time.time() - (sf.get('since') or time.time()) - (sf.get('slept') or 0)) if isinstance(sf, dict) else 0
+            new = shift_deadline(st, lost) if lost >= DEAD_MIN and st.get('status') in LIVE else None
+            if new:
+                save(st, s)
+                log(f"deadline moved to {new:%H:%M} ({int(lost // 60)} min lost to {sf.get('error') or '?'})", s)
         was = {k: st.pop(k) for k in ('attention', 'limit') if st.get(k)}
         save(st, s)
+        if not was:
+            return
         for k, v in was.items():  # after the pop, so the sidebar paints the cleared state
             event(k, st, s, f"cleared ({why}; was {v.get('kind')})")
         log(f'attention/limit cleared: {why}', s)
@@ -2578,7 +2669,7 @@ def cli(argv):
         if not isinstance(payload, dict):
             payload = {}
         if cmd in ('hook-prompt', 'hook-agent', 'hook-bash', 'hook-tool'):
-            clear_attention(s, f"{cmd[5:]} {payload.get('tool_name') or ''}".strip())
+            clear_attention(s, f"{cmd[5:]} {payload.get('tool_name') or ''}".strip(), work=cmd != 'hook-prompt')
         rc = HOOKS[cmd](payload)
         heartbeat(s, payload)
         manager_session(s, payload)
@@ -2621,6 +2712,7 @@ def cli(argv):
               'max_agents': a.max_agents, 'agents_this_cycle': 0, 'started': now().isoformat(timespec='seconds'),
               'deadline': deadline.isoformat(timespec='seconds'), 'surface': s,
               'cycle_started': time.time()}
+        st['window'] = int((deadline - now()).total_seconds())  # a revive past the deadline gets this span again
         bk_name = backends.resolve(a.backend) if backends else 'cmux'
         st['backend'] = bk_name  # the supervisor reaches this lane through the backend it started on
         if bk_name == 'tmux':
@@ -2690,6 +2782,7 @@ def cli(argv):
             log(f"UNQUARANTINED by command (was {(st.get('quarantined') or {}).get('reason')})", s)
             st.pop('quarantined', None)
         st['status'] = 'running'
+        fresh_window(st, s, 'by command')
         keep_awake(st)
         save(st, s)
         log(f"RESUME by command at cycle {st['cycle']}", s)
@@ -2728,6 +2821,8 @@ def cli(argv):
         st['status'] = 'running'
         log(f"UNPAUSED at cycle {st['cycle']}" + (f' (cycle ended {end} while paused)' if end else ''), s)
         event('pause', st, s, 'unpaused')
+        if end != 'DONE':
+            fresh_window(st, s, 'by unpause')
         if end == 'DONE':
             finish(st, s, done_reason(st), summarize=True)
         elif end == 'CONTINUE':

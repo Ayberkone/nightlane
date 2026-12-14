@@ -4,8 +4,8 @@ The evidence, 8 Dec: three managers (one per repo) sat idle for hours with every
 woke a manager; once it answered that wake and stopped, nothing asked it again. And at 12:39 the supervisor itself
 exited ("nothing to supervise for 30 min"), so even a new lane end would have reached nobody.
 
-Now a manager whose repo has had no lane running for MGR_NUDGE s is woken ONCE, re-armed only when a lane of its repo
-runs again; and the supervisor does not exit while a registered manager tab still exists. Fake clock; no wall clock."""
+Now a manager whose repo has had no lane running for MGR_NUDGE s is woken, asked again with backoff unless it replied
+"nothing can start", re-armed when a lane of its repo runs again; and the supervisor does not exit while a registered manager tab still exists. Fake clock; no wall clock."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import json, os, unittest
@@ -13,6 +13,7 @@ from unittest import mock
 
 import test_handoff_only_new_ends as h1  # noqa: E402  module import: its test classes must not run twice
 from nightlane import supervisor  # noqa: E402
+from nightlane.backends.fake import FakeBackend  # noqa: E402
 
 T0 = h1.T0
 
@@ -33,7 +34,10 @@ class Base(h1.Base):
 
 class IdleManager(Base):
     def test_no_lane_for_15_min_wakes_the_manager_once_over_two_hours(self):
-        self.ticks(T0, 120)
+        # a manager that answers "nothing can start" rests (4 h); one that says nothing is asked again (busy_means_working)
+        said = FakeBackend(ready={'MGR': 'idle'}, screens={'MGR': '⏺ Nothing can start: all wait on the owner.\n\n❯ '})
+        with mock.patch.object(supervisor, 'bk', lambda s=None: said):
+            self.ticks(T0, 120)
         self.assertEqual(len(self.nudges()), 1, self.wakes)
 
     def test_not_before_15_min(self):

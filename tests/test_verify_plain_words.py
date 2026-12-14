@@ -3,6 +3,7 @@ cut at a word boundary and ends with "…", not mid-word."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import os, sys, unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -17,8 +18,10 @@ LONG = ('feat: U1 the report and verify say what is true in plain words for a fi
 class Plurals(Repo):
     def counted(self, n):
         """An audit with n of every counted thing: alt-notation shas, verify commands run, ticks dated by unit line."""
-        shas = [self.commit(f'U{i} work', {f'f{i}.txt': f'{i}\n'}) for i in range(1, n + 1)]
-        self.set_goal(''.join(f'- [x] U{i} a. commit {s[:7]}\n' for i, s in enumerate(shas, 1)))
+        # commit_sha: a short sha with no digit is rightly not read as a sha (ALT_SHA_RE), and the tick would then be
+        # matched by its commit subject instead (13 Dec: '2 shas read from another notation' read 1)
+        shas = [self.commit_sha(f'U{i} work', {f'f{i}.txt': f'{i}\n'}, 7) for i in range(1, n + 1)]
+        self.set_goal(''.join(f'- [x] U{i} a. commit {s}\n' for i, s in enumerate(shas, 1)))
         res = self.audit()
         res['summary'].update(verify_ran=n, unit_age=True, unit_dated=n)
         return res
@@ -48,6 +51,33 @@ class Plurals(Repo):
         self.assertIn('2 shas read from another notation', txt)
         self.assertIn('2 verify commands run', txt)
         self.assertIn('2 ticks dated by', txt)
+
+
+class PluralsAllLetterSha(Plurals):
+    """Fixed commit dates make every sha the same on each run; at U2_DATE the U2 commit's short sha is all letters
+    (bcbfece), the case that made Plurals.test_two_of_each fail now and then. The fixture must still give 2 alt shas."""
+    BASE_DATE, U2_DATE = '1700000000 +0000', '1700001561 +0000'
+
+    def setUp(self):
+        env = mock.patch.dict(os.environ, GIT_AUTHOR_DATE=self.BASE_DATE, GIT_COMMITTER_DATE=self.BASE_DATE)
+        env.start()
+        self.addCleanup(env.stop)
+        super().setUp()
+
+    def commit(self, msg, files=None):
+        date = self.U2_DATE if msg.startswith('U2 work') else self.BASE_DATE
+        with mock.patch.dict(os.environ, GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date):
+            return super().commit(msg, files)
+
+    def test_the_fixed_dates_give_an_all_letter_short_sha(self):
+        sha = self.commit('U1 work', {'f1.txt': '1\n'})
+        u2 = self.commit('U2 work', {'f2.txt': '2\n'})
+        self.assertFalse(any(ch.isdigit() for ch in u2[:7]), (sha, u2))  # else the date no longer makes the case
+
+    def test_two_alt_shas_even_when_a_short_sha_is_all_letters(self):
+        res = self.counted(2)
+        self.assertEqual([bool(r['sha_from']) for r in res['units']], [True, True], res['units'])
+        self.assertIn('2 shas read from another notation', verify.render_markdown(res))
 
 
 class LongSubject(Repo):

@@ -261,5 +261,29 @@ class Wiring(Base):
         self.assertIn('nightlane suggest approve', ref)
 
 
+class NotAProposal(Base):
+    """14 Dec: `nightlane suggest list` filed a suggestion with the text "list" for the owner to decide."""
+
+    def test_list_and_ls_list_instead_of_filing(self):
+        ask.suggest('Start W130', at=AT)
+        for word in (['list'], ['ls'], ['list', '--all']):
+            rc, out, _ = self.cli(word)
+            self.assertEqual(rc, 0, word)
+            self.assertIn('Start W130', out)
+        self.assertEqual([x['text'] for x in ask.suggestions(all_=True)], ['Start W130'])
+
+    def test_a_lone_subcommand_word_is_refused(self):
+        for argv in (['approve'], ['skip', 'nope'], ['show', 's1'], ['status'], ['help'], ['Delete', 's2']):
+            rc, out, err = self.cli(argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn('looks like a subcommand', err)
+        self.assertEqual(ask.suggestions(all_=True), [])
+
+    def test_a_sentence_starting_with_such_a_word_is_still_a_proposal(self):
+        rc, out, _ = self.cli(['Open a docs lane for the CLI page'])
+        self.assertEqual(rc, 0)
+        self.assertEqual([x['text'] for x in ask.suggestions()], ['Open a docs lane for the CLI page'])
+
+
 if __name__ == '__main__':
     unittest.main()

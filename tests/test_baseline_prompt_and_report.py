@@ -20,8 +20,10 @@ def done(failed=(), duration=272.0, exit_=None):
 class PromptText(unittest.TestCase):
     def test_duration_and_timeout(self):
         t = baseline.prompt_text(done(duration=272.0))
-        self.assertIn('Verify-all takes about 5 min: give it a timeout of at least 10 min', t)
-        self.assertIn('Bash timeout 600000', t)
+        # R1: through `--suite` the slot wait has no bound, so the old "timeout of at least 2n min" advice is gone
+        self.assertIn('Verify-all takes about 5 min, not counting the wait for a test slot.', t)
+        self.assertIn('always run it in the background and wait for it inside this cycle', t)
+        self.assertNotIn('Bash timeout 600000', t)
         self.assertNotIn('already failed', t)
 
     def test_long_run_goes_to_the_background(self):

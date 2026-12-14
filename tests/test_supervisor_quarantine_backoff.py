@@ -15,6 +15,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _f
 from _fsutil import _r, _rj, _wj  # noqa: E402
 
 
+def written_during(hb, t0, t1):
+    """The heartbeat came from a tick that ran between t0 and t1 (`ts` is the tick's start, truncated to whole s)."""
+    return isinstance(hb.get('ts'), int) and int(t0) <= hb['ts'] <= t1
+
+
+class HeartbeatWindow(unittest.TestCase):
+    """The heartbeat check holds however long the tick takes, and still rejects a heartbeat from before the tick."""
+    def test_a_slow_tick_under_load_still_counts(self):
+        t0 = 1_800_000_000.4
+        hb = {'ts': int(t0)}  # the tick started at t0 and took 30 s (two suites at once)
+        self.assertTrue(written_during(hb, t0, t0 + 30))
+        self.assertFalse(abs(hb['ts'] - (t0 + 30)) <= 5)  # the old check failed exactly here
+
+    def test_a_heartbeat_from_before_the_tick_is_rejected(self):
+        t0 = 1_800_000_000.4
+        self.assertFalse(written_during({'ts': int(t0) - 3}, t0, t0 + 1))  # the old 5 s slack let this pass
+        self.assertFalse(written_during({'ts': int(t0) + 5}, t0, t0 + 1))  # from a later tick
+        self.assertFalse(written_during({}, t0, t0 + 1))
+
+
 class SupervisorU7(unittest.TestCase):
     def setUp(self):
         base.Supervisor.setUp(self)
@@ -151,19 +171,27 @@ class SupervisorU7(unittest.TestCase):
         self.assertGreaterEqual(self.mem()['next_resume'] - time.time(), 59)  # floor min(BACKOFF, 60)
 
     # ---- dead-man switch
+    def tick_window(self):
+        """Run one tick; return (heartbeat, start, end). `ts` is the tick's start time, so the right check is that it
+        lies inside this call's window — not within N s of the clock afterwards, which only measured how long the tick
+        took (12 Dec: failed while a second suite loaded the machine, passed alone)."""
+        t0 = time.time()
+        self.sup('tick')
+        t1 = time.time()
+        return _rj(os.path.join(self.state, 'supervisor', 'heartbeat.json')), t0, t1
+
     def test_every_tick_writes_the_heartbeat(self):
         self.start()
-        self.sup('tick')
-        hb = _rj(os.path.join(self.state, 'supervisor', 'heartbeat.json'))
-        self.assertLessEqual(abs(hb['ts'] - time.time()), 5)
+        hb, t0, t1 = self.tick_window()
+        self.assertTrue(written_during(hb, t0, t1), (hb.get('ts'), t0, t1))
         self.assertEqual(hb['lanes'], {'LANE': 'running'})
         self.assertEqual(hb['version'], sup.VERSION)
         self.assertIsInstance(hb['pid'], int)
 
     def test_heartbeat_written_with_no_lanes(self):
-        self.sup('tick')
-        hb = _rj(os.path.join(self.state, 'supervisor', 'heartbeat.json'))
+        hb, t0, t1 = self.tick_window()
         self.assertEqual(hb['lanes'], {})
+        self.assertTrue(written_during(hb, t0, t1), (hb.get('ts'), t0, t1))
 
     # ---- launchd
     def test_install_launchd_writes_the_plist_and_does_not_load_it(self):

@@ -60,8 +60,11 @@ _os.environ['NIGHTLANE_CONFIG'] = _os.path.join(SANDBOX, 'config.toml')
 # 9 Dec: the supervisor's hourly selfcheck reads Claude Code transcripts and keeps a machine-wide findings file.
 _os.environ['NIGHTLANE_SELFCHECK_FILE'] = _os.path.join(SANDBOX, 'selfcheck.json')
 _os.environ['NIGHTLANE_SELFCHECK_PROJECTS'] = _os.path.join(SANDBOX, 'claude-projects')
+# suite-speed U7: full Verify-all runs take a machine-wide test slot; the suite's own (fake) runs use a folder of
+# their own, so a test never waits behind, or holds up, a real suite on the machine.
+_os.environ['NIGHTLANE_SUITE_SLOTS_DIR'] = _os.path.join(SANDBOX, 'slots')
 SANDBOX_VARS = ('NIGHTLANE_STATE_DIR', 'NIGHTLANE_DASHBOARD_DIR', 'NIGHTLANE_CONFIG', 'NIGHTLANE_SELFCHECK_FILE',
-                'NIGHTLANE_SELFCHECK_PROJECTS')
+                'NIGHTLANE_SELFCHECK_PROJECTS', 'NIGHTLANE_SUITE_SLOTS_DIR')
 # W46: a test lane's state may name a cmux surface; the suite runs inside a real cmux tab, so posting would reach
 # the owner's real sidebar. Off for the whole run; tests/test_cmux_notify.py turns it on with a fake cmux.
 _os.environ['NIGHTLANE_NOTIFY_CMUX'] = 'off'
@@ -74,6 +77,9 @@ _os.environ['NIGHTLANE_LANE_REVIEW'] = 'off'
 # W90: a dashboard build would read the real `cmux tree` for its "can close" tabs; off for the whole run.
 # tests/test_dashboard_can_close.py turns it on with a fake tree.
 _os.environ['NIGHTLANE_DASH_TABS'] = 'off'
+# R5 (finished-but-wanted): a moved deadline restarts a working lane's caffeinate / systemd-inhibit, which would outlive
+# the test by hours. Off for the whole run; tests that check keep-awake clear it themselves with a fake Popen.
+_os.environ['NIGHTLANE_NO_CAFFEINATE'] = '1'
 # W93: `nightlane start` now ensures the supervisor; a test start must not leave a detached supervisor behind (in a
 # lane's worktree it would even start the installed copy). Off for the whole run; the ensure tests clear it themselves.
 _os.environ['NIGHTLANE_SUP_NO_DAEMON'] = '1'
@@ -87,7 +93,7 @@ _os.environ['NIGHTLANE_CMUX_HOME'] = 'off'
 _os.environ['NIGHTLANE_PLAN_AGENT'] = 'off'
 SUITE_VARS = SANDBOX_VARS + ('NIGHTLANE_NOTIFY_CMUX', 'NIGHTLANE_BASELINE', 'NIGHTLANE_LANE_REVIEW', 'NIGHTLANE_DASH_TABS',
                              'NIGHTLANE_SUP_NO_DAEMON', 'NIGHTLANE_CMUX_HOME', 'NIGHTLANE_PLAN_AGENT',
-                             'NIGHTLANE_INBOX_SERVER')
+                             'NIGHTLANE_INBOX_SERVER', 'NIGHTLANE_NO_CAFFEINATE')
 
 
 # --- v3 U40: suite speed guard -------------------------------------------------------------------------------

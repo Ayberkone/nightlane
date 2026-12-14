@@ -11,6 +11,7 @@ Protocol (see `Backend`):
     readiness(target, workspace=None) -> 'idle' | 'busy' | 'input' | None
     is_busy(target, workspace=None) -> bool | None  readiness() folded to a yes/no
     has_draft(target) -> bool | None                text sits unsent in the prompt (None = cannot tell)
+  prompt_state(backend, target) -> 'drafted' | 'idle' | 'busy' | 'unknown'   the one question to ask before typing
     tab_exists(target) -> bool | None
     agent_state(target) -> 'agent' | 'shell' | 'gone' | None   what runs in the tab (never type into a shell)
     new_tab(cwd=None, command=None, name=None) -> str | None   the new tab's id
@@ -56,6 +57,64 @@ def screen_dialog(screen):
     """True when the bottom of the screen shows a selection dialog waiting for an answer."""
     tail = '\n'.join((screen or '').splitlines()[-25:])
     return bool(DIALOG_RE.search(tail))
+# Claude Code's input line: `> text` (newer, between two rules) or `│ > text │` (boxed); `❯` in some themes
+PROMPT_RE = re.compile(r'^\s*[│|]?\s*[>❯]\s?(.*?)\s*[│|]?\s*$')
+PLACEHOLDER_RE = re.compile(r'^Try "')  # the dim hint Claude Code shows in an empty prompt
+# The line that closes the input box: a plain rule (`────`) or the boxed prompt's bottom (`╰───╯`)
+PROMPT_END_RE = re.compile(r'^\s*[╰└]?[─━]{3,}')
+# A selection menu (a permission dialog): `❯ 1. Yes` with `  2. …` under it is not a prompt with text in it
+MENU_RE = re.compile(r'^\d+\.\s')
+MENU_NEXT_RE = re.compile(r'^\s*[│|]?\s+\d+\.\s')
+
+
+def screen_draft(screen):
+    """True = text sits unsent in the agent's prompt; False = the prompt is empty; None = no prompt line seen.
+    A multi-line draft whose first line is blank (`> ` then `  more text`) is a draft too: the lines between the
+    prompt line and the rule that closes the input box count, so nothing is typed into the owner's half-written text.
+    A pasted block shows as `> [Pasted text #1 +12 lines]`: text on the prompt line, a draft. A dialog's option list
+    (`❯ 1. Yes` over `  2. No`) is no prompt at all: None, so a dialog is never taken for the owner's text."""
+    if screen is None:
+        return None
+    lines = screen.rstrip().splitlines()  # capture-pane pads to the pane height with blank lines
+    tail = lines[-20:]
+    for i in range(len(tail) - 1, -1, -1):
+        m = PROMPT_RE.match(tail[i])
+        if not m:
+            continue
+        text = m.group(1).strip()
+        if MENU_RE.match(text) and any(MENU_NEXT_RE.match(ln) for ln in tail[i + 1:i + 3]):
+            return None  # the cursor of a dialog's option list: no prompt seen (prompt_state → busy/unknown)
+        if text:
+            return not PLACEHOLDER_RE.match(text)
+        below = tail[i + 1:]
+        end = next((j for j, ln in enumerate(below) if PROMPT_END_RE.match(ln)), None)
+        if end is None:  # no closing rule seen: what follows may be the footer, not the prompt
+            return False
+        return any(ln.strip(' \t│|') for ln in below[:end])
+    return None
+
+
+def prompt_state(b, target):
+    """Ask before typing into a tab: 'drafted' (text sits unsent in its prompt: never type, never clear),
+    'idle' (an empty prompt, no reply running: safe to type), 'busy' (a reply runs or a dialog waits) or 'unknown'
+    (the screen cannot be read, or no prompt line was seen). One answer for every backend: the backend's own
+    has_draft when it knows (tmux/herdr read the pane, claude_bg has no prompt), else the screen (cmux, which only
+    refuses to type over a draft and never says so beforehand). A draft wins over busy: it is the owner's text."""
+    try:
+        draft = b.has_draft(target)
+        if draft is not True and draft is not False:  # only a real yes/no counts (None = the screen decides)
+            a = b.read_screen(target)
+            draft = screen_draft(a) if isinstance(a, str) else None
+        if draft is True:
+            return 'drafted'
+        r = b.readiness(target)
+    except Exception:  # noqa: BLE001 — a backend never raises; a broken one is "cannot tell", never "idle"
+        return 'unknown'
+    if r in ('busy', 'input'):
+        return 'busy'
+    return 'idle' if r == 'idle' and draft is False else 'unknown'
+
+
 # What a terminal program prints when it is not there at all (vs. a refusal, e.g. a draft in the prompt)
 DOWN_RE = re.compile(r'connection refused|failed to connect|could not connect|cannot connect|no server running|'
                      r'error connecting to', re.I)

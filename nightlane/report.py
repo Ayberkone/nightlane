@@ -723,13 +723,44 @@ def wrap(text, width, first='   - ', rest='     '):
                          break_long_words=False, break_on_hyphens=False) or [first.rstrip()]
 
 
+NUDGE_DAYS = 7
+
+
+def nudge_count(at=None, days=NUDGE_DAYS):
+    """How many times the owner had to type only to make a tab move (selfcheck owner-nudge findings, each counting its
+    nudges) in the last `days`; None when selfcheck has never written its file (nothing to say)."""
+    from nightlane import selfcheck
+    path = selfcheck.findings_path()
+    if not os.path.exists(path):
+        return None
+    at = time.time() if at is None else at
+    n = 0
+    for x in selfcheck.load()['findings'].values():
+        if isinstance(x, dict) and x.get('kind') == 'owner-nudge' and isinstance(x.get('at'), (int, float)) \
+                and at - x['at'] <= days * 86400:
+            c = x.get('count')
+            n += c if isinstance(c, int) and c > 0 else 1
+    return n
+
+
+def nudge_line(w, at=None):
+    """The owner-babysitting metric for the top of the morning report ('' when selfcheck has no file yet)."""
+    n = nudge_count(at)
+    if n is None:
+        return ''
+    return w['nudges'].format(n=n) if n else w['nudges0']
+
+
 def render(reports, lang=None, at=None, width=None):
     w = WORDS.get(lang or default_lang()) or WORDS['en']
     at = at or time.time()
     width = width or shutil.get_terminal_size((100, 24)).columns
     lines = [f"{w['title']} · {stamp(dt.datetime.fromtimestamp(at), w is WORDS['tr'])} · {summary(reports, w)}"]
+    nl = nudge_line(w, at)
+    if nl:
+        lines.append(nl)
     if not reports:
-        return lines[0]
+        return '\n'.join(lines)
     for r in reports:
         v, c = r['verified'], r['claimed']
         lines.append('')

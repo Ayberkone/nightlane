@@ -343,7 +343,7 @@ def c_supervisor(now=None):
     old = supervisor.old_code()
     if old:
         return check('supervisor', WARN, old, 'run `nightlane supervisor ensure` (it stops the old one and starts the new code)')
-    bad = supervisor.failing() + supervisor.reach_lines()
+    bad = supervisor.failing() + supervisor.draft_lines() + supervisor.reach_lines()
     if bad:
         refused = any(isinstance(r, dict) and r.get('state') == 'refused' for r in (hb.get('backends') or {}).values())
         cause = service_cause() if refused else None  # name what started it outside cmux

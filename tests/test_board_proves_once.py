@@ -142,6 +142,15 @@ class BoardSpeed(unittest.TestCase):
                 shutil.copy(os.path.join(self.state, f), d)
         return d
 
+    def built(self):
+        """(state dir, board model) of one cold build, shared by the tests that only read the board: each built
+        the same fresh state again (240 git calls a build)."""
+        cls = type(self)
+        if getattr(cls, '_built', None) is None:
+            d = self.fresh_state()
+            cls._built = (d, dd.build(d, at=self.now))
+        return cls._built
+
     def test_one_build_proves_each_lane_once(self):
         d = self.fresh_state()
         with GitCount() as cold:
@@ -155,8 +164,7 @@ class BoardSpeed(unittest.TestCase):
                          json.dumps(second, sort_keys=True, default=str))  # the cache changes nothing on the page
 
     def test_the_unit_rows_are_the_morning_reports_rows(self):
-        d = self.fresh_state()
-        model = dd.build(d, at=self.now)
+        d, model = self.built()
         by = {l['surface']: l for l in model['lanes']}
         seen = set()
         for s, st, _last in dd.lane_files(d):
@@ -168,8 +176,7 @@ class BoardSpeed(unittest.TestCase):
         self.assertEqual(seen, {('VERIFIED', False, True), ('CLAIMED', True, False)})
 
     def test_the_board_and_the_report_agree_on_claimed_units(self):
-        d = self.fresh_state()
-        model = dd.build(d, at=self.now)
+        d, model = self.built()
         by = {l['surface']: l for l in model['lanes']}
         self.assertEqual(by['L00']['claimed'], [])
         self.assertEqual(by['L01']['claimed'], ['U3'])  # ticked with no commit

@@ -274,19 +274,20 @@ def _gate_log(log_path, cmd, sha, runs):
 SKIP_BASELINE_RUNNING = 'skipped: no baseline to compare with (the baseline is still running)'
 
 
-def check_verify_all(where, cmd, sha, base, timeout=None, log_path=None):
+def check_verify_all(where, cmd, sha, base, timeout=None, log_path=None, slot=True):
     """(ok, 'verify-all', detail): Verify-all run in `where` (a checkout at `sha`) against the baseline `base`
     (the lane's baseline result). No new failing test id is ok; a red run without readable ids is ok only when the baseline
     was red too. With `log_path` the run's output is kept there and a failed check's detail ends with
-    ` (output: <log_path>)`."""
+    ` (output: <log_path>)`. slot=True (a whole-suite run) waits for a machine-wide test slot first (slots.Slot);
+    a picked-modules run passes False."""
     wrote = []
-    res = _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote)
+    res = _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote, slot)
     if wrote and not res[0]:  # only this run's log, never a stale one from an earlier check
         return res[0], res[1], res[2] + GATE_OUTPUT.format(log_path)
     return res
 
 
-def _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote):
+def _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote, slot=True):
     if not cmd:
         return True, 'verify-all', 'the goal has no Verify-all'
     if isinstance(base, dict) and base.get('status') == 'running':
@@ -296,10 +297,10 @@ def _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote):
     timeout = timeout or _baseline.timeout_secs()
     runs = []
     try:
-        runs.append(_baseline._run_cmd(cmd, where, timeout))
+        runs.append(_baseline._run_cmd(cmd, where, timeout, slot=slot))
         res, new = _judge(*runs[0], sha, base, timeout)
         if new:  # a new failure may be a flaky test; it rejects only when a second run still has one
-            runs.append(_baseline._run_cmd(cmd, where, timeout))
+            runs.append(_baseline._run_cmd(cmd, where, timeout, slot=slot))
             res2, _ = _judge(*runs[1], sha, base, timeout)
             res = res2 if not res2[0] else (True, 'verify-all', (f'Verify-all at {sha[:7]} passed on rerun '
                                                                  f'(first run: {_baseline._ids_text(new, 5)})'))
@@ -850,7 +851,7 @@ def gate_verify_all(goal, root, where, cmd, sha, base, timeout=None, log_path=No
     if p.kind == 'none':
         res = True, 'verify-all', f'Verify-all (picked 0 modules): the change at {sha[:7]} reaches no test'
     else:
-        ok, rule, detail = check_verify_all(where, p.cmd, sha, base, timeout, log_path)
+        ok, rule, detail = check_verify_all(where, p.cmd, sha, base, timeout, log_path, slot=p.kind == 'full')
         n = len(p.modules)
         label = 'full' if p.kind == 'full' else f'picked {n} module{"" if n == 1 else "s"}'
         res = ok, rule, _tag(detail, label)

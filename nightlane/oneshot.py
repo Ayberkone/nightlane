@@ -121,6 +121,14 @@ CAP = '10h'  # "until done", but never longer than a night
 NAME_TRIES = 50
 
 
+def _lane_branches(root):
+    """The local branches under nightlane/ (full names, e.g. 'nightlane/add-x'), read with one git call: a check
+    per candidate name was 50 `git rev-parse` processes for every `nightlane "<task>"`."""
+    from nightlane import worktree
+    ok, out = worktree._git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads/' + worktree.PREFIX)
+    return {r[len('refs/heads/'):] for r in out.splitlines() if r.startswith('refs/heads/')} if ok else set()
+
+
 def _out(buf_fn, *args):
     """Run `fn(args, out=buf)` and return (rc, what it wrote)."""
     import io
@@ -152,13 +160,13 @@ def lane_name(text, root, goal_dir, which_exists=None, free=(), number=None):
     Names in `free` (earlier lanes of this task that never started, removed before the start:) count as free."""
     from nightlane import worktree
     base = base_name(text, number)
+    branches = _lane_branches(root)
     for n in range(1, NAME_TRIES + 1):
         name = base if n == 1 else f'{base}-{n}'
         goal = os.path.join(root, goal_dir, f'NIGHTLANE-{name}.md')
         branch = worktree.PREFIX + name
         taken = name not in free and (
-            worktree._git(root, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')[0]
-            or os.path.exists(goal) or os.path.exists(worktree.default_path(root, goal)))
+            branch in branches or os.path.exists(goal) or os.path.exists(worktree.default_path(root, goal)))
         if not taken:
             return name, goal, branch
     raise ValueError(f'no free lane name for {base!r}; remove old nightlane/{base}* branches')
@@ -181,10 +189,11 @@ def earlier_lanes(root, goal_dir, base, now=None):
     wts = worktree.worktrees(root)
     tabs = _queue_tabs()
     found = []
+    branches = _lane_branches(root)
     for n in range(1, NAME_TRIES + 1):
         name = base if n == 1 else f'{base}-{n}'
         branch = worktree.PREFIX + name
-        if not worktree._git(root, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')[0]:
+        if branch not in branches:
             continue
         ok, log = worktree._git(root, 'log', '--format=%s', f'HEAD..{branch}')
         subjects = log.splitlines() if ok and log else []

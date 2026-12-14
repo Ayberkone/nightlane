@@ -13,32 +13,17 @@ The pill: tmux has no sidebar, so `set_status` sets the pane option `@nightlane_
 `set -g status-right '#{@nightlane_status}'` or in `pane-border-format`). `log_line` has nowhere to go → False.
 """
 import os
-import re
 import subprocess
 import time
 
 from nightlane.backends import Backend, down_reason, program_kind
+# moved to backends/__init__.py (every backend reads a draft the same way); re-exported for older imports
+from nightlane.backends import PLACEHOLDER_RE, PROMPT_RE, screen_draft  # noqa: F401
 
 KEYS = {'enter': 'Enter', 'return': 'Enter', 'escape': 'Escape', 'esc': 'Escape', 'tab': 'Tab', 'space': 'Space',
         'backspace': 'BSpace', 'up': 'Up', 'down': 'Down', 'left': 'Left', 'right': 'Right'}
 
-# Claude Code's input line: `> text` (newer, between two rules) or `│ > text │` (boxed); `❯` in some themes
-PROMPT_RE = re.compile(r'^\s*[│|]?\s*[>❯]\s?(.*?)\s*[│|]?\s*$')
-PLACEHOLDER_RE = re.compile(r'^Try "')  # the dim hint Claude Code shows in an empty prompt
 STATUS_OPT = '@nightlane_status'
-
-
-def screen_draft(screen):
-    """True = text sits unsent in the agent's prompt; False = the prompt is empty; None = no prompt line seen."""
-    if screen is None:
-        return None
-    lines = screen.rstrip().splitlines()  # capture-pane pads to the pane height with blank lines
-    for line in reversed(lines[-20:]):
-        m = PROMPT_RE.match(line)
-        if m:
-            text = m.group(1).strip()
-            return bool(text) and not PLACEHOLDER_RE.match(text)
-    return None
 
 
 def socket_from_env(env=None):

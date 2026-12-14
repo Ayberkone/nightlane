@@ -438,12 +438,15 @@ def answer_cli(argv, at=None):
 
 # ---------------------------------------------------------------- nightlane suggest
 SUGGEST_USAGE = ('usage: nightlane suggest "<text>" [--cmd "<nightlane command>"] [--project P]\n'
-                 '       nightlane suggest --list [--all]\n'
+                 '       nightlane suggest --list [--all]   (or: list, ls)\n'
                  '       nightlane suggest approve <id>   |   nightlane suggest skip <id>\n'
                  '  the manager\'s proposal for what to do next, waiting for the owner on the page (nightlane inbox).\n'
                  '  Approve with --cmd runs that nightlane command (nothing else is ever run); without --cmd it types\n'
                  '  "Owner approved: <text>" into the project\'s manager tab. Prints the suggestion\'s id (s1, s2, …).')
 _SID = re.compile(r'^s\d+$')
+# first words that mean a mistyped subcommand, never a proposal (list/ls are --list)
+_SUBWORDS = frozenset(('approve', 'skip', 'show', 'status', 'help', 'rm', 'remove', 'delete', 'open', 'all',
+                       'inbox', 'done', 'drop'))
 SUGGEST_TIMEOUT = 600  # s an approved `nightlane …` command may run
 
 
@@ -624,7 +627,7 @@ def suggest_cli(argv, at=None, run=None):
     if not argv or argv[0] in ('-h', '--help'):
         print(SUGGEST_USAGE)
         return 0 if argv else 2
-    if argv[0] == '--list':
+    if argv[0] in ('--list', 'list', 'ls'):
         rest = argv[1:]
         if rest not in ([], ['--all']):
             print(SUGGEST_USAGE, file=sys.stderr)
@@ -647,6 +650,10 @@ def suggest_cli(argv, at=None, run=None):
         print(f"{x['id']}: " + t(f'suggest.{how}', cmd=x.get('cmd') or '', rc=x.get('rc'),
                                   result=x.get('result') or '', tab=x.get('tab') or ''))
         return 0 if how != 'failed' else 1
+    if ' ' not in argv[0] and argv[0].lower() in _SUBWORDS:  # a mistyped subcommand ("approve" with no id, "show s3") is not a proposal
+        print(f'nightlane suggest: "{" ".join(argv)}" looks like a subcommand, not a proposal\n{SUGGEST_USAGE}',
+              file=sys.stderr)
+        return 2
     p = ap._parser_class()(prog='nightlane suggest', add_help=False)
     p.add_argument('text', nargs='?', default='')
     p.add_argument('--cmd')

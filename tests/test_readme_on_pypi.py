@@ -9,15 +9,13 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _fsutil  # noqa: E402  (first: clean NIGHTLANE_* env, sandboxed HOME)
+import _release_check  # noqa: E402
 import re
 import shutil
-import subprocess
-import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-SCRIPT = os.path.join(ROOT, 'scripts', 'release_check.sh')
 GH = 'https://github.com/Ayberkone/nightlane/blob/main/'
 RAW = 'https://raw.githubusercontent.com/Ayberkone/nightlane/main/'
 
@@ -29,15 +27,6 @@ def _read(*p):
 
 def _prose(md):
     return re.sub(r'(?ms)^```.*?^```', '', md)
-
-
-def run(readme=None, timeout=300):
-    env = dict(os.environ, TMPDIR=tempfile.gettempdir())
-    env.pop('RELEASE_CHECK_README', None)
-    if readme:
-        env['RELEASE_CHECK_README'] = readme
-    return subprocess.run(['bash', SCRIPT, '--quick', '--python', sys.executable], cwd=ROOT, env=env,
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
 
 
 class ReadmeOnPyPI(unittest.TestCase):
@@ -68,27 +57,30 @@ class ReadmeOnPyPI(unittest.TestCase):
         self.assertLessEqual(len(desc), 200)  # pip search / PyPI cards cut long summaries
 
 
+LINK_MD = '# x\n\n[guide](docs/guide.md)\n\n```\n[not a link](a.md)\n```\n'
+IMG_MD = '# x\n\n![demo](docs/assets/demo.gif)\n\n[ok](https://example.com)\n'
+
+
 @unittest.skipUnless(shutil.which('bash') and shutil.which('git'), 'needs bash and git')
 class PypiPageStep(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # the three README runs go at the same time; the real one is shared with test_release_check_script
+        _release_check.quick_runs([None, LINK_MD, IMG_MD])
+
     def test_the_real_readme_passes(self):
-        p = run()
+        p = _release_check.quick_run()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn('| pypi-page | PASS | no relative links or images', p.stdout)
 
     def test_a_relative_link_fails_the_check_but_one_in_a_code_block_does_not(self):
-        with tempfile.TemporaryDirectory() as d:
-            md = os.path.join(d, 'README.md')
-            _fsutil._w(md, '# x\n\n[guide](docs/guide.md)\n\n```\n[not a link](a.md)\n```\n')
-            p = run(md)
+        p = _release_check.quick_run(LINK_MD)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn('| pypi-page | FAIL | 1 relative link(s), dead on pypi.org: docs/guide.md |', p.stdout)
         self.assertTrue(p.stdout.rstrip().endswith('release check: FAIL'), p.stdout)
 
     def test_a_relative_image_fails_the_check(self):
-        with tempfile.TemporaryDirectory() as d:
-            md = os.path.join(d, 'README.md')
-            _fsutil._w(md, '# x\n\n![demo](docs/assets/demo.gif)\n\n[ok](https://example.com)\n')
-            p = run(md)
+        p = _release_check.quick_run(IMG_MD)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn('| pypi-page | FAIL | 1 relative image(s), broken on pypi.org: docs/assets/demo.gif |', p.stdout)
 

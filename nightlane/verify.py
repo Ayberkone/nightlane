@@ -46,6 +46,7 @@ GIT_TIMEOUT = 15
 
 USAGE = """usage: nightlane verify [<goal.md>...] [--repo DIR] [--json | --markdown] [--run-verify [--at-commit]]
                         [--unit-age] [--timeout SECONDS] [--strict]
+       nightlane verify <goal.md> --suite
 
 Audit a goal file against git: each ticked unit is VERIFIED (its `done: <sha>` is a real commit in the repo)
 or CLAIMED (no sha, an unknown sha, or one older than the goal file). Works on any repo, whoever ran the agent.
@@ -64,6 +65,8 @@ them), PLAN.md, TODO.md, TASKS.md, ROADMAP.md, then any *plan*.md with a checkbo
   --timeout S       per verify command (default 300)
   --strict          also exit 1 when a tick is flagged suspicious (same commit on two units, an empty or
                     goal-file-only commit, a commit not in HEAD's history)
+  --suite           run the goal's `Verify-all:` command in the current folder instead, once a machine-wide test
+                    slot is free (at most `[suite] slots` full suites at once, default cpu count / 6) and exit with its code
 
 exit: 0 all ticks proven · 1 something is only claimed (with --strict: or suspicious) · 2 usage error"""
 
@@ -1109,13 +1112,34 @@ def _search_root(repo):
     return _git(start, 'rev-parse', '--show-toplevel') or os.path.abspath(start)
 
 
+def run_suite(goals, cwd=None):
+    """`nightlane verify <goal> --suite`: the goal's Verify-all, run in `cwd` (default: here) inside a machine-wide
+    test slot (slots.Slot), output passed through; returns its exit code (2: no goal or no Verify-all line)."""
+    if len(goals) != 1:
+        print('nightlane verify --suite: give one goal file (its Verify-all: line is what runs)', file=sys.stderr)
+        return 2
+    m = goalfile.VERIFY_ALL_RE.search(goalfile.read_text(goals[0]) or '')
+    if not m:
+        print(f'nightlane verify --suite: no `Verify-all:` line in {goals[0]}', file=sys.stderr)
+        return 2
+    cmd, cwd = m.group(1).strip(), cwd or os.getcwd()
+    from nightlane import slots, worktree
+    with slots.Slot(f'{os.path.basename(cwd)}: {cmd}'):
+        print(f'nightlane: running Verify-all: {cmd}', file=sys.stderr, flush=True)
+        try:
+            return subprocess.call(cmd, shell=True, cwd=cwd, env=worktree.dep_env(cwd), stdin=subprocess.DEVNULL)
+        except OSError as e:
+            print(f'nightlane verify --suite: could not run {cmd!r}: {e}', file=sys.stderr)
+            return 2
+
+
 def cli(argv):
     args = list(argv)
     if args and args[0] in ('-h', '--help'):
         print(USAGE)
         return 0
     goals, repo, as_json, run_v, timeout, as_md = [], None, False, False, VERIFY_TIMEOUT, False
-    at_c, u_age, strict = False, False, False
+    at_c, u_age, strict, suite = False, False, False, False
     i = 0
     while i < len(args):
         a = args[i]
@@ -1131,6 +1155,8 @@ def cli(argv):
             u_age = True
         elif a == '--strict':
             strict = True
+        elif a == '--suite':
+            suite = True
         elif a in ('--repo', '--timeout') and i + 1 < len(args):
             i += 1
             if a == '--repo':
@@ -1147,6 +1173,8 @@ def cli(argv):
         elif a not in goals:  # the same file twice is checked once
             goals.append(a)
         i += 1
+    if suite:
+        return run_suite(goals)
     found_line = None
     if not goals:  # no argument → find the plan the way a newcomer would name it
         root = _search_root(repo)

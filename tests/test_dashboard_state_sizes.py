@@ -7,7 +7,7 @@ it loads in headless Chrome without an uncaught error (when Chrome is there), th
 """
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
-import json, os, re, shutil, subprocess, tempfile, time, unittest
+import concurrent.futures, json, os, re, shutil, subprocess, tempfile, time, unittest, unittest.mock
 
 from nightlane import dashboard_data as dd, dashboard_serve as ds, i18n
 
@@ -16,6 +16,8 @@ SIZES = (0, 1, 60)
 STATUSES = ('running', 'finished', 'blocked', 'stalled')
 WRITE_TOKEN = 'wtok-3f9a1c'
 LAN_TOKEN = 'lan-secret-77b2e0'
+CHROME_TRY_S = 25  # one headless Chrome load; a hung one is killed and tried again
+CHROME_TRIES = 2
 
 
 def iso(ts):
@@ -131,35 +133,103 @@ class Pages(unittest.TestCase):
             r = subprocess.run(['node', '--check', path], capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr)
 
-    def load(self, path):
+    def load(self, path, profile='profile'):
         """(dom, uncaught console errors) of one file in headless Chrome; skips the test when Chrome cannot run.
         Under a temp HOME Chrome exits 2 at teardown although the DOM and the console lines are complete, so the
-        exit code is not used."""
-        try:
-            r = subprocess.run([chrome(), '--headless=new', '--disable-gpu', '--no-first-run',
-                                '--user-data-dir=' + os.path.join(self.tmp, 'profile'), '--enable-logging=stderr',
-                                '--v=0', '--virtual-time-budget=20000', '--dump-dom', 'file://' + path],
-                               capture_output=True, text=True, timeout=90)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            self.skipTest(f'headless Chrome did not run: {e!r}')
-        return r.stdout, [ln for ln in r.stderr.splitlines() if 'CONSOLE' in ln and 'Uncaught' in ln]
+        exit code is not used. Chromes that run at the same time need their own `profile` (a profile dir is
+        locked by the Chrome using it). Now and then one Chrome hangs and never exits (seen once in a full
+        suite; a healthy load takes 2-20 s): it is killed after CHROME_TRY_S and tried once more in a fresh
+        profile, so a hang costs at most two tries and stays under the suite's 60 s test time limit."""
+        why = ''
+        for attempt in range(CHROME_TRIES):
+            try:
+                r = subprocess.run([chrome(), '--headless=new', '--disable-gpu', '--no-first-run',
+                                    '--user-data-dir=' + os.path.join(self.tmp, f'{profile}-try{attempt}'),
+                                    '--enable-logging=stderr', '--v=0', '--virtual-time-budget=20000', '--dump-dom',
+                                    'file://' + path],
+                                   capture_output=True, text=True, timeout=CHROME_TRY_S)
+                return r.stdout, [ln for ln in r.stderr.splitlines() if 'CONSOLE' in ln and 'Uncaught' in ln]
+            except subprocess.TimeoutExpired as e:
+                why = f'hung {attempt + 1} times: {e!r}'
+            except OSError as e:
+                why = f'did not run: {e!r}'
+                break
+        self.skipTest(f'headless Chrome {why}')  # the one skip of the Chrome check, as before the retry
 
     @unittest.skipUnless(chrome(), 'Chrome not installed')
     def test_no_js_errors_in_headless_chrome(self):
-        """The static page next to its status.js (the 15 s reload runs inside the virtual time budget)."""
+        """The static page next to its status.js (the 15 s reload runs inside the virtual time budget).
+        The canary and every page load in their own Chrome at the same time: four Chromes one after the other
+        were the slowest test of the suite (18 s idle, 80 s under load)."""
         canary = os.path.join(self.tmp, 'canary.html')
         with open(canary, 'w') as f:
             f.write('<script>no_such_function()</script>')
-        if not self.load(canary)[1]:
-            self.skipTest('this Chrome does not log console errors to stderr')
+        pages = {}
         for n in SIZES:
             out = os.path.join(self.tmp, f'static{n}')
             dd.write(out, os.path.join(self.tmp, f'state{n}'), NOW, self.models[n])
             with open(os.path.join(out, 'index.html'), 'w') as f:
                 f.write(self.pages[n, ''][2])
-            dom, errors = self.load(os.path.join(out, 'index.html'))
+            pages[n] = os.path.join(out, 'index.html')
+        with concurrent.futures.ThreadPoolExecutor(len(pages) + 1) as pool:
+            canary_run = pool.submit(self.load, canary, 'profile-canary')
+            runs = {n: pool.submit(self.load, path, f'profile{n}') for n, path in pages.items()}
+            if not canary_run.result()[1]:
+                self.skipTest('this Chrome does not log console errors to stderr')
+            results = {n: run.result() for n, run in runs.items()}
+        for n in SIZES:
+            dom, errors = results[n]
             self.assertEqual(errors, [], n)
             self.assertIn('id="inbox"', dom, n)
+
+
+class HungChrome(unittest.TestCase):
+    """A Chrome that hangs once is retried in a fresh profile instead of eating the whole test time limit
+    (suite-speed U4: one hung Chrome sat out a 90 s timeout and failed the suite's 60 s limit)."""
+
+    def setUp(self):
+        self.page = Pages('test_inline_script_parses')
+        self.page.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.page.tmp, True)
+        self.calls = []
+
+    def fake_run(self, hangs):
+        def run(cmd, **kw):
+            self.calls.append((cmd, kw['timeout']))
+            if len(self.calls) <= hangs:
+                raise subprocess.TimeoutExpired(cmd, kw['timeout'])
+            return subprocess.CompletedProcess(cmd, 0, '<div id="inbox"></div>', '')
+        return run
+
+    def test_a_hung_chrome_is_tried_again_in_a_fresh_profile(self):
+        with unittest.mock.patch.object(subprocess, 'run', self.fake_run(1)), \
+                unittest.mock.patch(__name__ + '.chrome', return_value='chrome'):
+            try:
+                dom, errors = self.page.load('/x.html', 'p1')
+            except unittest.SkipTest as e:
+                self.fail(f'one hang skipped the Chrome check instead of trying again: {e}')
+        self.assertEqual((dom, errors), ('<div id="inbox"></div>', []))
+        self.assertEqual(len(self.calls), 2)
+        profiles = [next(a for a in cmd if a.startswith('--user-data-dir=')) for cmd, _ in self.calls]
+        self.assertNotEqual(profiles[0], profiles[1])
+
+    def test_every_try_together_stays_under_the_test_time_limit(self):
+        with unittest.mock.patch.object(subprocess, 'run', self.fake_run(99)), \
+                unittest.mock.patch(__name__ + '.chrome', return_value='chrome'):
+            with self.assertRaises(unittest.SkipTest):
+                self.page.load('/x.html', 'p1')
+        self.assertEqual(len(self.calls), CHROME_TRIES)
+        self.assertLess(sum(t for _, t in self.calls), _fsutil.time_limit())
+
+    def test_a_chrome_that_cannot_start_skips_at_once_without_a_retry(self):
+        def run(cmd, **kw):
+            self.calls.append((cmd, kw['timeout']))
+            raise FileNotFoundError(cmd[0])
+        with unittest.mock.patch.object(subprocess, 'run', run), \
+                unittest.mock.patch(__name__ + '.chrome', return_value='chrome'):
+            with self.assertRaisesRegex(unittest.SkipTest, 'did not run'):
+                self.page.load('/x.html', 'p1')
+        self.assertEqual(len(self.calls), 1)
 
 if __name__ == '__main__':
     unittest.main()

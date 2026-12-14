@@ -113,8 +113,19 @@ def _git(repo, *args):
     return r.returncode == 0, (r.stdout if r.returncode == 0 else r.stderr).strip()
 
 
-def _run_cmd(cmd, cwd, timeout):
-    """(exit code or None on timeout, combined output). The command and its children are killed on timeout."""
+def _slot(cmd, cwd):
+    """The machine-wide test slot for a whole-suite run of `cmd` in `cwd` (slots.Slot)."""
+    from nightlane import slots
+    return slots.Slot(f'{os.path.basename(os.path.normpath(cwd or "."))}: {cmd}')
+
+
+def _run_cmd(cmd, cwd, timeout, slot=False):
+    """(exit code or None on timeout, combined output). The command and its children are killed on timeout.
+    slot=True: a whole-suite run, it first takes a machine-wide test slot (slots.Slot; the wait is not part of
+    `timeout`)."""
+    if slot:
+        with _slot(cmd, cwd):
+            return _run_cmd(cmd, cwd, timeout)
     with tempfile.TemporaryFile(mode='w+') as out:
         from nightlane import worktree
         p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, env=worktree.dep_env(cwd),
@@ -153,11 +164,17 @@ def run(out_path, cmd, repo, sha, cwd, timeout):
             res['deps'] = said
         rel = os.path.relpath(cwd, repo) if cwd else '.'
         where = os.path.join(wt, rel) if not rel.startswith('..') else wt
-    t0, w0 = time.monotonic(), time.time()
+    # R2: the clock starts once the slot is taken, so `duration` is the suite's own length (the prompt says
+    # "not counting the wait for a test slot")
+    t0 = w0 = None
     try:
-        rc, output = _run_cmd(cmd, where, timeout)
+        with _slot(cmd, where):
+            t0, w0 = time.monotonic(), time.time()
+            rc, output = _run_cmd(cmd, where, timeout)
     except OSError as e:
         rc, output = -1, str(e)
+    if t0 is None:  # the slot itself failed
+        t0, w0 = time.monotonic(), time.time()
     res['duration'] = round(time.monotonic() - t0, 1)
     slept = time.time() - w0 - res['duration']  # time.monotonic stops while the Mac sleeps; time.time does not
     if slept > SLEPT_NOTE_SECS:
@@ -245,9 +262,15 @@ def read(st, lane, state_dir):
 # --- What the cycle prompt and the report say about it ---
 
 SHOW_IDS = 10
-TOOL_TIMEOUT_MIN = 10  # Bash's own ceiling is 600000 ms
 RECORD = ('After running Verify-all, write `Verify-all: passed` or `Verify-all: failed <test ids>` in the '
           'progress Evidence line.')
+# suite-speed U7: seven full suites at once (13 Dec) made every run take 35+ min; the agent's runs take a slot too
+# R1: the slot wait has no upper bound when the machine is busy, so a fixed tool timeout would cut the run off
+# exactly then; through --suite it always goes to the background, whatever the suite's own length
+SUITE = ('Run Verify-all as `nightlane verify <goal file> --suite`: it runs the same command, after waiting for a '
+         'machine-wide test slot (only a few full suites run at once on this machine). That wait can be long when '
+         'the machine is busy, so always run it in the background and wait for it inside this cycle with one '
+         'blocking loop on its exit, never with a fixed tool limit.')
 
 
 def _ids_text(ids, limit=SHOW_IDS):
@@ -263,13 +286,7 @@ def prompt_text(b):
     dur = b.get('duration') or 0
     if b.get('status') == 'done':
         if dur >= 60:
-            n = max(1, int(round(dur / 60)))
-            if 2 * n <= TOOL_TIMEOUT_MIN:
-                out.append(f'Verify-all takes about {n} min: give it a timeout of at least {2 * n} min '
-                           f'(e.g. Bash timeout 600000).')
-            else:
-                out.append(f'Verify-all takes about {n} min, longer than a {TOOL_TIMEOUT_MIN}-minute tool timeout: '
-                           f'run it in the background and wait for it inside this cycle.')
+            out.append(f'Verify-all takes about {max(1, int(round(dur / 60)))} min, not counting the wait for a test slot.')
         failed = [str(x) for x in b.get('failed') or []]
         if failed:
             out.append(f'These tests already failed before this lane started: {_ids_text(failed)}. '
@@ -278,11 +295,11 @@ def prompt_text(b):
             out.append(f"Verify-all already failed before this lane started (exit {b.get('exit')}). "
                        f"Don't fix or ask about that unless a unit says so; your goal is no NEW failures.")
     elif b.get('status') == 'timeout':
-        out.append(f'Verify-all did not finish within {max(1, int(round(dur / 60)))} min when this lane started: '
-                   f'run it in the background and wait for it inside this cycle.')
+        out.append(f'Verify-all did not finish within {max(1, int(round(dur / 60)))} min when this lane started.')
     if b.get('slept'):
         out.append(f"(The machine slept {max(1, int(b['slept'] // 60))} min during that run; "
                    f'the time above leaves the sleep out.)')
+    out.append(SUITE)
     out.append(RECORD)
     return ' '.join(out)
 
