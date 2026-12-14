@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.5.0 — 2026-12-14
 
 - **`nightlane suggest list` lists instead of filing a suggestion called "list".** `list` and `ls` now mean `--list`, and a lone word that looks like a subcommand (`approve` with no id, `show s3`, `status`, `help`) is refused with the usage, so a mistyped command no longer lands on the owner's page as a proposal. A quoted sentence that starts with such a word is still a proposal.
