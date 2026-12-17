@@ -1,5 +1,5 @@
 """`nightlane tabs close` — the owner chooses what closes (fake backend, no real cmux call)."""
-import io, os, sys, tempfile, unittest
+import io, json, os, sys, tempfile, unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
@@ -144,6 +144,26 @@ class Close(unittest.TestCase):
             self.assertEqual(FakeBackend.calls, [], name)
             self.assertIn('not closing', out.lower(), name)
             self.assertNotIn('acme', out)
+
+    def test_a_lane_tab_is_named_by_its_lane_even_when_its_title_says_more(self):
+        # 16 Dec: `tabs close manager-stopfail` was refused while the row's title read "manager-stopfail · 9/9 done"
+        tree = json.loads(json.dumps(TREE))
+        for w in tree['windows'][0]['workspaces']:
+            for x in w.get('surfaces') or w.get('panes', [{}])[0].get('surfaces', []):
+                if x.get('id') == 'S-FIN7':
+                    x['title'] = 'api · 9/9 done'
+        with mock.patch.object(tabs, '_tree', lambda b: tree):
+            for name in ('api', 'NIGHTLANE-api.md', 'api · 9/9 done'):
+                FakeBackend.calls = []
+                code, out, asked = self.run_cli(name)
+                self.assertEqual((code, self.closed()), (0, ['S-FIN7']), (name, out))
+
+    def test_a_lane_name_two_can_close_tabs_share_is_refused(self):
+        rows = [{'surface': s, 'surface_ref': None, 'title': f'api · {k}', 'lane': 'api', 'action': tabs.CAN_CLOSE,
+                 'role': tabs.LANE_FINISHED} for k, s in ((1, 'S-A'), (2, 'S-B'))]
+        picked, refused = tabs._pick(rows, ['api'])
+        self.assertEqual((picked, refused), ([], ['api']))
+        self.assertIn('2 "can close" tabs go by that name', tabs._refusal(rows, 'api'))
 
     def test_one_refused_name_closes_nothing(self):
         code, out, asked = self.run_cli('api', 'batch manager')

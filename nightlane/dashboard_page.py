@@ -274,6 +274,13 @@ def now_card(model, l, at):
         from nightlane.dashboard_data import long_turn_words
         lt = l['long_turn']  # `running tests for N min` while its tests still use CPU
         why.append(L(long_turn_words(lt, 'tr'), long_turn_words(lt, 'en')))
+    if l.get('slot_wait'):  # a run queued behind other suites: waiting, not stuck (16 Dec)
+        from nightlane.dashboard_data import slot_wait_words
+        why.append(L(slot_wait_words(l['slot_wait'], 'tr'), slot_wait_words(l['slot_wait'], 'en')))
+    if l.get('failed_reply'):  # the tab sits at its prompt after an API error: not plain running (16 Dec)
+        from nightlane.dashboard_data import failed_reply_words
+        fr = l['failed_reply']
+        why.append(L(failed_reply_words(fr, 'tr'), failed_reply_words(fr, 'en')))
     if not why and state in ('needs-you', 'blocked', 'quarantined', 'limit') and l.get('reason'):
         why.append(ESC(str(l['reason'])[:200]))
     words += ''.join(f' · <span class="why">{w}</span>' for w in why)
@@ -336,6 +343,10 @@ def need_card(model, a, at):
     head = (f'<div class="r1"><span class="kd">{icon(ic)}{LK("dash.inbox.kind." + kind)}</span>'
             f'{_who(model, a.get("goal"), a.get("project"))}'
             f'<span class="meta">{rel(a["since"], at) if a.get("since") else ""}</span></div>')
+    if a.get('stale_days'):  # an old question may have been settled another way: say how old, ask if it still is
+        n = int(a['stale_days'])
+        # a class of its own: `.stale` is the page's not-refreshed banner and is display:none until it turns on
+        head += f'<p class="meta qage">{LK("dash.inbox.qage1" if n == 1 else "dash.inbox.qage", n=n)}</p>'
     if kind in ('question', 'owner_question') and a.get('qid'):
         body = f'<p class="q">{_rich(a.get("question") or a.get("message") or "")}</p>' + answer_form(a)
     else:
@@ -361,9 +372,15 @@ def suggestion_card(model, x, at):
                 f'<button type="button" class="skip" data-cmd="{ESC("nightlane suggest skip " + sid)}">'
                 f'{LK("dash.inbox.skip")}</button></div><p class="said" hidden aria-live="polite">'
                 f'{LK("dash.inbox.copied")}</p><p class="ro">{LK("dash.inbox.on_the_mac")}</p>')
-    return (f'<article class="sug" data-key="{ESC(sid)}"><div class="r1">'
+    stale = x.get('stale') and x.get('status') != 'approving'
+    if stale:  # old: done already, out of date, or still wanted? Close it from a terminal, or approve / skip it here
+        days = f'{float(x.get("stale_days") or 7):g}'
+        acts = (f'<p class="how">{LK("dash.inbox.stale_hint", days=days)}</p>'
+                + copy_cmd(f'nightlane suggest done {sid} <sha|reason>') + acts)
+    return (f'<article class="sug{" old" if stale else ""}" data-key="{ESC(sid)}"><div class="r1">'
             f'{_who(model, x.get("project_name") or sid, None)}'
-            f'<span class="meta">{rel(x["since"], at) if x.get("since") else ""}</span></div>'
+            + (f'<span class="chip">{LK("dash.inbox.stale")}</span>' if stale else '')
+            + f'<span class="meta">{rel(x["since"], at) if x.get("since") else ""}</span></div>'
             f'<p class="q">{_rich(x.get("text") or "")}</p>{run}{acts}</article>')
 
 
@@ -487,6 +504,8 @@ def handoff_summary(l):
         bits.append(ESC(str(l['reason'])[:200]))
     if t:
         bits.append(LK('dash.v3.proven', p=p, t=t))
+    if l.get('va_unproven'):  # the baseline never finished and no full run passed
+        bits.append(LK('dash.v3.va_notrun'))
     if l.get('next'):
         bits.append(f'{LK("dash.inbox.next")}: {_rich(str(l["next"])[:300])}')
     return f'<p class="hs">{" · ".join(bits)}</p>' if bits else ''
@@ -510,6 +529,9 @@ def done_row(l, at):
         chip = f'<span class="chip">{LK("dash.inbox.ready_to_land")}</span>'
     elif l.get('branch'):
         bits.append(LK('dash.v3.same_branch', b=l['branch']))
+    if l.get('slot_wait'):  # `land`'s check of it queued behind other suites, as `status --all` says on its row
+        from nightlane.dashboard_data import slot_wait_words
+        bits.append(L(slot_wait_words(l['slot_wait'], 'tr'), slot_wait_words(l['slot_wait'], 'en')))
     when = _epoch(l.get('finished_at')) or l.get('last_activity')
     if when:
         bits.append(rel(when, at))
@@ -860,12 +882,13 @@ h4{font:650 12px var(--sans);color:var(--muted);text-transform:uppercase;letter-
 /* needs you · suggested next */
 .need,.sug{min-width:0;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--c,var(--line2));
  border-radius:12px;padding:12px 16px;margin-bottom:10px}
-.sug{--c:var(--run)}
+.sug{--c:var(--run)}.sug.old{--c:var(--warn)}
 .need .r1,.sug .r1{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap;font-size:13px}
 .kd{color:var(--c);font-weight:600;display:inline-flex;gap:5px;align-items:baseline}.kd .ic{width:14px;height:14px;align-self:center}
 .who{color:var(--soft);min-width:0;word-break:break-word}.who b{font-weight:600}
 .ptag{margin-left:6px;padding:1px 7px;border-radius:999px;background:var(--sunk);border:1px solid var(--line);color:var(--muted);font-size:12px}
 .need .r1 .meta,.sug .r1 .meta{margin-left:auto}
+.need .qage{margin:4px 0 0;color:var(--warn)}
 .q{margin:6px 0 8px;font-size:15px;color:var(--ink);word-break:break-word;white-space:pre-line}
 .q code{background:var(--sunk);padding:1px 4px;border-radius:4px}
 .how{margin:4px 0 0;font-size:13.5px;color:var(--soft)}

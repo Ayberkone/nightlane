@@ -4,6 +4,7 @@
 # lang = "en"                         # NIGHTLANE_LANG: en (default) or tr
 # state_dir = "~/.nightlane/state"    # NIGHTLANE_STATE_DIR
 # dashboard_dir = "~/.nightlane/dashboard"
+# question_stale_days = 3             # a question card this old says "asked N days ago — still open?"; 0 = never
 # goal_dir = ".claude/plans/active"   # where the overnight nudge says to write goals
 # cmux_sidebar = true                 # status pill and progress bar in the cmux sidebar
 # cmux_layout = "split"               # split: lanes open beside the cmux tab they start from; workspace: own sidebar item

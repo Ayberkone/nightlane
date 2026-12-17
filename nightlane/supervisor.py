@@ -18,6 +18,7 @@ Robustness: > 4 resumes/restarts of one lane inside 2 h → lane `quarantined` (
 installed files at start, so `status`/`doctor` can say when it runs older code than is installed).
 
 CLI:  nightlane_supervisor.py queue <surface> <goal.md> [--hours 12] [--max-cycles 30]   (append to a tab's chain)
+        [--allow-push] [--model M] [--permission-mode P] [--max-agents N] [--no-review] [--pr] …   (the queued lane's flags)
       nightlane_supervisor.py manager <surface> [handoff.md] [--yes] | status | tick | run | ensure
       nightlane_supervisor.py install-launchd [--dir ~/Library/LaunchAgents] [--force]   (writes the plist, does NOT load it; not under cmux)
       nightlane_supervisor.py install-systemd [--dir ~/.config/systemd/user]   (writes the user unit, does NOT enable it)
@@ -34,6 +35,7 @@ import os
 import plistlib
 import random
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -45,12 +47,13 @@ from nightlane import core as ap  # noqa: E402  (STATE_DIR, notify)
 from nightlane import goalfile  # noqa: E402  (U9 goal conventions)
 from nightlane.i18n import t  # noqa: E402
 from nightlane import backends  # noqa: E402  (terminal backends)
-from nightlane.backends.tmux import PROMPT_RE, screen_draft  # noqa: E402  (is the prompt empty)
+from nightlane.backends.tmux import PROMPT_RE  # noqa: E402  (where the prompt line is)
 from nightlane import handoff  # noqa: E402  (the finished lane's hand-off for the manager)
 from nightlane import proctree  # noqa: E402  (busy commands in a lane's session)
 from nightlane import turnlog  # noqa: E402  (what the lane's transcript says when its screen looks idle)
 from nightlane import netcheck  # noqa: E402  (which link is down while a lane cannot reach the API)
 from nightlane import config  # noqa: E402  (close_finished_tabs)
+from nightlane import decide  # noqa: E402  (a landed lane stops asking)
 from nightlane import __version__ as VERSION  # noqa: E402  (the package version, not a hand-kept tag)
 
 SUP_DIR = os.path.join(ap.STATE_DIR, 'supervisor')
@@ -68,6 +71,8 @@ STALL_GRACE = _num('NIGHTLANE_SUP_STALL_GRACE', 120)
 BACKOFF = _num('NIGHTLANE_SUP_BACKOFF', 180)       # base of the exponential backoff (full jitter, see backoff_delay)
 BACKOFF_CAP = _num('NIGHTLANE_SUP_BACKOFF_CAP', 3600)
 DOING_CAP = _num('NIGHTLANE_SUP_DOING_CAP', 10800)  # nightlane's own check this old no longer keeps a repo busy
+LOAD_FACTOR = _num('NIGHTLANE_SUP_LOAD_FACTOR', 3)  # alert when the 1-min load stays over this × cores (0 = no alert)
+LOAD_SECS = _num('NIGHTLANE_SUP_LOAD_SECS', 300)    # ... for this long, once a day
 STOPFAIL_CAP = _num('NIGHTLANE_SUP_STOPFAIL_CAP', 600)  # a failed reply (proxy, server error): resume within this
 QUAR_WINDOW = _num('NIGHTLANE_SUP_QUAR_WINDOW', 7200)  # restart intensity: more than QUAR_MAX automatic actions
 QUAR_MAX = int(_num('NIGHTLANE_SUP_QUAR_MAX', 4))      # (resumes + restarts) on one lane in this window → quarantined
@@ -92,6 +97,7 @@ RECOVER_SETTLE = _num('NIGHTLANE_SUP_RECOVER_SETTLE', 30)  # after a terminal re
 RECOVER_CAP = _num('NIGHTLANE_SUP_RECOVER_CAP', 180)      # …or this long since the restart was seen → recover
 SLEEP_GAP = 3                                       # ticks further apart than 3 × INTERVAL = the Mac slept
 CLOSE_GRACE = _num('NIGHTLANE_SUP_CLOSE_GRACE', 600)  # finished lane tab unchanged this long (+ nothing open) → close
+CLOSE_RETRY = (600, 3600)                           # a refused close is tried again after 10 min, then 1 h, then given up
 MAX_RESUMES, MAX_RESTARTS, MAX_START_TRIES = 5, 2, 3
 MAX_LIMIT_REWAITS = 3                               # a limit hit again in the same cycle, after the first wait
 VERDICT_RE = re.compile(r'(NOT safe|Safe) to /clear')
@@ -194,8 +200,53 @@ def drop_dead(mem, exists=None):
     return list(dead)
 
 
+# the `nightlane start` flags a queued goal may carry: (chain entry key, flag, takes a value)
+START_FLAGS = (('allow_push', '--allow-push', False), ('max_agents', '--max-agents', True),
+               ('no_review', '--no-review', False), ('review_model', '--review-model', True),
+               ('pr', '--pr', False), ('no_baseline', '--no-baseline', False))
+
+
+def start_words(e):
+    """The `nightlane start` flags of chain entry `e`, as words (the chained start types them). start's own
+    default --max-agents needs no flag."""
+    out = []
+    for key, flag, val in START_FLAGS:
+        v = e.get(key)
+        if key == 'max_agents' and v == ap.DEFAULT_MAX_AGENTS:
+            continue
+        if val and v not in (None, ''):
+            out += [flag, str(v)]
+        elif not val and v:
+            out.append(flag)
+    return out
+
+
+def chain_words(e):
+    """Every run flag of chain entry `e`: --model and --permission-mode, then its start flags."""
+    return ((['--model', str(e['model'])] if e.get('model') else [])
+            + (['--permission-mode', str(e['permission_mode'])] if e.get('permission_mode') else []) + start_words(e))
+
+
+def run_line(e, cwd=None):
+    """`nightlane run` for chain entry `e`, with its time budget and every flag it was queued with, in `cwd` (the
+    tab's repo: a manager copies the line from its own checkout)."""
+    mins = max(1, int(round(float(e.get('hours') or 12) * 60)))
+    span = f"{mins // 60}h{f'{mins % 60}m' if mins % 60 else ''}" if mins >= 60 else f'{mins}m'
+    return ' '.join(['nightlane run', shlex.quote(e['goal']), '--for', span, '--max-cycles', str(e.get('max_cycles', 30))]
+                    + [shlex.quote(w) for w in (['--cwd', str(cwd)] if cwd else []) + chain_words(e)])
+
+
+def queue_line(e, tab='TAB'):
+    """`nightlane supervisor queue` that queues chain entry `e` again after `tab`, with its budget and its flags."""
+    return ' '.join(['nightlane supervisor queue', tab, shlex.quote(e['goal']), '--hours', f"{float(e.get('hours') or 12):g}",
+                     '--max-cycles', str(e.get('max_cycles', 30))] + [shlex.quote(w) for w in chain_words(e)])
+
+
 def chain_line(s, chain):
-    return f"chain {s}: {' → '.join(os.path.basename(e['goal']) for e in chain) or '(empty)'}"
+    def one(e):
+        w = chain_words(e)
+        return os.path.basename(e['goal']) + (f" ({' '.join(w)})" if w else '')
+    return f"chain {s}: {' → '.join(one(e) for e in chain) or '(empty)'}"
 
 
 def pop_next(s):
@@ -417,14 +468,15 @@ def deliver_wakes(mem, q, states=None, save=None):
 
 def _wake_q(q, e, st):
     """The queue as a lane wake sees it: `handoff` is the file the lane's block went to (its own repo's
-    manager's file), not the file of whichever manager registered last."""
+    manager's file), not the file of whichever manager registered last — with neither, no file at all."""
     f = (e or {}).get('handoff') or (handoff.target(st) if st else None)
-    return dict(q, handoff=f) if f else q
+    return dict(q, handoff=f)
 
 
 def wake_manager(mgr, text, q):
     """Type ONE event prompt into the manager tab when it is idle; True when it got there. `q['handoff']` is the
-    file it is told to read (a lane wake passes the hand-off file of the lane's own repo, see _wake_q).
+    file it is told to read: the caller passes that manager's own plan (manager_plan) or, for a lane wake, the file
+    the lane's block went to (_wake_q); None → it is told no plan file is registered and how to set one.
     Text in the manager's prompt (the owner's unsent words) is never typed over: the wake stays with its caller and
     is counted for the draft episode (see draft_watch; lane and error wakes are counted by their callers)."""
     if agent_state(mgr) == 'shell':  # a manager tab that came back as a shell waits
@@ -433,15 +485,19 @@ def wake_manager(mgr, text, q):
         return False
     if safe_to_clear(mgr):
         clear_tab(mgr)
-    if not bk(mgr).paste(mgr, (
-            f"SUPERVISOR EVENT — {text} Read {q.get('handoff') or 'the manager handoff file'}, act on it "
-            f"(start what the plan allows without an owner decision; before you start anything from an open item, check "
-            f"it is not already done on the base or taken by a running lane, and if it is done, write CLOSED: <item> — "
-            f"<sha> where it was left open instead of starting it), reply in a few plain lines. "
-            f"Propose follow-up work to the owner with `nightlane suggest \"<what>\"`, not only in your reply.")):
+    plan = q.get('handoff') or f'your plan file (none is registered: {no_plan_hint(mgr)})'
+    prompt = (f"SUPERVISOR EVENT — {text} Read {plan}, act on it "
+              f"(start what the plan allows without an owner decision; before you start anything from an open item, "
+              f"check it is not already done on the base or taken by a running lane, and if it is done, write CLOSED: "
+              f"<item> — <sha> where it was left open instead of starting it), reply in a few plain lines. "
+              f"Close a suggestion whose work is done or out of date: `nightlane suggest done <id> <sha|reason>`. "
+              f"Propose follow-up work to the owner with `nightlane suggest \"<what>\"`, not only in your reply.")
+    if not bk(mgr).paste(mgr, prompt):
         _draft_seen(mgr, None, time.time(), refused=True, join=True)  # a refused paste stays in the open episode
         return False
     _draft_seen(mgr, False, time.time(), refused=False)  # typed: whatever draft there was is gone
+    with contextlib.suppress(OSError):  # its text, so a lost Enter is not taken for the owner's draft (_lost_enter)
+        jsave(_typed_path(), {**jload(_typed_path(), {}), mgr: {'text': prompt, 'at': time.time()}})
     slog(f"manager woken: {text}")
     return True
 
@@ -535,7 +591,7 @@ def deliver_error_wake(q, at=None):
     mgr = q.get('manager_surface')
     if mgr and draft_watch(mgr, at, 'error'):  # the draft alert tells the owner; the error alert waits for the manager
         return
-    if mgr and wake_manager(mgr, text, q):
+    if mgr and wake_manager(mgr, text, dict(q, handoff=manager_plan(*manager_of_tab(q, mgr), q))):
         pass
     elif not mgr or at - state.get('wake_at', at) >= ERR_WAKE_WAIT:
         slog('manager did not take the alert: sent to the owner instead')
@@ -577,6 +633,8 @@ def clear_tab(s, at=None):
 # notification naming the tab and what waits, and `supervisor status` / doctor show it.
 DRAFT_ALERT = _num('NIGHTLANE_SUP_DRAFT_ALERT', 900)
 DRAFT_FRESH = 600  # a waiting wake not retried this long is no longer counted (it was delivered elsewhere or dropped)
+DRAFT_SHOWN = 60  # the draft's first chars the episode keeps: the log, `supervisor status` and the alert show them
+LOST_ENTER_WAIT = 150  # a wake's lost Enter is looked for at most this long after it was typed (two ticks; _lost_enter)
 _COUNTED = {}  # tab → its caller already counted the wake wake_manager is about to type (lane / error)
 _WAIT_KEYS = {'lane': 'sup.wait_lane', 'error': 'sup.wait_error', 'wake': 'sup.wait_wake', 'resume': 'sup.wait_resume'}
 
@@ -585,12 +643,78 @@ def _drafts_path():
     return os.path.join(SUP_DIR, 'drafts.json')
 
 
+def _typed_path():
+    return os.path.join(SUP_DIR, 'typed.json')
+
+
+def _lost_enter(mgr, at, state):
+    """The prompt holds the start of the last wake wake_manager typed into this tab: the paste landed, its Enter did
+    not. That text is the supervisor's own, not the owner's: ONE Enter per wake sends it, and no draft episode
+    starts. A second time (the Enter did not take either), a paste marker or other text: the owner's draft.
+    Only the first look after the wake can find it lost: the record is spent once a readable prompt does not show it
+    (the wake went in, or the owner cleared or changed it) and LOST_ENTER_WAIT s after the wake at the latest. 17 Dec
+    review: the record outlived the sent wake, so the wake brought back into the prompt (Up-arrow history, the text an
+    Esc puts back, the wake trimmed) would have been sent for the owner by the next tick."""
+    typed = jload(_typed_path(), {})
+    rec = typed.get(mgr)
+    if not isinstance(rec, dict):
+        return False
+    late = at - (rec.get('at') or 0) > max(LOST_ENTER_WAIT, 2.5 * INTERVAL)
+    if (state != 'drafted' or late or rec.get('enter') or not rec.get('text')
+            or not backends.draft_is_start_of(backends.screen_draft_text(bk(mgr).read_screen(mgr)), rec['text'])):
+        if state != 'unknown' or late:  # spent; an unreadable screen proves nothing until the wait is over
+            typed.pop(mgr)
+            with contextlib.suppress(OSError):
+                jsave(_typed_path(), typed)
+        return False
+    rec['enter'] = at
+    with contextlib.suppress(OSError):
+        jsave(_typed_path(), typed)
+    ok = bk(mgr).send_key(mgr, 'enter')
+    slog(f'manager tab {mgr}: the last wake sat unsent in its prompt (its Enter was lost) — Enter '
+         + ('sent' if ok else 'refused'))
+    return True
+
+
+def _cleared_path():
+    return os.path.join(SUP_DIR, 'cleared.json')
+
+
+def _reply_rule(tab, lane=None):
+    """Say once which rule emptied the prompt when it was the reply rule (the tab's session does not run the
+    SubagentStop hook, and the text in its prompt stands word for word in its last reply): one line per text, not
+    one per look. The record ends when the prompt holds anything else."""
+    rule, text = backends.suggestion_rule(tab)
+    seen = jload(_cleared_path(), {})
+    said = _excerpt(text) if rule == 'reply' else None
+    if seen.get(tab) == said:
+        return
+    if said:
+        seen[tab] = said
+        slog(f"{_who(tab, {'lane': lane})}: \"{said}\" in its prompt is Claude Code's prompt suggestion, not unsent "
+             f'text (rule: found word for word in the tab\'s last reply, no prompt sent since) — typing goes on')
+    else:
+        seen.pop(tab, None)
+    with contextlib.suppress(OSError):
+        jsave(_cleared_path(), seen)
+
+
 def draft_watch(mgr, at=None, what=None, n=1, lane=None):
     """True when the tab's prompt holds unsent text (backends.prompt_state says 'drafted'). Opens/closes the tab's
     draft episode; `what`/`n` record a wake the draft holds back. `lane` = the lane's name when `mgr` is a lane tab
-    (its resume waits: U4), else it is the manager tab."""
-    drafted = _draft_seen(mgr, backends.prompt_state(bk(mgr), mgr) == 'drafted', time.time() if at is None else at,
-                          what, n, lane)
+    (its resume waits: U4), else it is the manager tab. In a manager tab, the supervisor's own wake left unsent holds
+    this round without an episode (_lost_enter), and a screen that cannot be read keeps an open episode open: 16 Dec
+    20:50, the terminal app went down, the episode logged "gone; wakes go in now", nothing went in, and the same text
+    started a new episode with a new clock two minutes later. (A lane tab's resume has its own tries and alerts.)"""
+    at = time.time() if at is None else at
+    state = backends.prompt_state(bk(mgr), mgr)
+    _reply_rule(mgr, lane)
+    if not lane and _lost_enter(mgr, at, state):
+        return True
+    text = backends.screen_draft_text(bk(mgr).read_screen(mgr)) if state == 'drafted' else None
+    if state == 'unknown' and not lane and mgr in jload(_drafts_path(), {}):
+        state = 'drafted'  # still held: the episode, its clock and what waits go on
+    drafted = _draft_seen(mgr, state == 'drafted', at, what, n, lane, text=text)
     if what in ('lane', 'error') and not drafted:
         _COUNTED[mgr] = True
     return drafted
@@ -598,6 +722,17 @@ def draft_watch(mgr, at=None, what=None, n=1, lane=None):
 
 def _who(tab, ep):
     return f"lane {ep['lane']} (tab {tab})" if ep.get('lane') else f'manager tab {tab}'
+
+
+def _excerpt(text):
+    """The draft as the episode keeps it: blanks collapsed, its first DRAFT_SHOWN chars, `…` when cut."""
+    text = ' '.join((text or '').split())
+    return text[:DRAFT_SHOWN] + ('…' if len(text) > DRAFT_SHOWN else '') if text else None
+
+
+def _said(ep):
+    """The episode's draft in quotes, or '' when none was read (a refused paste over a screen that showed none)."""
+    return f'"{ep["text"]}"' if ep.get('text') else ''
 
 
 def _waiting(ep, at):
@@ -609,11 +744,13 @@ def _waits_text(waiting):
                      for k, n in sorted(waiting.items()))
 
 
-def _draft_seen(mgr, drafted, at, what=None, n=1, lane=None, refused=None, join=False):
+def _draft_seen(mgr, drafted, at, what=None, n=1, lane=None, refused=None, join=False, text=None):
     """The episode bookkeeping. `drafted`: what the screen says. `refused`: True = the backend refused to type (a
     draft its screen does not show, R1: the episode stays open while the screen reads empty, and the caller may try
     again), False = typing went through (the episode is over). `join`: a refusal only joins an open episode (a paste
-    can fail for other reasons). Returns True only when the screen shows the draft (callers then type nothing)."""
+    can fail for other reasons). `text`: the draft as the screen shows it; the episode keeps its latest excerpt, so
+    a false hold shows what held (16 Dec: a dim prompt suggestion held a manager tab for hours, unseen). Returns True
+    only when the screen shows the draft (callers then type nothing)."""
     path = _drafts_path()
     eps = jload(path, {})
     ep = eps.get(mgr)
@@ -635,18 +772,25 @@ def _draft_seen(mgr, drafted, at, what=None, n=1, lane=None, refused=None, join=
         if ep:
             eps.pop(mgr)
             w = _waiting(ep, at)
-            slog(f"{_who(mgr, ep)}: the unsent text is gone (draft since {_hhmm(ep['since'])})"
+            slog(f"{_who(mgr, ep)}: the unsent text is gone (draft {(_said(ep) + ' ') if _said(ep) else ''}"
+                 f"since {_hhmm(ep['since'])})"
                  + (f'; {_waits_text(w)} go in now' if w else ''))
         if ep or stale:
             with contextlib.suppress(OSError):
                 jsave(path, eps)
         return False
+    said = _excerpt(text) if drafted else None
     if not ep:
         ep = eps[mgr] = {'since': at, 'waiting': {}}
         if lane:
             ep['lane'] = lane
-        slog(f'{_who(mgr, ep)}: unsent text in its prompt — nothing is typed over it; '
+        if said:
+            ep['text'] = said
+        slog(f'{_who(mgr, ep)}: unsent text in its prompt' + (f' ({_said(ep)})' if said else '')
+             + ' — nothing is typed over it; '
              + ('its resume waits' if lane else 'wakes wait') + ' until it is sent or cleared')
+    elif said:
+        ep['text'] = said  # the owner edited it: the latest words
     if refused:
         ep['refused'] = True
     ep['seen'] = at
@@ -655,13 +799,59 @@ def _draft_seen(mgr, drafted, at, what=None, n=1, lane=None, refused=None, join=
     w = _waiting(ep, at)
     if w and not ep.get('alerted') and at - ep['since'] >= DRAFT_ALERT:
         ep['alerted'] = at
-        slog(f"ALERT {_who(mgr, ep)} blocked since {_hhmm(ep['since'])}: the owner is told")
+        slog(f"ALERT {_who(mgr, ep)} blocked since {_hhmm(ep['since'])}"
+             + (f' by {_said(ep)}' if _said(ep) else '') + ': the owner is told')
         key = 'sup.draft_alert_lane' if ep.get('lane') else 'sup.draft_alert'
-        ap.notify(t('sup.prefix', text=t(key, tab=mgr, name=ep.get('lane'), at=_hhmm(ep['since']),
-                                         waits=_waits_text(w))))
+        msg = t(key, tab=mgr, name=ep.get('lane'), at=_hhmm(ep['since']), waits=_waits_text(w))
+        # the owner's words go after t(), which would turn an English "1 files are" in them into "1 file is"
+        ap.notify(t('sup.prefix', text=msg) + (f" {t('sup.draft_said')} {_said(ep)}" if _said(ep) else ''))
     with contextlib.suppress(OSError):
         jsave(path, eps)
     return bool(drafted)
+
+
+TAB_FILES_EVERY = 3600            # s between sweeps of the files a closed tab leaves in <state>/suggestions/
+TAB_FILES_MAX_AGE = 14 * 86400    # a tab file no hook touched this long goes even when the backend cannot tell
+TAB_FILES_MAX = 200               # files looked at per sweep (each gone-check may read the terminal's tab tree)
+
+
+def forget_closed_tabs(mem, at):
+    """A closed tab's own files go: `<state>/suggestions/<tab>.session.json` (the session and transcript the tab ran,
+    for the reply rule) and `<tab>.txt` (its kept fork lines). One of each per tab id piled up for good (R7). Once
+    an hour: a tab the backend says is gone loses them, and so does one whose files no hook touched for
+    TAB_FILES_MAX_AGE (the reply rule then finds no reply: the text counts as typed, the safe answer). A tab that is
+    there, or that the backend cannot tell about and is recent, keeps them. → the tab ids whose files went."""
+    last = mem.get('~tabfiles') if isinstance(mem.get('~tabfiles'), dict) else {}
+    if isinstance(last.get('at'), (int, float)) and at - last['at'] < TAB_FILES_EVERY:
+        return []
+    mem['~tabfiles'] = {'at': at}
+    d = os.path.join(ap.STATE_DIR, 'suggestions')
+    try:
+        names = sorted(n for n in os.listdir(d) if not n.startswith('.') and not n.endswith('.tmp'))
+    except OSError:
+        return []
+    tabs = {}
+    for n in names[:TAB_FILES_MAX]:
+        tab = n[:-len('.session.json')] if n.endswith('.session.json') else n[:-len('.txt')] if n.endswith('.txt') \
+            else None
+        if tab:
+            tabs.setdefault(tab, []).append(os.path.join(d, n))
+    now, gone = time.time(), []
+    for tab, paths in sorted(tabs.items()):
+        try:
+            newest = max(os.path.getmtime(p) for p in paths)
+        except OSError:
+            continue
+        if now - newest < TAB_FILES_MAX_AGE and tab_exists(tab) is not False:
+            continue
+        for p in paths:
+            with contextlib.suppress(OSError):
+                os.remove(p)
+        gone.append(tab)
+    if gone:
+        slog(f"closed tabs: their prompt-suggestion files went ({', '.join(gone[:8])}"
+             f"{' …' if len(gone) > 8 else ''})")
+    return gone
 
 
 def draft_lines(at=None):
@@ -674,7 +864,8 @@ def draft_lines(at=None):
         if w:
             n = sum(w.values())
             key = 'sup.draft_lane_now' if ep.get('lane') else 'sup.draft_now' + ('_one' if n == 1 else '')
-            out.append(t(key, tab=mgr, name=ep.get('lane'), at=_hhmm(ep['since']), n=n, waits=_waits_text(w)))
+            out.append(t(key, tab=mgr, name=ep.get('lane'), at=_hhmm(ep['since']), n=n, waits=_waits_text(w))
+                       + (f': {_said(ep)}' if _said(ep) else ''))
     return out
 
 
@@ -786,7 +977,8 @@ def code_commit_since(repo, sha):
 
 
 def owner_decided(repo):
-    """When the owner last decided (`nightlane suggest approve|skip`) a suggestion for this repo's project (0: never)."""
+    """When the owner last decided (`nightlane suggest approve|skip`) a suggestion for this repo's project (0: never).
+    A close (`suggest done`, a CLOSED line) is housekeeping, not a decision: it never judges or lifts a nudge."""
     if not repo:
         return 0
     try:
@@ -796,7 +988,8 @@ def owner_decided(repo):
         return 0
     want, newest = os.path.realpath(repo), 0
     for x in items:
-        if x.get('decided') and x.get('project') and os.path.realpath(str(x['project'])) == want:
+        if x.get('decided') and x.get('status') != 'closed' and x.get('project') and \
+                os.path.realpath(str(x['project'])) == want:
             with contextlib.suppress(TypeError, ValueError):
                 newest = max(newest, ts(str(x['decided'])))
     return newest
@@ -860,6 +1053,151 @@ def nudge_due(e, repo, ended, at):
     return min([e['last'] + MGR_REST] + [c + MGR_NUDGE for c in changes])
 
 
+# A manager that finishes a suggestion writes `CLOSED: s<n> — <sha>` (or `— <reason>`) in its hand-off file
+_CLOSED = re.compile(r'\bCLOSED[*`]*:[*`\s]*(s\d+)\b')
+PLAN_NOTE_MAX = 200
+
+
+def closed_lines(text):
+    """[(sid, sha, reason)] for each `CLOSED: s<n> …` in a plan's text, several on one line too: the words after the
+    id (a `(what it was)` and the dash skipped) up to `;`, the next CLOSED or the line's end; a first word that is a
+    commit is the sha (ask.close_note), the rest the reason."""
+    from nightlane import ask
+    out = []
+    for line in text.splitlines():
+        hits = list(_CLOSED.finditer(line))
+        for i, h in enumerate(hits):
+            note = line[h.end():hits[i + 1].start() if i + 1 < len(hits) else len(line)].split(';')[0]
+            note = re.sub(r'^\s*\([^)]*\)', '', note).strip().lstrip('—–-:=*` ').strip().rstrip('*` ')
+            sha, reason = ask.close_note(note.split())
+            out.append((h.group(1), sha, (reason or '')[:PLAN_NOTE_MAX] or None))
+    return out
+
+
+def close_planned(q, mem, at):
+    """Each registered manager's hand-off file closes the open suggestions of its own project it names in a
+    `CLOSED: s<n> — <sha|reason>` line: once each, one log line each. A file is read again only when it changed
+    (mem `~plans`: its stat and the ids it named); an id acts only the first time it shows up in that file, so a
+    line written before a suggestion with that id existed never closes it. One of another project, or one the owner
+    decided, is left alone."""
+    from nightlane import ask
+    old = mem.get('~plans') if isinstance(mem.get('~plans'), dict) else {}
+    plans = {}
+    for repo, m in managers(q).items():
+        path = m.get('handoff')
+        try:
+            st = os.stat(path)
+        except (OSError, TypeError):
+            continue
+        rec = old.get(path) if isinstance(old.get(path), dict) else {}
+        sig = [st.st_mtime_ns, st.st_size]
+        plans[path] = rec
+        if rec.get('sig') == sig:
+            continue
+        try:
+            with open(path, errors='replace') as f:
+                text = f.read()
+        except OSError:
+            continue
+        seen, retry = set(rec.get('seen') or []), False
+        for sid, sha, reason in closed_lines(text):
+            if sid in seen:
+                continue
+            try:
+                ask.close(sid, sha, reason, at=dt.datetime.fromtimestamp(at), project=repo)
+            except LookupError:  # unknown, another project's, or decided already
+                pass
+            except Exception as e:
+                retry = True  # read again next tick
+                report_error(f'suggestion close {sid}', repr(e), at)
+                continue
+            else:
+                slog(f"suggestion {sid} closed — {sha or reason or '(no note)'} (CLOSED line in {path})")
+            seen.add(sid)
+        plans[path] = {'sig': None if retry else sig, 'seen': sorted(seen, key=lambda s: int(s[1:]))}
+    mem['~plans'] = plans
+
+
+def manager_tabs(q):
+    """Every registered manager tab (per-repo registrations and the single older one)."""
+    tabs = [m['surface'] for m in managers(q).values()]
+    if (q or {}).get('manager_surface') and q['manager_surface'] not in tabs:
+        tabs.append(q['manager_surface'])
+    return tabs
+
+
+def resume_failed_managers(q, mem, at, slept=False):
+    """16 Dec (owner: "continue after an 'api error' or 'err connection refused'"): a manager tab whose reply ended
+    on an API/network error (core.manager_fail, written by hook-stopfail) gets ONE short "continue" typed in, after
+    STALL_GRACE, with the lane path's backoff (stopfail_next), probe (stopfail_net_wait) and alerts (stopfail_told).
+    Never a /clear (its context is its work), never into a shell or over a draft, only at an idle prompt; one try
+    per failure (a continue that fails again is the next failure). Billing / sign-in / usage limits: one alert,
+    nothing typed (a usage limit with a readable reset: the mark goes at the reset and the idle nudge resumes).
+    After MAX_RESUMES failures in a row: one alert naming the error, nothing more typed. A tool use
+    ends the run (core.clear_manager_fail); a continue answered without a new failure ends it here. Nothing is typed
+    on a tick after the Mac slept (`slept`): with the lid closed that is a dark wake of a few seconds, and a continue
+    typed there dies again ("went to sleep mid-response") and uses up a try."""
+    book = mem.setdefault('~mgrfail', {})
+    tabs = manager_tabs(q)
+    for gone in set(book) - set(tabs):
+        book.pop(gone)
+    for tab in tabs:
+        f = ap.manager_fail(tab)
+        if not f or not isinstance(f.get('ts'), (int, float)):
+            book.pop(tab, None)
+            continue
+        m = book.get(tab)
+        if not isinstance(m, dict) or m.get('since') != f.get('since'):
+            m = book[tab] = {'since': f.get('since')}
+        name, sfn = f'manager tab {tab}', int(f.get('n') or 1)
+        why = f"{f.get('error')}: {str(f.get('raw') or '')[:160]}"
+        m['show'] = ('wait', f['ts'] + STALL_GRACE)  # what `supervisor status` says (nudge_lines)
+        if f.get('blocking'):
+            until = f.get('until')
+            if isinstance(until, (int, float)) and at >= until:  # the usage limit reset: the idle nudge owns it again
+                ap.clear_manager_fail(tab, 'the usage limit reset')
+                book.pop(tab, None)
+                continue
+            m['show'] = ('limit', until) if isinstance(until, (int, float)) else ('owner', None)
+            alert(m, f"stopfail-block:{name}:{f.get('since')}", t('sup.mgr_stopfail_block', tab=tab, why=why[:120]),
+                  f'{name}: its reply failed on {why}; that needs the owner (billing, sign-in or usage limit), '
+                  f'so nothing is typed into it.', wake=False)
+            continue
+        stopfail_told(m, name, f, sfn)
+        if at - f['ts'] < STALL_GRACE:
+            continue
+        if m.get('tried') == sfn:  # the continue for this failure went in and no new failure came back
+            m['show'] = ('sent', m.get('tried_at'))
+            if at - m.get('tried_at', at) >= STALL_GRACE and idle(tab) is True:
+                ap.clear_manager_fail(tab, 'the continue was answered')
+                book.pop(tab, None)
+            continue
+        if slept:
+            continue
+        if stopfail_net_wait(m, name, name, f, sfn, at - f['ts'], f.get('net'), 'mgr'):
+            m['show'] = ('api', None)
+            continue
+        if at < m.get('next', 0):
+            m['show'] = ('wait', m['next'])
+            continue
+        if sfn >= MAX_RESUMES:
+            m['show'] = ('stopped', None)
+            alert(m, f"resume:{name}:{f.get('since')}", t('sup.mgr_stopfail_stop', tab=tab, n=sfn, why=why[:120]),
+                  f'{name}: its reply failed {sfn} times in a row ({why}); not resumed again. Check the network or '
+                  f'proxy, then type "continue" in it.', wake=False)
+            continue
+        if agent_state(tab) == 'shell' or draft_watch(tab, at, 'resume') or idle(tab) is not True:
+            m['show'] = ('prompt', None)
+            continue
+        text = t('sup.mgr_continue', lang_='en', error=f.get('error'), n=sfn)
+        if not bk(tab).paste(tab, text):
+            _draft_seen(tab, None, at, refused=True, join=True)
+            continue
+        _draft_seen(tab, False, at, refused=False)
+        m.update(tried=sfn, tried_at=at, next=stopfail_next(at, sfn), show=('sent', at))
+        slog(f"manager {tab} resumed after reply failure {sfn} ({why[:160]})")
+
+
 def nudge_idle_managers(q, mem, at, all_lanes):
     """A manager whose repo has had no lane working or starting for MGR_NUDGE s is woken: start the next lane its
     plan allows (an owner question is no reason to idle: build the default, or pull backlog code), close finished
@@ -896,6 +1234,10 @@ def nudge_idle_managers(q, mem, at, all_lanes):
         if tab in busy:
             n.pop(tab, None)
             continue
+        if ap.manager_fail(tab):  # its failed reply owns the tab (resume_failed_managers); a new spell after it
+            n.pop(tab, None)
+            row.update(since=at, due=None, rest=False, failed=True)
+            continue
         e = n.setdefault(tab, {'since': min(at, quiet.get(tab) or at)})
         e['tab'] = tab
         if 'done' in e:  # a record from before the backoff: its one nudge counts as the first step
@@ -912,7 +1254,7 @@ def nudge_idle_managers(q, mem, at, all_lanes):
                 f"Reply \"nothing can start\" only if no plan or backlog item has code left, and then list what "
                 f"waits on the owner in one short list.")
         head = ap.head_sha(repo) if repo else None  # before the prompt: what follows the nudge is judged from here
-        if wake_manager(tab, text, dict(q, handoff=m.get('handoff') or q.get('handoff'))):
+        if wake_manager(tab, text, dict(q, handoff=manager_plan(repo, m, q))):
             e.update(last=at, step=e.get('step', 0) + 1, head=head)
             e.pop('rest', None), e.pop('rest_at', None), e.pop('code_at', None)
             row.update(last=at, due=nudge_due(e, repo, ended.get(tab), at), rest=False)
@@ -931,6 +1273,11 @@ def nudge_lines(mem=None, at=None):
     for tab, r in sorted((mem.get('~mgrstat') or {}).items()):
         if not isinstance(r, dict):
             continue
+        f = ap.manager_fail(tab) if r.get('failed') else None
+        if f:  # 16 Dec: its failed reply owns the tab (resume_failed_managers); no nudge is due meanwhile
+            out.append(f"  nudge {tab}{' · repo ' + r['repo'] if r.get('repo') else ''} · "
+                       f"{mgrfail_line(f, (mem.get('~mgrfail') or {}).get(tab), hm)}")
+            continue
         if r.get('busy'):
             now = f"busy: lane {r['busy'][0]} ({r['busy'][1]})"
             nxt = 'none while busy'
@@ -947,6 +1294,20 @@ def nudge_lines(mem=None, at=None):
     return out
 
 
+def mgrfail_line(f, m, hm):
+    """`supervisor status` for a manager whose reply failed: the error, how many in a row, and what happens next."""
+    n = int(f.get('n') or 1)
+    kind, when = (m or {}).get('show') or ('wait', (f.get('ts') or 0) + STALL_GRACE)  # not ticked yet: the grace
+    nxt = {'owner': 'needs you (billing, sign-in or usage limit); nothing is typed',
+           'limit': f'usage limit until {hm(when)}; nothing is typed, the idle nudge takes over after it',
+           'api': 'waiting for the API (resumed once it answers)',
+           'stopped': f'not resumed again after {n} failures; type "continue" in it',
+           'prompt': 'next try once its prompt is idle (no draft, not a shell)',
+           'sent': f'continue typed at {hm(when)}, waiting for its reply',
+           'wait': f'next try {hm(when)}'}.get(kind, f'next try {hm(when)}')
+    return f"reply failed: {f.get('error')} ({n} in a row) · {nxt}"
+
+
 def manager_alive(q=None):
     """A registered manager tab still exists ("cannot tell" counts as there): the supervisor stays up for it."""
     q = jload(QUEUE, {}) if q is None else q
@@ -957,12 +1318,16 @@ def manager_alive(q=None):
 def begin(s, m, at, entry):
     """Start a goal in tab s: /clear, then the same first prompt the launchers use. Confirmed on a later tick."""
     until = (dt.datetime.fromtimestamp(at) + dt.timedelta(hours=entry.get('hours', 12))).strftime('%H:%M')
+    flags = ''.join(' ' + shlex.quote(w) for w in start_words(entry))  # --allow-push etc., as queued
     prompt = (f"Run this command: `python3 {NIGHTLANE} start {entry['goal']} --until {until} "
-              f"--max-cycles {entry.get('max_cycles', 30)}`, "
+              f"--max-cycles {entry.get('max_cycles', 30)}{flags}`, "
               f"then read that goal file and do cycle 1: ONE unit (the first unticked one), following its HARD RULES, "
               f"write the progress file, and end the reply with NIGHTLANE: CONTINUE or NIGHTLANE: DONE.")
     bk(s).send_text(s, '/clear', submit=True)
     time.sleep(CLEAR_WAIT)
+    if entry.get('model'):  # the tab's agent session goes on after /clear: switch its model first
+        bk(s).send_text(s, f"/model {entry['model']}", submit=True)
+        time.sleep(CLEAR_WAIT)
     ok = bk(s).paste(s, prompt)
     prev = m.get('pending') or {}
     m['pending'] = {**entry, 'ts': at, 'tries': prev.get('tries', 0) + 1}
@@ -984,7 +1349,9 @@ def conclude(s, st, m, at, reason):
             if quarantine_gate(s, st, m, at, name, 'a budget restart'):
                 return
             done[st['goal']] = done.get(st['goal'], 0) + 1
-            begin(s, m, at, {'goal': st['goal'], 'hours': 10, 'max_cycles': st.get('max_cycles', 25)})
+            # the same lane again: it keeps its own start flags (--allow-push included: it was given to this lane)
+            own = {k: st[k] for k, _, _ in START_FLAGS if st.get(k)}
+            begin(s, m, at, {'goal': st['goal'], 'hours': 10, 'max_cycles': st.get('max_cycles', 25), **own})
             return
         alert(m, f'budget:{name}', t('sup.budget', name=name, n=MAX_RESTARTS, left=left),
               f'{name} used its budget {MAX_RESTARTS + 1} times and still has {left} open units ({reason}); not restarted.' + hp)
@@ -1002,10 +1369,41 @@ def conclude(s, st, m, at, reason):
         return
     nxt = pop_next(s)
     if nxt:
-        begin(s, m, at, nxt)
+        chain_start(s, st, m, at, nxt)
         return
     alert(m, f'chain-end:{name}:{m["handled"]}', t('sup.chain_end', name=name),
           f'{name} finished with every unit closed and its chain is empty.' + hp, st=st)
+
+
+def chain_start(s, st, m, at, nxt):
+    """Start queued entry `nxt` in tab s after lane `st` finished there. The tab's agent session goes on after
+    /clear, so its model and permission mode carry over by themselves; with no --max-agents the entry keeps the
+    earlier lane's (a cap: safe to keep), never its --allow-push, --pr or --no-review. A --permission-mode other
+    than the one the tab's agent runs with (or one nightlane cannot tell) cannot be switched in place and is never
+    raised by typed keys: nothing is typed, the entry leaves the chain and the manager gets its `nightlane run`.
+    The goals queued after it leave with it (that tab would start none of them), each with its `supervisor queue`
+    line for the new lane's tab, so the manager can rebuild the chain in its order."""
+    if nxt.get('max_agents') is None and st.get('max_agents'):
+        nxt = dict(nxt, max_agents=st['max_agents'])
+    want, have = nxt.get('permission_mode'), st.get('permission_mode')
+    if not want or want == have:
+        begin(s, m, at, nxt)
+        return
+    with queue_locked() as q:
+        rest = q['chains'].get(s) or []
+        q['chains'][s] = []
+    name = os.path.basename(nxt['goal'])
+    runs = f'runs in {have} mode' if have else 'runs in a mode nightlane cannot tell'
+    where = st.get('worktree') or st.get('repo') or (st.get('launch') or {}).get('cwd')  # where the tab worked
+    names = ', '.join(os.path.basename(e['goal']) for e in rest)
+    more = (f" The {len(rest)} goal(s) queued after it left the chain with it ({names}): that tab starts none of them. "
+            f"Once it runs, queue them after its tab (TAB: the tab `nightlane run` opened) in this order: "
+            + '; '.join(f'`{queue_line(e)}`' for e in rest) + '. A goal not queued again does not run.') if rest else ''
+    alert(m, f'chain-mode:{name}:{m["handled"]}',
+          t('sup.chain_mode', name=name, mode=want) + (' ' + t('sup.chain_mode_rest', n=len(rest), names=names) if rest else ''),
+          f"{name} was queued after {os.path.basename(st['goal'])} in tab {s} with --permission-mode {want}, but "
+          f"that tab's agent {runs}; nothing was typed and it left the chain. Start it with `{run_line(nxt, where)}`."
+          + more, st=st)
 
 
 def handle(s, st, m, q, at, hold=None, woke=0, deliver=True):
@@ -1265,8 +1663,9 @@ def long_turn(s, st, m, at):
         m.pop('long_turn_cpu', None)
         slog(f"LONG TURN over: {os.path.basename(st['goal'])} cycle {mark.get('cycle')}")
         mark = None
-    if not isinstance(since, (int, float)) or at - since < long_turn_secs(st):
-        if isinstance(since, (int, float)) and at - since >= long_turn_secs(st) - LONG_TURN_PRIME:
+    waited = slot_waited(m, key, since, at)  # time spent waiting for a test slot is no part of the reply's length
+    if not isinstance(since, (int, float)) or at - since - waited < long_turn_secs(st):
+        if isinstance(since, (int, float)) and at - since - waited >= long_turn_secs(st) - LONG_TURN_PRIME:
             busy_command(s, st, m, at)  # a first CPU read, so the limit compares two
         return None
     kind = bk(s).turn_state(s)
@@ -1288,19 +1687,82 @@ def long_turn(s, st, m, at):
         kind = 'tests'  # a command in the reply is still using CPU — not a stuck reply
     if not mark:
         mark = m['long_turn'] = {'cycle': key, 'since': since, 'kind': kind}
+        told = (m.get('slot_wait') or {}).get('told')
+        if isinstance(told, (int, float)):
+            mark['told'] = told  # alerted before a slot wait dropped the mark: no second alert for the same reply
         if kind == 'retrying':
             mark['retries'] = (turnlog.read(st, at) or {}).get('retries', 0)
         slog(f"LONG TURN {os.path.basename(st['goal'])} in {s}: cycle {key} has been inside one reply for "
-             f"{int((at - since) // 60)} min ({kind}{' ' + cmd if cmd else ''}) — not typed into")
+             f"{int((at - since - waited) // 60)} min ({kind}{' ' + cmd if cmd else ''}) — not typed into")
     mark['kind'] = kind
+    if waited:
+        mark['waited'] = int(waited)
     if cmd:
         mark['cmd'] = cmd
-        if at - since < long_turn_cap_secs(st):
+        if at - since - waited < long_turn_cap_secs(st):
             return mark  # running tests / a build: no alert until it goes idle or the hard cap passes
     else:
         mark.pop('cmd', None)
     tell_long_turn(s, st, m, mark, at)
     return mark
+
+
+def slot_waited(m, key, since, at):
+    """Seconds of the current reply (cycle `key`, started `since`) spent waiting for a test slot, from
+    mem['slot_wait'] (slot_wait_step): the waits that ended plus the one going on now."""
+    rec = m.get('slot_wait')
+    if not (isinstance(rec, dict) and rec.get('cycle') == key and rec.get('reply') == since):
+        return 0
+    cur = rec.get('from')
+    return max(0, (rec.get('secs') or 0) + (at - cur if isinstance(cur, (int, float)) else 0))
+
+
+def slot_wait_step(s, st, m, at):
+    """True while a run of the lane that is part of its reply waits for a machine-wide test slot
+    (slots.lane_wait(reply=True): its `nightlane verify --suite`, the tick gate; not the start baseline, a detached
+    run that keeps nothing of the reply busy): neither a long turn nor a stall, so nothing is alerted, resumed
+    or typed into; one log line says "waiting for a test slot". mem['slot_wait'] = {'cycle', 'reply', 'secs',
+    'from', 'seen', 'ticket', 'pid', 'told'} keeps the reply's waited seconds, which long_turn leaves out of its length.
+    16 Dec: a lane queued 10+ min behind three suites was called a long turn; overnight lanes waited 30-85 min."""
+    from nightlane import dashboard_data, slots
+    key, since, name = str(st.get('cycle')), st.get('cycle_started'), os.path.basename(st['goal'])
+    rec = m.get('slot_wait')
+    if not (isinstance(rec, dict) and rec.get('cycle') == key and rec.get('reply') == since):
+        rec = {'cycle': key, 'reply': since, 'secs': 0}
+    try:
+        sw = slots.lane_wait(s, st, at, reply=True)
+    except (OSError, ValueError, TypeError):  # an unreadable slot folder: the watchers work as before
+        sw = None
+    ticket = sw.get('since') if sw else None
+    if isinstance(rec.get('from'), (int, float)) and (not sw or ticket != rec.get('ticket')):
+        # the wait ended (somewhere after it was last seen; count only what was seen, so a real stall still shows)
+        this = max(0, rec.get('seen', rec['from']) - rec['from'])
+        rec['secs'] = (rec.get('secs') or 0) + this
+        rec.pop('from')
+        pid = rec.pop('pid', None)
+        try:  # R9: a killed waiter (Esc, a hook timeout) took no slot; say so, and this wait's own length
+            got = isinstance(pid, int) and slots.holds(pid)
+        except (OSError, ValueError, TypeError):
+            got = False
+        slog(f'SLOT WAIT over: {name} cycle {key} got its test slot after {int(this // 60)} min' if got else
+             f'SLOT WAIT over: {name} cycle {key} stopped waiting after {int(this // 60)} min, holding no slot '
+             f'(stopped, or its run already ended)')
+    if sw:
+        if not isinstance(rec.get('from'), (int, float)):
+            start = ticket if isinstance(ticket, (int, float)) else at
+            rec['from'] = max(start, since) if isinstance(since, (int, float)) else start
+            rec['ticket'], rec['pid'] = ticket, sw.get('pid')
+            slog(f'SLOT WAIT {name} in {s}: cycle {key} is {dashboard_data.slot_wait_words(sw, "en")} '
+                 f'({sw.get("label") or "?"}) — not a long turn or a stall, not typed into')
+        rec['seen'] = at
+        mark = m.pop('long_turn', None)
+        if isinstance(mark, dict) and isinstance(mark.get('told'), (int, float)):
+            rec['told'] = mark['told']
+    if sw or rec.get('secs') or 'told' in rec:
+        m['slot_wait'] = rec
+    else:
+        m.pop('slot_wait', None)  # no wait in this reply: nothing kept per tick
+    return bool(sw)
 
 
 LONG_TURN_REPEAT = _num('NIGHTLANE_LONG_TURN_REPEAT', 7200)  # the alert again at most this often
@@ -1315,7 +1777,7 @@ def tell_long_turn(s, st, m, mark, at):
     if mark.get('kind') == 'retrying':  # api_watch already said it, sooner, with the link that is down
         return
     mark['told'] = at
-    name, mins = os.path.basename(st['goal']), int((at - mark['since']) // 60)
+    name, mins = os.path.basename(st['goal']), int((at - mark['since'] - (mark.get('waited') or 0)) // 60)
 
     def screen(lang_=None):
         if mark.get('kind') == 'tests' and mark.get('cmd'):  # past the hard cap
@@ -1330,11 +1792,18 @@ def tell_long_turn(s, st, m, mark, at):
 
 def running_lines(mem=None, at=None):
     """`supervisor status` lists each lane whose long reply is a command still using CPU:
-    `  running tests for 42 min: NIGHTLANE-x.md (tab S)` — no alert for it until the command goes idle or the cap."""
+    `  running tests for 42 min: NIGHTLANE-x.md (tab S)` — no alert for it until the command goes idle or the cap —
+    and each lane whose run waits for a test slot: `  waiting for a test slot, 2 ahead (…) · 12 min: NIGHTLANE-x.md`."""
     from nightlane import dashboard_data
     mem = jload(MEM, {}) if mem is None else mem
     at, out = time.time() if at is None else at, []
     for s, m in sorted((mem or {}).items()):
+        if isinstance(m, dict) and isinstance((m.get('slot_wait') or {}).get('from'), (int, float)):
+            st = jload(os.path.join(ap.STATE_DIR, s + '.json'), None)
+            sw = dashboard_data.slot_wait(s, st, at, reply=True) if isinstance(st, dict) and st.get('goal') else None
+            if sw:  # read again now: the mark only says where to look, the slot folder says whether it still waits
+                out.append(f"  {dashboard_data.slot_wait_words(sw)}: {os.path.basename(st['goal'])} (tab {s})")
+                continue
         mark = m.get('long_turn') if isinstance(m, dict) else None
         if not (isinstance(mark, dict) and mark.get('kind') == 'tests' and mark.get('cmd')):
             continue
@@ -1368,6 +1837,78 @@ def failed_turn(st):
             and isinstance(f.get('ts'), (int, float)))
 
 
+def stopfail_told(m, name, sf, sfn, st=None):
+    """A failed reply (lane or manager tab): one alert once it failed twice in a row, naming the error."""
+    if sfn < 2:
+        return
+    why = f"{sf.get('error')}: {str(sf.get('raw') or '')[:160]}"
+    alert(m, f"stopfail:{name}:{sf.get('since')}", t('sup.stopfail', name=name, n=sfn, why=why[:120]),
+          f'{name}: its reply failed {sfn} times in a row ({why}); nightlane resumes it within '
+          f'{int(STOPFAIL_CAP // 60)} min each time. Check the network or proxy if it keeps failing.',
+          st=st, wake=False)
+
+
+def stopfail_net_wait(m, name, who, sf, sfn, quiet, net, tag, st=None):
+    """True while the API is unreachable from the tab's own network path (the probe api_watch uses): a resume now
+    would only fail again and use up a try. One log line per episode and link, one alert after STOPFAIL_CAP."""
+    kind, detail = netcheck.probe(net or netcheck.path_from_env())
+    if kind == 'ok':
+        return False
+    said = f"{tag}:{sf.get('since')}:{kind}"
+    if m.get('api_wait') != said:
+        m['api_wait'] = said
+        slog(f"NOT RESUMED {who}: its turn ended on an API error ({sf.get('error')}) and "
+             f"the API is still unreachable ({kind}: {detail}) — resumed once it answers")
+    if quiet >= STOPFAIL_CAP:
+        alert(m, f"stopfail-net:{name}:{sf.get('since')}",
+              t('sup.stopfail', name=name, n=sfn, why=f'{kind}: {detail}'[:120]),
+              f'{name}: its reply failed and the API is still unreachable from its network path '
+              f'({kind}: {detail}) after {int(quiet // 60)} min; it is resumed once the API answers. '
+              f'Check the network or proxy.', st=st, wake=False)
+    return True
+
+
+def stopfail_next(at, sfn):
+    """When the next resume after reply failure `sfn` may go: the backoff, capped at STOPFAIL_CAP."""
+    return at + min(STOPFAIL_CAP, backoff_delay(sfn))
+
+
+def awake_since(at, mono, wall0, mono0):
+    """Seconds the Mac was awake since wall time `wall0`, when `time.monotonic()` read `mono0`: that clock stops while
+    the Mac sleeps. No stamp (an older mark) or a reboot (monotonic went back): the wall time."""
+    if not isinstance(mono0, (int, float)) or mono < mono0:
+        return max(0, at - wall0)
+    return mono - mono0
+
+
+def stopfail_quiet(st, sf, at, mono):
+    """How long a failed reply has waited, in awake time (16 Dec: a reply died as the lid closed; the sleep restarted
+    its quiet timer at every dark wake and the lane waited 2 h). A hook after the failure (the owner typed into the tab)
+    starts the wait again, as any sign of life does."""
+    quiet = awake_since(at, mono, sf['ts'], sf.get('mono'))
+    hb = st.get('heartbeat')
+    if isinstance(hb, (int, float)) and hb > sf['ts']:
+        quiet = min(quiet, at - hb)
+    return quiet
+
+
+def resume_due(m, n):
+    """The earliest wall time of the next resume try: the backoff since the last one. A slept tick moves it by the
+    time slept (tick), so it counts awake time."""
+    nxt = m.get('next_resume')
+    return nxt if isinstance(nxt, (int, float)) else m.get('last_resume', 0) + BACKOFF * max(n, 1)
+
+
+def stopfail_due(m, st, sf, sfn, n, at, mono):
+    """What `nightlane status` and the dashboard say about a failed reply (dashboard_data.failed_reply): the wall
+    time the next try goes if the Mac stays awake, or that it is not resumed again. Written every tick, slept or not."""
+    if sfn >= MAX_RESUMES:
+        m['stopfail_due'] = {'ts': sf['ts'], 'stopped': True}
+        return
+    left = max(0, STALL_GRACE - stopfail_quiet(st, sf, at, mono), resume_due(m, n) - at)
+    m['stopfail_due'] = {'ts': sf['ts'], 'due': int(at + left)}
+
+
 def act(s, st, m, q, at, hold=None, woke=0):
     status, name = st['status'], os.path.basename(st['goal'])
     ws = st.get('workspace')
@@ -1394,6 +1935,7 @@ def act(s, st, m, q, at, hold=None, woke=0):
     if status not in ('running', 'stalled'):
         m.pop('long_turn', None)  # the reply ended with the cycle
         m.pop('long_turn_cpu', None)
+        m.pop('slot_wait', None)
     if status in ('running', 'stalled'):
         quiet = at - last_activity(s, st, woke)
         if at >= ts(st['deadline']):
@@ -1413,45 +1955,40 @@ def act(s, st, m, q, at, hold=None, woke=0):
             alert(m, f"input:{name}:{st.get('cycle')}", t('sup.input', name=name),
                   f'pane {s} of {name} is blocked on a dialog (herdr agent state); not typed into.', wake=False)
             return
+        sf = st['stopfail'] if failed_turn(st) else None  # a mark from an earlier cycle counts for nothing
+        sfn = int(sf.get('n') or 1) if sf else 0
+        key = str(st['cycle'])
+        n = (m.get('resumes') or {}).get(key, 0)
+        mono = time.monotonic()
+        if sf:  # its wait counts awake time only: a sleep neither restarts it (`woke`) nor counts toward it
+            quiet = stopfail_quiet(st, sf, at, mono)
+            stopfail_due(m, st, sf, sfn, n, at, mono)
+        else:
+            m.pop('stopfail_due', None)
         if hold:
             return  # slept this tick, or the global limit breaker is on
         lim = st.get('limit')
         if isinstance(lim, dict) and lim:
             limit_step(s, st, m, at, name, lim, ws)
             return
+        # its run waits for a test slot — no long turn, no stall, never typed into. Not after a failed reply: that
+        # reply is over and the tab sits at its prompt, so a waiter left in the background keeps nothing busy and the
+        # failed-reply alert and resume below still go (review R2)
+        if not sf and slot_wait_step(s, st, m, at):
+            return
         if long_turn(s, st, m, at):
             return  # a reply is still running — never typed into, no resume try counted
-        sf = st['stopfail'] if failed_turn(st) else None  # a mark from an earlier cycle counts for nothing
-        sfn = int(sf.get('n') or 1) if sf else 0
-        if sfn >= 2:
-            why = f"{sf.get('error')}: {str(sf.get('raw') or '')[:160]}"
-            alert(m, f"stopfail:{name}:{sf.get('since')}", t('sup.stopfail', name=name, n=sfn, why=why[:120]),
-                  f'{name}: its reply failed {sfn} times in a row ({why}); nightlane resumes it within '
-                  f'{int(STOPFAIL_CAP // 60)} min each time. Check the network or proxy if it keeps failing.',
-                  st=st, wake=False)
+        if sf:
+            stopfail_told(m, name, sf, sfn, st=st)
         if quiet < (STALL_GRACE if status != 'running' or sf or deferral_overdue(st, at) else SILENT):
             return
         if sf:
             # a resume while the API is still unreachable would only fail again and use up a try: wait until the
             # lane's own network path answers (the same probe api_watch uses), and say so once
-            kind, detail = netcheck.probe(st.get('net') or netcheck.path_from_env())
-            if kind != 'ok':
-                said = f"{st['cycle']}:{sf.get('since')}:{kind}"
-                if m.get('api_wait') != said:
-                    m['api_wait'] = said
-                    slog(f"NOT RESUMED {name} cycle {st['cycle']}: its turn ended on an API error ({sf.get('error')}) and "
-                         f"the API is still unreachable ({kind}: {detail}) — resumed once it answers")
-                if quiet >= STOPFAIL_CAP:
-                    alert(m, f"stopfail-net:{name}:{sf.get('since')}",
-                          t('sup.stopfail', name=name, n=sfn, why=f'{kind}: {detail}'[:120]),
-                          f'{name}: its reply failed and the API is still unreachable from its network path '
-                          f'({kind}: {detail}) after {int(quiet // 60)} min; it is resumed once the API answers. '
-                          f'Check the network or proxy.', st=st, wake=False)
+            if stopfail_net_wait(m, name, f"{name} cycle {st['cycle']}", sf, sfn, quiet, st.get('net'),
+                                 str(st['cycle']), st=st):
                 return
-        key = str(st['cycle'])
-        n = (m.get('resumes') or {}).get(key, 0)
-        nxt = m.get('next_resume')
-        if at < (nxt if isinstance(nxt, (int, float)) else m.get('last_resume', 0) + BACKOFF * max(n, 1)):
+        if at < resume_due(m, n):
             return
         if gone_or_unreadable(s, st, m, name, key, at):
             return
@@ -1493,7 +2030,7 @@ def act(s, st, m, q, at, hold=None, woke=0):
         if quarantine_gate(s, st, m, at, name, f'resume of cycle {key}'):
             return
         m['resumes'], m['last_resume'] = {key: n + 1}, at
-        m['next_resume'] = at + (min(STOPFAIL_CAP, backoff_delay(sfn)) if sf else backoff_delay(n + 1))
+        m['next_resume'] = stopfail_next(at, sfn) if sf else at + backoff_delay(n + 1)
         run_resume(s, name, f'cycle {key} (was {status}, quiet {int(quiet)} s, try {n + 1}'
                             + (f", after reply failure {sfn}: {sf.get('error')})" if sf else ')'))
         return
@@ -1596,6 +2133,61 @@ def restart_cmd(st):
     return f'nightlane headless {goal}' if st.get('backend') == 'headless' else f'nightlane start {goal} (in its tab)'
 
 
+def parked_cmd(st):
+    """The command that starts a parked lane again. It is `finished`, which `nightlane resume` refuses, and its tab may
+    be closed: `nightlane run` in its worktree (or repo) opens it anew. It is the same lane, so it keeps the flags its
+    state records (as headless.respawn_argv and a budget restart do), --allow-push included: without its
+    --permission-mode it would stop at the first permission prompt. A tab lane records no --model."""
+    where = st.get('worktree') or st.get('repo')
+    words = (['--backend', 'claude-bg' if st.get('via') == 'claude-bg' else 'headless']
+             if st.get('backend') == 'headless' else [])
+    words += ['--cwd', str(where)] if where else []
+    mode = st.get('permission_mode') or (st.get('launch') or {}).get('permission_mode')
+    for key, v in (('model', st.get('model')), ('permission_mode', mode), ('agent', st.get('agent')),
+                   ('agent_cmd', st.get('agent_cmd')), ('fallback_agent', st.get('fallback_agent')),
+                   ('fallback_agent_cmd', st.get('fallback_agent_cmd')), ('fallback_model', st.get('fallback_model'))):
+        if v:
+            words += ['--' + key.replace('_', '-'), str(v)]
+    words += start_words({k: st[k] for k, _, _ in START_FLAGS if st.get(k)})
+    return ' '.join(['nightlane run', shlex.quote(str(st.get('goal') or '<goal>'))] + [shlex.quote(w) for w in words])
+
+
+def waits_over(all_lanes, mem, at):
+    """A lane parked on a dated `BLOCKED(wait)` (`until D` / `not before D`) has nothing that wakes it: on the first
+    tick on or after 00:00 of D its manager hears it once, with the command that starts it again, and decides (the
+    date usually stands for an outside condition to check first; the supervisor never resumes it itself). Only the
+    newest record of a goal counts, and none while a record of it still runs; a landed lane, a merged branch or a
+    removed worktree is no news; a wait on an event never wakes. Told once per goal, unit and date (mem['~waits'])."""
+    from nightlane import decide
+    today = dt.date.fromtimestamp(at)
+    runs = {}
+    for s, st in all_lanes:
+        if st.get('goal'):
+            runs.setdefault(os.path.realpath(str(st['goal'])), []).append((s, st))
+    told = mem.setdefault('~waits', [])
+    for key, recs in runs.items():
+        if any(st.get('status') != 'finished' for _, st in recs):
+            continue  # a run of this goal is on: it is not parked
+        s, st = max(recs, key=lambda r: str(r[1].get('finished_at') or ''))
+        if not str(st.get('finished_reason') or '').startswith(decide.PARKED) or stale_wake(st):
+            continue
+        g = goalfile.parse_goal(st['goal']) or {}
+        for w in (g.get('waits') or []) + (g.get('waits_over') or []):
+            day = w.get('date')
+            tag = f"{key}:{w.get('id')}:{day}"
+            if not day or day > today.isoformat() or tag in told:
+                continue
+            told.append(tag)
+            del told[:-200]
+            d = dt.date.fromisoformat(day)
+            said = f"{d.day} {d:%b}" + (f' {d.year}' if d.year != today.year else '')
+            name = os.path.basename(str(st['goal']))
+            alert(mem.setdefault(s, {}), f'wait:{tag}', t('sup.wait_over', unit=w['id'], name=name, day=said),
+                  f"{w['id']} of {name} waited until {said} (BLOCKED(wait): {w.get('until')}); the date has come and "
+                  f"the lane is parked (finished). Check the condition, then resume it with `{parked_cmd(st)}` or "
+                  f"re-plan the unit in its goal file." + handoff.pointer(st), st=st)
+
+
 def headless_finish(s, st, m, q, at, deliver=True):
     """A headless lane's runner owns it while it runs, but its finish is news for the manager like a tab
     lane's: the backup block and the one `end:` wake (same keys as `act`). Never reads, resumes or clears its "tab"."""
@@ -1634,35 +2226,53 @@ def closable(s, st, m, q):
 def open_questions(st):
     """What a finished lane still asks the owner: structured `st['questions']` items without `answered`
     (the fix-inbox contract), `st['owner_questions']`, the goal's BLOCKED(owner) units, and the `**Ask:**` lines of
-    the progress file's last block. A list of short texts; empty = nothing open."""
+    the progress file's last block. A list of short texts; empty = nothing open. The cards' answer (decide): a
+    question settled another way (decide.settled_question) is not open, nor anything of a lane whose questions are
+    history (decide.questions_history: landed, or its worktree is gone)."""
+    if decide.questions_history(st):
+        return []
+    goal = st.get('goal')
+    g = goal_facts(goal)  # parsed once; an unreadable goal settles nothing (no units)
     out = [str(x.get('question') or x.get('id') or '?') for x in st.get('questions') or []
            if isinstance(x, dict) and not x.get('answered')]
     oq = st.get('owner_questions')
     out += [str(x) for x in (oq if isinstance(oq, list) else [oq] if oq else [])]
-    goal = st.get('goal')
-    out += [q['question'] for q in goal_facts(goal)['owner_questions']]
+    out = [q for q in out if not decide.settled_question(st, q, g)]
+    out += [q['question'] for q in g['owner_questions']]  # an open BLOCKED(owner) unit waits by definition
     text = goalfile.read_text(re.sub(r'\.md$', '', goal) + '-PROGRESS.md') if goal else None
     if text:  # the last block, whether its heading is `##` (lane progress files) or `###`
-        out += goalfile._ask_lines(re.split(r'^#{2,3}\s', text, flags=re.M)[-1])
+        out += [a for a in goalfile._ask_lines(re.split(r'^#{2,3}\s', text, flags=re.M)[-1])
+                if not decide.settled_question(st, a, g)]  # one line each: nothing folded (decide.settled_ask)
     return out
+
+
+def question_hold(st):
+    """Why a finished lane's tab stays open for a question, or None: the one answer close_blocker and tabs.stays
+    share, and the cards' (decide). An open question (open_questions) or a "needs you" end that still reads so now
+    (decide.current_reason: one settled another way reads SETTLED) holds it; a lane whose questions are history
+    (landed, worktree gone) holds nothing."""
+    if decide.questions_history(st):  # s63: a landed lane's open questions and "needs you" end are history
+        return None
+    qs = open_questions(st)
+    if qs:
+        return f'open question: {qs[0][:80]}'
+    why = decide.current_reason(st)
+    if why.startswith(decide.NEEDS_YOU):  # the lane ended because only the owner can move it on, and still waits
+        return why[:100]
+    return None
 
 
 def close_blocker(s, st, m):
     """SAFETY: why this finished tab must stay open, or None. Only a tab `nightlane run` opened for the lane,
-    after its hand-off went out, with no question open; the config switch turns closing off."""
+    after its hand-off went out, with no question open (question_hold, shared with tabs.stays); the config switch
+    turns closing off."""
     if not config.close_finished_tabs():
         return 'close_finished_tabs is off'
     if st.get('launcher') != 'run':
         return 'not a tab nightlane opened'
     if m.get('handoff') != st.get('finished_at'):
         return 'hand-off not written yet'
-    qs = open_questions(st)
-    if qs:
-        return f'open question: {qs[0][:80]}'
-    why = str(st.get('finished_reason') or '')
-    if why.startswith('needs you: '):  # the lane ended because only the owner can move it on
-        return why[:100]
-    return None
+    return question_hold(st)
 
 
 def _kept(s, st, m, why):
@@ -1681,7 +2291,7 @@ def _kept_tab_gone(s, st, m, at):
     if tab_exists(s) is not False:
         return False
     m['closed'] = st.get('finished_at')
-    for k in ('close_h', 'close_since', 'close_kept', 'gone_checked'):
+    for k in ('close_h', 'close_since', 'close_kept', 'gone_checked', 'close_refused'):
         m.pop(k, None)
     slog(f"finished tab {s} ({os.path.basename(str(st.get('goal')))}) is already gone")
     return True
@@ -1694,9 +2304,63 @@ def kept_lines(mem=None):
     out = []
     for s, st in sorted(lanes()):
         m = mem.get(s) if isinstance(mem.get(s), dict) else {}
-        if st.get('status') == 'finished' and m.get('close_kept') and m.get('closed') != st.get('finished_at'):
-            out.append(f"tab {s} ({os.path.basename(str(st.get('goal')))}) stays open: {m['close_kept']}")
+        if st.get('status') != 'finished' or m.get('closed') == st.get('finished_at'):
+            continue
+        name, r = os.path.basename(str(st.get('goal'))), close_refused(st, m)
+        if m.get('close_kept'):  # a refusal drops close_kept, so a kept reason here came after it: it is the news
+            out.append(f"tab {s} ({name}) stays open: {m['close_kept']}")
+        elif r:
+            when = (f"next try {_hhmm(r['next'])}" if r.get('next')
+                    else f"gave up after {r.get('n')} tries: close it by hand")
+            out.append(f"tab {s} ({name}) could not be closed: {r.get('error')} · {when}")
     return out
+
+
+def close_refused(st, m):
+    """The record of this finish's refused closes ({n, error, next: next try or None = given up}), or None."""
+    r = m.get('close_refused')
+    return r if isinstance(r, dict) and r.get('finished_at') == st.get('finished_at') else None
+
+
+def close_waits(s, st, m, at):
+    """True while a refused close of this finish waits for its next try (CLOSE_RETRY) or was given up: no screen read
+    and no close until then. 15 Dec: cmux refused one split lane's close (the last surface of its workspace) and the
+    supervisor tried again every minute for a day, 782 log lines. A tab closed by hand meanwhile is still noticed."""
+    r = m.get('close_refused')
+    if r is None:
+        return False
+    if not close_refused(st, m):  # the tab finished again since: a new count, and its screen sits CLOSE_GRACE s anew
+        for k in ('close_refused', 'close_h', 'close_since'):
+            m.pop(k, None)
+        return False
+    if r.get('next') and at >= r['next']:
+        return False
+    _kept_tab_gone(s, st, m, at)
+    return True
+
+
+def close_tab(s, st, m, at, ws, note=''):
+    """Close finished tab `s` (the one close call of close_finished / close_superseded). A refusal is logged once
+    with the backend's own error text and tried again after 10 min, then 1 h, then given up (close_waits)."""
+    b = bk(s)
+    ok = b.close_tab(s, ws)
+    name = os.path.basename(str(st.get('goal')))
+    if ok:
+        slog(f"CLOSE finished tab {s} ({name}): done{note}")
+        m['closed'] = st.get('finished_at')
+        for k in ('close_h', 'close_since', 'close_kept', 'close_refused'):
+            m.pop(k, None)
+        return True
+    err = str(getattr(b, 'close_error', None) or 'no reason given')[:120]  # tmux/herdr give no error text
+    last = close_refused(st, m) or {}
+    n = int(last.get('n') or 0) + 1
+    nxt = at + CLOSE_RETRY[n - 1] if n <= len(CLOSE_RETRY) else None
+    m['close_refused'] = {'finished_at': st.get('finished_at'), 'n': n, 'error': err, 'at': at, 'next': nxt}
+    m.pop('close_kept', None)  # the refusal is now the newest reason; a later "stays open" reason wins over it again
+    said = f': {err}' if err != last.get('error') else ' again'
+    tail = f' · next try {_hhmm(nxt)}' if nxt else f' · gave up after {n} tries: close it by hand'
+    slog(f"CLOSE finished tab {s} ({name}): refused{said}{note}{tail}")
+    return False
 
 
 def keep_screen(s, text):
@@ -1748,6 +2412,8 @@ def close_superseded(s, st, m, q, at, by):
     if (st.get('status') != 'finished' or m.get('closed') == st.get('finished_at') or s == q.get('manager_surface')
             or (q.get('chains') or {}).get(s) or not config.close_finished_tabs() or st.get('launcher') != 'run'):
         return False
+    if close_waits(s, st, m, at):
+        return False
     a = bk(s).read_screen(s)
     if a is None:
         if tab_exists(s) is False:
@@ -1761,19 +2427,11 @@ def close_superseded(s, st, m, q, at, by):
     ws = st.get('workspace')
     if at - m['close_since'] < CLOSE_GRACE or not idle(s, ws):
         return False
-    draft = bk(s).has_draft(s)
-    if (screen_draft(a) if draft is None else draft) is not False:
+    if backends.unsent(bk(s), s, a) is not False:
         _kept(s, st, m, 'draft in the prompt')
         return False
     keep_screen(s, a)
-    ok = bk(s).close_tab(s, ws)
-    slog(f"CLOSE finished tab {s} ({os.path.basename(st['goal'])}): {'done' if ok else 'refused'} "
-         f"(a newer run of its goal is in tab {by})")
-    if ok:
-        m['closed'] = st.get('finished_at')
-        for k in ('close_h', 'close_since', 'close_kept'):
-            m.pop(k, None)
-    return bool(ok)
+    return close_tab(s, st, m, at, ws, f' (a newer run of its goal is in tab {by})')
 
 
 def close_finished(s, st, m, q, at, newer=None):
@@ -1797,6 +2455,8 @@ def close_finished(s, st, m, q, at, newer=None):
         if not _kept_tab_gone(s, st, m, at):
             _kept(s, st, m, why)
         return False
+    if close_waits(s, st, m, at):
+        return False
     a = bk(s).read_screen(s)
     if a is None:
         if tab_exists(s) is False:
@@ -1810,23 +2470,17 @@ def close_finished(s, st, m, q, at, newer=None):
     ws = st.get('workspace')
     if at - m['close_since'] < CLOSE_GRACE or not idle(s, ws):
         return False
-    draft = bk(s).has_draft(s)
-    draft = screen_draft(a) if draft is None else draft
+    draft = backends.unsent(bk(s), s, a)
     if st.get('summary_at'):
         said = VERDICT_RE.findall('\n'.join(a.splitlines()[-40:]))
         if draft is True or (said and said[-1] == 'NOT safe'):
-            _kept(s, st, m, 'draft in the prompt' if draft is True else 'needs you: its summary says "NOT safe to /clear"')
+            nsafe = 'its summary says "NOT safe to /clear"'  # a landed lane's leftovers are history: no "needs you"
+            _kept(s, st, m, 'draft in the prompt' if draft is True else nsafe if decide.landed(st) else f'needs you: {nsafe}')
             return False
     elif draft is not False:  # the summary never ran, so no verdict; the prompt must be seen empty
         return False
     keep_screen(s, a)
-    ok = bk(s).close_tab(s, ws)
-    slog(f"CLOSE finished tab {s} ({os.path.basename(st['goal'])}): {'done' if ok else 'refused'}")
-    if ok:
-        m['closed'] = st.get('finished_at')
-        for k in ('close_h', 'close_since', 'close_kept'):
-            m.pop(k, None)
-    return bool(ok)
+    return close_tab(s, st, m, at, ws)
 
 
 def slept_for(clock, gap, mono):
@@ -1912,6 +2566,60 @@ def retry_deadline(all_lanes, mem, at, slept=False):
             ap.log(f'deadline moved to {new:%H:%M} ({int(lost // 60)} min lost to API retries)', s)
 
 
+def watch_load(all_lanes, mem, at, load=None, cores=None):
+    """The machine's load, watched so nobody has to (s43: "check load stays < 3× cores while 4 lanes run"). Keeps
+    today's peak 1-min load with the lanes running then, and the load at the most lanes at once, in mem['~load'];
+    alerts once a day when the load stays over LOAD_FACTOR × cores for LOAD_SECS (13 Dec 00:03: load 463 on 14 cores
+    from seven full suites at once, before the machine-wide test slots). Returns mem['~load']."""
+    if load is None:
+        try:  # NIGHTLANE_SUP_LOAD: a fixed load in place of the machine's (the test suite sets 0: 16 Dec, four
+            # supervisor tests got a real "load 114" notice while lanes ran beside the suite)
+            v = os.environ.get('NIGHTLANE_SUP_LOAD')
+            load = float(v) if v not in (None, '') else os.getloadavg()[0]
+        except (OSError, ValueError):
+            return mem.get('~load')
+    cores = cores or os.cpu_count() or 1
+    n = sum(1 for _, st in all_lanes if isinstance(st, dict) and st.get('status') == 'running')
+    day = dt.date.fromtimestamp(at).isoformat()
+    w = mem.get('~load') if isinstance(mem.get('~load'), dict) else {}
+    if w.get('day') != day:
+        w = {'day': day}
+    if load > w.get('peak', -1):
+        w.update(peak=round(load, 2), peak_at=at, peak_lanes=n)
+    if n > w.get('most_lanes', -1) or (n == w.get('most_lanes') and load > w.get('most_lanes_load', -1)):
+        w.update(most_lanes=n, most_lanes_load=round(load, 2))
+    w['cores'] = cores
+    limit = LOAD_FACTOR * cores if LOAD_FACTOR > 0 else None
+    if limit and load > limit:
+        w.setdefault('over_since', at)
+        if at - w['over_since'] >= LOAD_SECS and not w.get('alerted'):
+            w['alerted'] = at
+            mins = max(1, int((at - w['over_since']) // 60))
+            slog(f'ALERT load: {load:.1f} on {cores} cores, over {LOAD_FACTOR:g}× for {mins} min with {n} lanes running')
+            ap.notify(t('sup.prefix', text=t('sup.load_high', load=f'{load:.0f}', cores=cores, factor=f'{LOAD_FACTOR:g}',
+                                             mins=mins, n=n)))
+    else:
+        w.pop('over_since', None)
+    mem['~load'] = w
+    return w
+
+
+def load_line(mem=None):
+    """`load today: peak 11.2 at 09:14 (4 lanes running) · most lanes at once: 4 (load 11.2) · alert over 42 (3× 14
+    cores)`, or None before the first tick of the day."""
+    mem = jload(MEM, {}) if mem is None else mem
+    w = mem.get('~load') if isinstance(mem.get('~load'), dict) else {}
+    if w.get('day') != dt.date.today().isoformat() or 'peak' not in w:
+        return None
+    cores = w.get('cores') or os.cpu_count() or 1
+    alert_part = (f'alert over {LOAD_FACTOR * cores:g} ({LOAD_FACTOR:g}× {cores} cores)' if LOAD_FACTOR > 0
+                  else 'load alert off')
+    hit = f" · ALERTED at {_hhmm(w['alerted'])}" if w.get('alerted') else ''
+    n = w.get('peak_lanes', 0)
+    return (f"load today: peak {w['peak']:g} at {_hhmm(w['peak_at'])} ({n} lane{'' if n == 1 else 's'} running) · "
+            f"most lanes at once: {w.get('most_lanes', 0)} (load {w.get('most_lanes_load', 0):g}) · {alert_part}{hit}")
+
+
 def tick(at=None):
     at = at or time.time()
     mem = jload(MEM, {})
@@ -1927,27 +2635,39 @@ def tick(at=None):
     gap = at - clock['at'] if isinstance(clock.get('at'), (int, float)) else 0
     woke = clock.get('woke', 0)
     mono = time.monotonic()
-    if gap > SLEEP_GAP * INTERVAL:
-        slog(f'slept {int(gap)} s — quiet timers shifted, no resumes this tick')
+    # only the part of the gap the Mac really slept: a gap with it awake (a slow or stopped supervisor) is no sleep,
+    # and a dark wake (5-15 s awake with the lid closed) is still one, so a reply typed there does not die again
+    slept = slept_for(clock, gap, mono) if gap > SLEEP_GAP * INTERVAL else 0
+    asleep = slept > SLEEP_GAP * INTERVAL
+    if asleep:
+        slog(f'slept {int(slept)} s — quiet timers shifted, no resumes this tick')
         woke, hold = at, 'slept'
         for m in mem.values():
             if isinstance(m, dict):
                 if m.get('last_resume'):
-                    m['last_resume'] += gap
+                    m['last_resume'] += slept
                 if isinstance(m.get('next_resume'), (int, float)):
-                    m['next_resume'] += gap
+                    m['next_resume'] += slept
                 if isinstance(m.get('pending'), dict):
-                    m['pending']['ts'] = m['pending'].get('ts', at) + gap
+                    m['pending']['ts'] = m['pending'].get('ts', at) + slept
         for r in (mem.get('~backend') or {}).values():  # the sleep is not time the terminal was down
             if isinstance(r, dict) and isinstance(r.get('since'), (int, float)):
-                r['since'] += gap
+                r['since'] += slept
         for s, st in all_lanes:
             try:
-                slept_deadline(s, st, slept_for(clock, gap, mono), at)
+                slept_deadline(s, st, slept, at)
             except Exception as e:
                 report_error(f'sleep deadline {s}', repr(e), at)
     prev = clock.get('at') if isinstance(clock.get('at'), (int, float)) else None
     mem['~tick'] = {'at': at, 'woke': woke, 'mono': mono}
+    try:
+        watch_load(all_lanes, mem, at)
+    except Exception as e:
+        report_error('load watch', repr(e), at)
+    try:
+        forget_closed_tabs(mem, at)
+    except Exception as e:  # noqa: BLE001 — housekeeping never stops a tick
+        report_error('closed tab files', repr(e), at)
     # global breaker: 2+ lanes in a usage limit at once = the account is limited → no resumes until the earliest reset
     limited = [u for u in (limited_until(st, at) for _, st in all_lanes) if u]
     if len(limited) >= 2:
@@ -2015,9 +2735,13 @@ def tick(at=None):
     except Exception as e:
         report_error('api check', repr(e), at)
     try:
-        retry_deadline(all_lanes, mem, at, slept=gap > SLEEP_GAP * INTERVAL)
+        retry_deadline(all_lanes, mem, at, slept=asleep)
     except Exception as e:
         report_error('retry deadline', repr(e), at)
+    try:
+        waits_over(all_lanes, mem, at)  # a lane parked on a date: its manager hears when the date has come
+    except Exception as e:
+        report_error('dated waits', repr(e), at)
     try:
         deliver_wakes(mem, q, dict(all_lanes), save=save_mem)
     except Exception as e:
@@ -2050,9 +2774,17 @@ def tick(at=None):
     except Exception as e:
         report_error('manager tidy', repr(e), at)
     try:
+        resume_failed_managers(q, mem, at, slept=asleep)
+    except Exception as e:
+        report_error('manager resume', repr(e), at)
+    try:
         nudge_idle_managers(q, mem, at, all_lanes)
     except Exception as e:
         report_error('manager nudge', repr(e), at)
+    try:
+        close_planned(q, mem, at)
+    except Exception as e:
+        report_error('suggestion close', repr(e), at)
     try:
         deliver_error_wake(q, at)
     except Exception as e:
@@ -2095,7 +2827,7 @@ def selfcheck_round(q, mem, at):
                  and selfcheck.is_nightlane_source(r)), None)
     items = selfcheck.untold() if repo else []
     if items and wake_manager(mgrs[repo]['surface'], selfcheck.wake_text(items),
-                              dict(q, handoff=mgrs[repo].get('handoff') or q.get('handoff'))):
+                              dict(q, handoff=manager_plan(repo, mgrs[repo], q))):
         selfcheck.mark_told([x['id'] for x in items], at)
 
 
@@ -3009,9 +3741,10 @@ def live(at=None):
         if (st['status'] == 'finished' and st.get('finished_at') and at - ts(st['finished_at']) < RECENT
                 and (mem.get(s) or {}).get('handled') != st['finished_at'] and s != q.get('manager_surface')):
             return True
+        r = close_refused(st, mem.get(s) or {})
         if (closable(s, st, mem.get(s) or {}, q) and st.get('finished_at') and at - ts(st['finished_at']) < RECENT
-                and not close_blocker(s, st, mem.get(s) or {})):
-            return True  # stay up until its tab is closed
+                and not close_blocker(s, st, mem.get(s) or {}) and not (r and not r.get('next'))):
+            return True  # stay up until its tab is closed (or its close was given up)
     return False
 
 
@@ -3295,6 +4028,19 @@ def ensure():
     return 0
 
 
+def top_up_hooks(root):
+    """A project wired by an older nightlane gets the hooks added since (init.top_up), said once in the log.
+    Silent on stdout (as a UserPromptSubmit hook it would land in the agent's prompt); never raises."""
+    try:
+        from nightlane import init
+        found = init.top_up(root) if root else None
+        if found:
+            slog(init.top_up_line(found))
+        return found
+    except Exception:
+        return None
+
+
 def _here_socket(name):
     if name == 'tmux':
         from nightlane.backends.tmux import socket_from_env
@@ -3380,6 +4126,42 @@ def manager_for(q, repo):
     return managers(q).get(repo) if repo else None
 
 
+def manager_plan(repo, m, q):
+    """The plan file a prompt to `repo`'s manager names: its registered file, else the queue's top-level one, but only
+    a file of `repo` (_plan_of); None when neither is. A manager with no repo (a registration from
+    before per-repo managers) keeps its file unchecked. 16 Dec: B's manager had none and was told to read the
+    top-level file, A's plan (whichever project registered last), so it started a lane of project A."""
+    for h in ((m or {}).get('handoff'), (q or {}).get('handoff')):
+        if isinstance(h, str) and h and (not repo or _plan_of(h, repo)):
+            return h
+    return None
+
+
+def _plan_of(h, repo):
+    """File `h` belongs to `repo`: repo_of(h) == repo, or it is under `repo`'s folder and the nearest folder of it that
+    exists is in no other git repo (a folder not made yet, a manager outside any repo). A file of a repo below a
+    folder that is no repo itself (a manager registered in the folder holding the projects), or of a repo nested in
+    `repo`, is that other repo's."""
+    if repo_of(h) == repo:
+        return True
+    if not _inside(h, repo):
+        return False
+    d = os.path.dirname(os.path.abspath(h))
+    while not os.path.isdir(d) and os.path.dirname(d) != d:
+        d = os.path.dirname(d)
+    return not ap.repo_root(d) or repo_of(d, folder=True) == repo
+
+
+def no_plan_hint(tab):
+    """How a manager with no plan file registers one: its wake, `supervisor status` and `doctor` say it."""
+    return f"`nightlane supervisor manager {tab or '<tab>'} <plan file>` sets one"
+
+
+def manager_of_tab(q, tab):
+    """(repo, entry) of the registered manager in tab `tab`; (None, None) when it has no repo."""
+    return next(((r, m) for r, m in managers(q).items() if m['surface'] == tab), (None, None))
+
+
 def _register(q, repo, tab, path=None):
     """`tab` is the manager of `repo` (one tab manages one repo: a tab registered for another repo moves)."""
     if not repo:
@@ -3438,19 +4220,43 @@ def adopt_manager(lane=None, env=None, dry=False, ask=None):
     mgr = q0.get('manager_surface')
     if mgr == tab:
         return None
+    cwd = os.getcwd()
+    if (route(q0, {'repo': cwd}) or {}).get('surface') == tab:  # already the manager of this repo's lanes (16 Dec)
+        # The tab named as manager is gone: this one takes its place (error alerts, `status`/`doctor` "no manager
+        # tab"), its registration and every plan file left as they are; nothing to print
+        if not dry and (not mgr or bk(mgr).tab_exists(mgr) is False):
+            with queue_locked() as q:
+                if q.get('manager_surface') == mgr:  # someone set one meanwhile: theirs wins
+                    q['manager_surface'] = tab
+        return None
     if mgr and bk(mgr).tab_exists(mgr) is not False:
         return _second_manager(q0, mgr, tab, here, dry, ask)
     old = q0.get('handoff')
-    keep = isinstance(old, str) and old and _inside(old, _repo_top(os.getcwd()))
-    if not dry:
-        with queue_locked() as q:
-            if q.get('manager_surface') != mgr:  # someone set one meanwhile: theirs wins
-                return None
-            _set_manager(q, tab, here)
-            if not keep:  # the gone manager's handoff file is in another repo: not this lane's to write
-                q.pop('handoff', None)
-    shown = old if keep else os.path.join(handoff._state_dir(), 'handoff.md')
-    return t('sup.would_manage' if dry else 'sup.now_manager', path=shown)
+    keep = isinstance(old, str) and old and _inside(old, _repo_top(cwd))
+    if dry:
+        q = json.loads(json.dumps(q0))
+        _adopt(q, tab, here, keep)
+        return t('sup.would_manage', path=lane_file(q, cwd))
+    with queue_locked() as q:
+        if q.get('manager_surface') != mgr:  # someone set one meanwhile: theirs wins
+            return None
+        _adopt(q, tab, here, keep)
+        shown = lane_file(q, cwd)
+    return t('sup.now_manager', path=shown)
+
+
+def _adopt(q, tab, here, keep):
+    """`tab` becomes the manager in queue `q` (a gone manager's place). `_set_manager` sets the top-level file to this
+    repo's own; with no repo told, a gone manager's file outside this folder (`keep` False) is not this lane's to write."""
+    _set_manager(q, tab, here)
+    if not keep and not q.get('manager_project'):
+        q.pop('handoff', None)
+
+
+def lane_file(q, cwd):
+    """The file a finished lane started from `cwd` hands off to under queue `q` (what handoff.target answers for
+    it); <state dir>/handoff.md when its manager has none. The manager line names this file."""
+    return (route(q, {'repo': cwd}) or {}).get('handoff') or os.path.join(handoff._state_dir(), 'handoff.md')
 
 
 def _second_manager(q0, mgr, tab, here, dry, ask):
@@ -3473,10 +4279,10 @@ def _second_manager(q0, mgr, tab, here, dry, ask):
             if q.get('manager_surface') != mgr:  # someone changed it meanwhile: theirs wins
                 return None
             _set_manager(q, tab, here)
+            path = lane_file(q, os.getcwd())
     if not yes:
         return t('sup.kept_manager', tab=mgr)
     hand_over(mgr)
-    path = q0.get('handoff') or os.path.join(handoff._state_dir(), 'handoff.md')
     return t('sup.took_over', tab=mgr, path=path)
 
 
@@ -3548,6 +4354,7 @@ def set_manager_cli(args, ask=None):
     if other:
         print(t('sup.replaced', old=old, new=new))
     hand_over(old if other else None)  # the new manager is marked now, not on the next tick (or never, with no supervisor)
+    top_up_hooks(repo)
     return 0
 
 
@@ -3606,6 +4413,7 @@ def cli(argv):
     if cmd == 'run':
         return run()
     if cmd == 'ensure':
+        top_up_hooks(os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd())  # the prompt hook: a session of that project
         return ensure()
     if cmd == 'tick':
         tick()
@@ -3630,6 +4438,19 @@ def cli(argv):
                        help="remove the tab's queued chain, or only GOAL of it")
         p.add_argument('--hours', type=float, default=12, help='how long the queued lane may run (default 12)')
         p.add_argument('--max-cycles', type=int, default=30, help='at most this many cycles (default 30)')
+        p.add_argument('--allow-push', action='store_true',
+                       help='let the queued lane `git push` (never taken from the lane before it)')
+        p.add_argument('--model', default=None, help="switch the tab's agent to this model before the start (/model)")
+        p.add_argument('--permission-mode', default=None,
+                       help="the permission mode the queued lane needs; if the tab's agent runs another, nothing is "
+                            "typed and the manager gets the `nightlane run` line")
+        p.add_argument('--max-agents', type=int, default=None, metavar='N',
+                       help='subagents one cycle may start (default: what the lane before it had)')
+        p.add_argument('--no-review', action='store_true', help='skip the fresh review of the whole diff at the end')
+        p.add_argument('--review-model', default=None, help='the model the review runs on')
+        p.add_argument('--pr', action='store_true', help='open a draft PR at the end (nightlane pushes, not the agent)')
+        p.add_argument('--no-baseline', action='store_true',
+                       help="don't run the goal's Verify-all once at the start to learn which tests already fail")
         a = p.parse_args(argv[1:])
         if a.drop:
             gone, left = drop_chain(a.surface, a.goal)
@@ -3646,19 +4467,28 @@ def cli(argv):
             print(f'goal file missing: {goal}')
             return 2
         with queue_locked() as q:
-            q['chains'].setdefault(a.surface, []).append({'goal': goal, 'hours': a.hours, 'max_cycles': a.max_cycles})
-        print(f'queued {os.path.basename(goal)} after the current lane of {a.surface}')
+            e = {'goal': goal, 'hours': a.hours, 'max_cycles': a.max_cycles}
+            e.update({k: v for k, v in (('model', a.model), ('permission_mode', a.permission_mode),
+                                         ('max_agents', a.max_agents), ('review_model', a.review_model)) if v is not None})
+            e.update({k: True for k in ('allow_push', 'no_review', 'pr', 'no_baseline') if getattr(a, k)})
+            q['chains'].setdefault(a.surface, []).append(e)
+        w = chain_words(e)
+        print(f"queued {os.path.basename(goal)} after the current lane of {a.surface}" + (f" ({' '.join(w)})" if w else ''))
         return ensure()
     if cmd == 'manager':
         return set_manager_cli(argv[1:], ask=ask_yes if can_ask() else None)
     q = jload(QUEUE, {})
     print(f"supervisor: {'pid ' + str(running_pid()) if running_pid() else 'NOT running'} · manager tab: {q.get('manager_surface') or '-'}")
     for repo, m in sorted(managers(q).items()):  # each repo's manager, with its hand-off file
-        print(f"  manager {m['surface']} · repo {repo} · handoff {m['handoff'] or '-'}")
+        plan = manager_plan(repo, m, q)
+        print(f"  manager {m['surface']} · repo {repo} · handoff "
+              + (plan or f"- (no plan file: {no_plan_hint(m['surface'])})"))
     if manager_missing():
         print(f"{t('sup.no_manager')} — {t('sup.no_manager_fix')}")
     for line in nudge_lines():  # per manager: busy why, last nudge, next nudge due
         print(line)
+    if load_line():
+        print(load_line())
     for line in unrouted_lines(q):  # a live lane whose repo has no manager
         print(line)
     if running_pid() and old_code():

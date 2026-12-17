@@ -62,13 +62,14 @@ def _landed(st):
 
 
 def _end_text(st, name):
-    from nightlane import core, handoff
+    from nightlane import core, decide, handoff
     from nightlane import supervisor as sup
     done, total = core.units_count(st.get('goal'))
     units = f', {done}/{total} units ticked' if total else ''
-    qs = sup.owner_questions(sup.goal_facts(st.get('goal')))
+    # s63: once landed, its questions are history ("landed with U3 open"), so the note does not ask them
+    qs = '' if decide.landed(st) else sup.owner_questions(sup.goal_facts(st.get('goal')))
     return (f"the lane you started from this tab with `nightlane run`, {name}, finished at "
-            f"{str(st.get('finished_at') or '')[11:16]} ({st.get('finished_reason') or '?'}{units})."
+            f"{str(st.get('finished_at') or '')[11:16]} ({decide.current_reason(st) or '?'}{units})."
             + (f' It asks the owner: {qs}.' if qs else '')
             + handoff.pointer(st) + ' The manager tab reviews and lands it.')
 
@@ -109,16 +110,13 @@ def _backend(lf):
 
 def deliver(b, tab, text):
     """'typed' | 'wait' (busy, a dialog, a draft, cannot read) | 'gone' (no tab, or only a shell in it)."""
-    from nightlane.backends.tmux import screen_draft
+    from nightlane import backends
     state = b.agent_state(tab)
     if state in ('gone', 'shell') or b.tab_exists(tab) is False:
         return 'gone'
     if b.readiness(tab) != 'idle':
         return 'wait'
-    draft = b.has_draft(tab)
-    if draft is None:
-        draft = screen_draft(b.read_screen(tab))
-    if draft is not False:
+    if backends.unsent(b, tab) is not False:  # the prompt suggestion is no draft
         return 'wait'
     return 'typed' if b.paste(tab, text) else 'wait'
 

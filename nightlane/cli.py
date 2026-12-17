@@ -10,7 +10,7 @@ from nightlane import __version__
 
 LANE = ('start', 'status', 'stop', 'pause', 'unpause', 'resume', 'report')
 HOOKS = ('hook-stop', 'hook-prompt', 'hook-agent', 'hook-bash', 'hook-message', 'hook-tool', 'hook-notify',
-         'hook-stopfail')
+         'hook-stopfail', 'hook-subagent')
 # called back by the lane's own spawn script; forwarded so a lane started from the console script still works
 INTERNAL = ('current', 'acked', 'stalled', 'gaveup', 'clear-refused', 'type')
 

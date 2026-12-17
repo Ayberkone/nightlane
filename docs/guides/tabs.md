@@ -44,8 +44,10 @@ The start's last line and every notification end with ``talk here: `nightlane go
 **For the manager: suggest, don't leave it in your pane.** A next step that waits for your yes (land a
 lane, start the next goal, change a plan) goes out as `nightlane suggest "<text>" [--cmd "nightlane …"]`, one per
 decision. You approve or skip it on the page (`nightlane inbox`) without opening this tab. Approved with
-`--cmd`, nightlane runs that command; without it, this tab gets "Owner approved: <text>". See
-[`nightlane suggest`](../reference/cli.md).
+`--cmd`, nightlane runs that command; without it, this tab gets "Owner approved: <text>". When a suggestion's work
+lands, or it is out of date, close it with `nightlane suggest done <id> <sha|reason>`. A `CLOSED: s<n> — <sha>` line
+in your hand-off file closes it too: the supervisor reads that file and closes your project's suggestions named
+there. See [`nightlane suggest`](../reference/cli.md).
 
 ## Layouts
 

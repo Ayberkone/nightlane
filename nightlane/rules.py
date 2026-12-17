@@ -271,7 +271,31 @@ def _gate_log(log_path, cmd, sha, runs):
         return False
 
 
-SKIP_BASELINE_RUNNING = 'skipped: no baseline to compare with (the baseline is still running)'
+SKIP_NO_BASELINE = 'skipped: no baseline to compare with'
+SKIP_BASELINE_RUNNING = SKIP_NO_BASELINE + ' (the baseline is still running)'
+
+
+def timed_out_words(base):
+    """`timed out after 20 min`: the minutes from the baseline's own `timeout`, else its `duration`."""
+    secs = (base.get('timeout') or base.get('duration')) if isinstance(base, dict) else None
+    try:
+        return f'timed out after {max(1, round(float(secs) / 60))} min' if secs else 'timed out'
+    except (TypeError, ValueError):
+        return 'timed out'
+
+
+def skip_detail(base):
+    """The detail of a Verify-all check skipped for want of a finished baseline: still running, timed out, errored,
+    or none at all. Nothing ran, so it must never read as `verify-all ok` (_check_word)."""
+    status = base.get('status') if isinstance(base, dict) else None
+    if status == 'running':
+        return SKIP_BASELINE_RUNNING
+    if status == 'timeout':
+        return f'{SKIP_NO_BASELINE} (the baseline {timed_out_words(base)})'
+    if status == 'error':
+        err = _one_line(str(base.get('error') or ''), 120)
+        return f'{SKIP_NO_BASELINE} (the baseline could not run' + (f': {err})' if err else ')')
+    return f'{SKIP_NO_BASELINE} (no baseline ran)'
 
 
 def check_verify_all(where, cmd, sha, base, timeout=None, log_path=None, slot=True):
@@ -290,10 +314,8 @@ def check_verify_all(where, cmd, sha, base, timeout=None, log_path=None, slot=Tr
 def _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote, slot=True):
     if not cmd:
         return True, 'verify-all', 'the goal has no Verify-all'
-    if isinstance(base, dict) and base.get('status') == 'running':
-        return True, 'verify-all', SKIP_BASELINE_RUNNING
     if not isinstance(base, dict) or base.get('status') != 'done':
-        return True, 'verify-all', 'skipped: no baseline to compare with'
+        return True, 'verify-all', skip_detail(base)
     timeout = timeout or _baseline.timeout_secs()
     runs = []
     try:
@@ -333,6 +355,10 @@ def _judge(rc, output, sha, base, timeout):
     if new:
         word = 'failure' if len(new) == 1 else 'failures'
         return (False, 'verify-all', f'Verify-all has a new {word}: {_baseline._ids_text(new, 5)}'), new
+    if not now and base.get('plain'):  # no baseline finished: nothing to compare with, so only exit 0 passes
+        why = f'; {cant}' if cant else ''
+        return (False, 'verify-all', (f'Verify-all fails at {sha[:7]} (exit {rc}{why}; no finished baseline to '
+                                      f'compare with)')), []
     if not now and base.get('exit') == 0:
         return (False, 'verify-all', (f'Verify-all fails at {sha[:7]} (exit {rc}) and it passed before the lane '
                                       f'started')), []
@@ -832,9 +858,10 @@ def gate_verify_all(goal, root, where, cmd, sha, base, timeout=None, log_path=No
     the plain check_verify_all: the whole suite. The detail says which ran: `Verify-all (picked 12 modules) …` or
     `Verify-all (full) …`. A pass moves the record on (`last_ok`; a full pass also `last_full`)."""
     path = checks_path(log_path)
-    if path and cmd and isinstance(base, dict) and base.get('status') == 'running':
-        # Nothing ran: keep a record of the skip, so the DONE cycle still owes the whole suite (needs_final). A
-        # nested repo's sha is not in the root's history: it is kept per nested repo, run there at the end.
+    if path and cmd and not (isinstance(base, dict) and base.get('status') == 'done'):
+        # Nothing ran (the baseline still runs, timed out, errored, or there is none): keep a record of the skip, so
+        # the DONE cycle still owes the whole suite (needs_final). A nested repo's sha is not in the root's
+        # history: it is kept per nested repo, run there at the end.
         record = read_checks(path)
         if sub:
             record.setdefault('skip_subs', {})[sub] = sha
@@ -928,6 +955,28 @@ def needs_final(repo, log_path, head=None):
     return t[0] if t else None
 
 
+def verify_all_unproven(st, lane, state_dir):
+    """True while nothing nightlane ran proves the lane's Verify-all: its baseline ended without a result (timed
+    out, errored; or there is none and a tick check was skipped for it), or it is still running after it timed out
+    once (the retry: `first_try`) or after a tick check was skipped for it, and the gate record has no full pass yet.
+    status, the report and the dashboard then say `Verify-all not run yet`, never proven or ok. Never raises."""
+    try:
+        if not isinstance(st, dict) or st.get('no_rules') or not _baseline.verify_all(st.get('goal')):
+            return False
+        b, _ = _baseline.read(dict(st), lane, state_dir)  # a copy: a reader never writes the lane's state
+        record = read_checks(checks_path(os.path.join(state_dir, f'{lane}.gate.log')))
+        if record.get('last_full'):
+            return False
+        skipped = bool(record.get('last_skip') or record.get('skip_subs'))
+        if isinstance(b, dict):
+            if b.get('status') == 'running':  # R1: the retry after a timeout, or a run a tick check could not wait for
+                return bool(b.get('first_try')) or skipped
+            return b.get('status') in ('timeout', 'error')
+        return skipped
+    except Exception:
+        return False
+
+
 def _git_out(repo, *args):
     try:
         r = subprocess.run(['git', *args], cwd=repo, capture_output=True, text=True, timeout=30)
@@ -946,6 +995,7 @@ def final_check(goal, repo, base, log_path, cwd_rel='.', timeout=None, head=None
     if not cmd or not isinstance(base, dict) or base.get('status') != 'done':
         return None
     path = checks_path(log_path)
+    timeout = timeout or _baseline.timeout_secs(repo, os.path.dirname(log_path) if log_path else None)
     res = None
     for _ in range((1 + len(read_checks(path).get('skip_subs') or {})) if path else 0):  # root, then nested repos
         t = final_target(repo, read_checks(path), head)
@@ -971,7 +1021,10 @@ def _final_run(repo, sha, sub, cmd, base, log_path, cwd_rel, timeout):
         else:
             where = os.path.join(co.path, cwd_rel) if cwd_rel and cwd_rel != '.' and not cwd_rel.startswith('..') \
                 else co.path
-        ok, rule, detail = check_verify_all(where, cmd, sha, base, timeout or _baseline.timeout_secs(), log_path)
+        with _baseline.measure() as took:
+            ok, rule, detail = check_verify_all(where, cmd, sha, base, timeout or _baseline.timeout_secs(), log_path)
+    if took and log_path:  # the suite's length in this repo now (the slot wait left out): timeout_secs follows it
+        _baseline.note_run(os.path.dirname(log_path), repo, max(took), 'final', cmd)
     res = ok, rule, _tag(detail, 'full, final' if ok else f'full, final at {sha[:7]}')  # the commit no tick named
     if ok:
         path = checks_path(log_path)
@@ -986,24 +1039,36 @@ def _final_run(repo, sha, sub, cmd, base, log_path, cwd_rel, timeout):
     return res
 
 
-# The baseline never finished (timed out, crashed): the final run is judged as if nothing failed before the lane.
-NO_BASELINE = {'status': 'done', 'failed': [], 'exit': None, 'tail': []}
+# The baseline never finished (timed out, crashed, none): the final run is plain. Nothing is known to have failed
+# before the lane, so any failing test fails it, and a red run with no test id to read fails on its exit code.
+NO_BASELINE = {'status': 'done', 'failed': [], 'exit': None, 'tail': [], 'plain': True}
 BASELINE_POLL = 30
 
 
-def wait_baseline(st, lane, state_dir, deadline=None):
+def wait_baseline(st, lane, state_dir, deadline=None, note=None):
     """The lane's baseline once it is no longer running: waits (time.sleep, BASELINE_POLL s) while the background
-    run is still going, at most until its own timeout (plus a minute) has passed. Copies a finished result into `st`
-    (the caller saves). Returns the baseline dict or None."""
+    run is still going, at most until its own timeout (plus a minute) has passed; a retry (baseline.run writes it
+    as running, with its own `started` and `timeout`) moves that end. Copies a finished result into `st` (the caller
+    saves). `note(b, until)` is told before the wait and again whenever the end moves or the retry starts (the
+    lane's doing row says what it waits for). Returns the baseline dict or None."""
     b, _ = _baseline.read(st, lane, state_dir)
     if not isinstance(b, dict) or b.get('status') != 'running':
         return b
-    if deadline is None:
-        started = b.get('started') or time.time()
-        deadline = started + int(b.get('timeout') or _baseline.timeout_secs()) + 60
+    follow = deadline is None
+    if follow:
+        deadline = (b.get('started') or time.time()) + int(b.get('timeout') or _baseline.timeout_secs()) + 60
+    told = None
     while b.get('status') == 'running' and time.time() < deadline:
+        if note and told != (deadline, bool(b.get('first_try'))):
+            told = (deadline, bool(b.get('first_try')))
+            try:
+                note(b, deadline)
+            except Exception:  # a row never stops the wait
+                pass
         time.sleep(max(1, min(BASELINE_POLL, deadline - time.time())))
         b, _ = _baseline.read(st, lane, state_dir)
+        if follow and b.get('status') == 'running' and b.get('started'):
+            deadline = max(deadline, b['started'] + int(b.get('timeout') or _baseline.timeout_secs()) + 60)
     return b
 
 
@@ -1017,9 +1082,12 @@ def final_row(goal, check):
     return {'unit': _key(done[-1]), 'ok': bool(check[0]), 'checks': [check], 'drift': []}
 
 
-def final_gate(st, lane, state_dir, head=None, today=None):
+def final_gate(st, lane, state_dir, head=None, today=None, wait_note=None):
     """The DONE lane's last check: (check, actions). `check` is None when no final run was needed; a failed
-    run unticks the last ticked unit (`actions` as apply() returns them). Runs minutes: the caller beats."""
+    run unticks the last ticked unit (`actions` as apply() returns them). Runs minutes: the caller beats. A
+    baseline still running (or its retry) is waited for first: `wait_note(b, until)` is told while it waits and
+    `wait_note(None, None)` once the run itself starts (default core.final_wait_note: the lane's doing row says
+    which, saved, so status does not read "final check: the whole test suite" while only the baseline runs)."""
     repo = st.get('repo')
     cwd_rel = os.path.relpath(st.get('cwd') or repo, repo) if repo else '.'
     log_path = os.path.join(state_dir, f'{lane}.gate.log')
@@ -1027,7 +1095,16 @@ def final_gate(st, lane, state_dir, head=None, today=None):
     if (not isinstance(b, dict) or b.get('status') != 'done') and _baseline.verify_all(st['goal']) \
             and needs_final(repo, log_path, head):
         if isinstance(b, dict) and b.get('status') == 'running':
-            b = wait_baseline(st, lane, state_dir)  # every tick check was skipped: the final run is the only one
+            if wait_note is None:
+                from nightlane import core
+                wait_note = core.final_wait_note(st, lane, head or _git_out(repo, 'rev-parse', 'HEAD'))
+            # every tick check was skipped: the final run is the only one
+            b = wait_baseline(st, lane, state_dir, note=wait_note)
+            if wait_note:
+                try:
+                    wait_note(None, None)
+                except Exception:
+                    pass
         if not isinstance(b, dict) or b.get('status') != 'done':  # still running, timed out or errored: run it plain
             b = NO_BASELINE
     check = final_check(st['goal'], repo, b, log_path, cwd_rel, head=head)
@@ -1154,8 +1231,10 @@ def _runner_change(repo, parent, sha, old):
 
 
 def _unit_names(unit):
-    """The unit's _named() without its `verify:` line(s), which always name the judge."""
-    body = [b for b in unit.get('body_lines') or [] if not _VERIFY_LINE.match(b)]
+    """The unit's _named() from its title and body (a `files:` line counts), without its `verify:` line(s), which
+    always name the judge, and without nightlane's own notes (a REJECTED(nightlane) line names the judge it rejected)."""
+    body = [b for b in unit.get('body_lines') or []
+            if not _VERIFY_LINE.match(b) and not goalfile.NOTE_LINE_RE.match(b)]
     return _named({'title': unit.get('title'), 'body_lines': body})[0]
 
 
@@ -1357,23 +1436,20 @@ def apply(goal, results, today):
         if not r or not m or m.group(2) not in 'xX':
             continue
         rule, detail = first_failure(r) or ('checks', 'a check failed')
-        sha = goalfile.DONE_RE.search('\n'.join(lines[start:end]))
         body = lines[start + 1:end]
         while body and not body[-1].strip():
             body.pop()
         live = goalfile.since_accepted(body)  # rejections before the owner's ACCEPTED line are settled
         before = sum(1 for b in live if goalfile.NL_REJECTED_RE.match(goalfile._mask_code(b.strip())))
-        title = goalfile.strip_done(m.group(3))  # the whole note, never a leftover ", tests <sha>."
+        # the unit's own note goes whole (never a leftover ", tests <sha>."), with any body line that only held a
+        # note (`  - done: <sha>`); a `done: <sha>` its title quotes stays word for word
+        kept, shas = goalfile.drop_notes([lines[start], *body])
+        title = goalfile.CHECK_RE.match(kept[0]).group(3).rstrip()
         indent = m.group(1)
         lead = lines[start][len(indent):len(indent) + 1]  # '-' or '*'
         new = [f'{indent}{lead} [ ] {title}']
-        for b in body:  # a body line that only held the note (`  - done: <sha>`) goes with it
-            if goalfile.DONE_RE.search(b):
-                b = goalfile.strip_done(b)
-                if goalfile.BARE_BULLET_RE.match(b):
-                    continue
-            new.append(b)
-        at = f' (at {sha.group(1)[:7]})' if sha else ''
+        new += [b for b in kept[1:] if b is not None]
+        at = f' (at {shas[0][:7]})' if shas else ''
         # the note must not read as the unit's own `done: <sha>` once it is unticked
         keep = ''
         m_out = _OUTPUT_RE.search(detail or '')
@@ -1381,7 +1457,7 @@ def apply(goal, results, today):
             keep, detail_text = m_out.group(0), (detail or '')[:m_out.start()]
         else:
             detail_text = detail
-        note = goalfile.DONE_RE.sub(lambda d: f'done {d.group(1)}', _one_line(detail_text, 240)) + keep
+        note = goalfile.quote_done(_one_line(detail_text, 240)) + keep
         new.append(f'{indent}  - REJECTED(nightlane): {rule}: {note}{at} — {today}')
         action = 'rejected'
         blocked = any(goalfile.BLOCK_NL_RE.match(goalfile._mask_code(b.strip())) for b in live)
@@ -1404,10 +1480,14 @@ def apply(goal, results, today):
 
 
 def _check_word(ok, rule, detail):
-    """`rule ok` / `rule failed`; a Verify-all check skipped because the baseline still ran says so: nothing ran, so
-    it must never read as `verify-all ok` in the lane log or `nightlane status`."""
+    """`rule ok` / `rule failed`; a Verify-all check skipped for want of a finished baseline says so (`verify-all
+    skipped (baseline still running)`, `… (baseline timed out after 20 min)`, `… (baseline could not run)`, `… (no
+    baseline ran)`): nothing ran, so it must never read as `verify-all ok` in the lane log or `nightlane status`."""
     if ok and rule == 'verify-all' and detail == SKIP_BASELINE_RUNNING:
         return 'verify-all skipped (baseline still running)'
+    if ok and rule == 'verify-all' and str(detail).startswith(SKIP_NO_BASELINE + ' ('):
+        why = str(detail)[len(SKIP_NO_BASELINE) + 2:].split(':', 1)[0].rstrip(')')
+        return f"verify-all skipped ({why[4:] if why.startswith('the ') else why})"
     return f"{rule} {'ok' if ok else 'failed'}"
 
 

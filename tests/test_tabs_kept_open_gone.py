@@ -28,7 +28,7 @@ class GoneTabsAreForgotten(tu.Base):
 
     def test_blocked_tab_that_is_gone_is_closed(self):
         self.b.tabs = {'MGR'}
-        st = self.tab_lane(finished_reason='needs you: U2: which port?')
+        st = self.needs_you_lane()
         m = self.mem(st)
         supervisor.close_finished('A', st, m, Q, tu.T0 + 600)
         self.assertEqual(m.get('closed'), st['finished_at'])

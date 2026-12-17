@@ -165,9 +165,8 @@ def write(path, body, at=None):
             if not isinstance(text, (str, int)) or isinstance(text, bool):
                 return 400, {'ok': False, 'error': 'send the answer as "text"'}
             lane, q, how = ask.answer(sid, str(text), at=at)
-            goal = os.path.basename(str((ask.ap.load(lane) or {}).get('goal') or lane))
             return 200, {'ok': True, 'id': q['id'], 'lane': lane, 'answer': q.get('answer'), 'how': how,
-                         'message': f"{q['id']}: {q.get('answer')} — " + ask.t(f'answer.{how}', goal=goal)}
+                         'message': ask.reply(lane, q, how)}
         item, how = ask.decide(sid, path == '/suggest/approve', at=at)
         msg = f'{sid}: ' + ask.t(f'suggest.{how}', cmd=item.get('cmd') or '', rc=item.get('rc'),
                                  result=item.get('result') or '', tab=item.get('tab') or '')

@@ -91,14 +91,152 @@ def waiting_end(goal):
 SETTLED = 'settled since: nothing waits on you now'
 
 
+# ---------------------------------------------------------------- A landed lane stops asking
+# s63: once `nightlane land` took a lane into its base, what it left open is history (since d2e6992 `nightlane
+# answer` on a landed lane only records the answer). Its row says "landed with U3 open", never "needs you", and
+# its open questions keep no tab open (supervisor.close_blocker, tabs.stays).
+LANDED_WITH = 'landed with '
+LANDED_SHOWN = 3
+LANDED_UNKNOWN = LANDED_WITH + 'units open'  # landed while it waited, and its goal can no longer be read
+
+
+def landed(st):
+    """True for a finished lane `nightlane land` took into its base."""
+    ld = st.get('landed') if isinstance(st, dict) else None
+    return st.get('status') == 'finished' and isinstance(ld, dict) and bool(ld.get('into'))
+
+
+def open_ids(g):
+    """The ids of a parsed goal's open units, in goal order (a unit without an id by its title)."""
+    return [u['id'] or u['title'][:40] for u in g['units'] if not u['done']]
+
+
+def shown_ids(ids, more=' (+{n} more)'):
+    """(the first LANDED_SHOWN ids joined, the '(+N more)' tail or '')."""
+    rest = len(ids) - LANDED_SHOWN
+    return ', '.join(ids[:LANDED_SHOWN]), (more.format(n=rest) if rest > 0 else '')
+
+
+def landed_goal(st):
+    """A landed lane's parsed goal: its file, else the copy `nightlane land` archived; None when neither reads."""
+    g = _goal(st)
+    if g is None and st.get('goal'):
+        from nightlane import report  # report imports this module: import it here, not at the top
+        copy = report.landed_copy(st)
+        g = _goal(copy) if copy else None
+    return g
+
+
+def landed_open(st):
+    """'landed with U3, U6 open' for a landed lane with open units ('(+N more)' past three); '' when it has not
+    landed or nothing is open; None when it landed and its goal (and the goal's landed copy) cannot be read."""
+    if not landed(st):
+        return ''
+    g = landed_goal(st)
+    if g is None:
+        return None
+    ids = open_ids(g)
+    if not ids:
+        return ''
+    head, more = shown_ids(ids)
+    return f'{LANDED_WITH}{head} open{more}'
+
+
+def parked_until(st):
+    """The ISO date a finished lane parked on a dated `BLOCKED(wait)` waits for (the earliest one still ahead), or
+    None: not parked, landed, only waits on an event, or no wait left in its goal."""
+    if (not isinstance(st, dict) or st.get('status') != 'finished' or st.get('landed')
+            or not str(st.get('finished_reason') or '').startswith(PARKED)):
+        return None
+    days = sorted(w['date'] for w in (_goal(st) or {}).get('waits') or [] if w.get('date'))
+    return days[0] if days else None
+
+
 def current_reason(st):
-    """A finished lane's reason as it reads now. A `needs you: …` saved when the lane ended goes stale once
+    """A finished lane's reason as it reads now. A landed lane with open units: 'landed with U3 open', whatever
+    it said when it ended (its questions are history). A `needs you: …` saved when the lane ended goes stale once
     the owner settles it (`nightlane accept` ticks the blocked unit): then it is said again from the goal file as it
     is, or SETTLED. Any other reason, an unreadable goal, or a goal that still waits: the saved text."""
     why = str(st.get('finished_reason') or '')
+    left = landed_open(st)
+    if left:
+        return left
+    if left is None and why.startswith((NEEDS_YOU, PARKED)):  # landed while waiting, goal gone with no copy
+        return LANDED_UNKNOWN
     if not why.startswith(NEEDS_YOU) or not _goal(st):
         return why
     return waiting_end(st.get('goal')) or SETTLED
+
+
+# ---------------------------------------------------------------- A question settled another way
+# A finished lane keeps its `nightlane ask` records and **Ask:** lines for good, but the owner may settle a question
+# another way: they do it on the live system and tell the manager, who ticks the unit, turns its BLOCKED(owner) line
+# into BLOCKED(wait), or removes the line. A question tied to a unit (a BLOCKED(owner) line with its text, open or
+# ticked, else the saved "needs you: U2: <q>" end reason) is settled once that unit no longer waits on the owner with
+# it. A question tied to no unit stays: nothing says it was settled. A lane whose worktree is gone can never run again
+# (since d2e6992 `nightlane answer` only records): its questions are history, as a landed lane's are.
+ASK_ID_RE = re.compile(r'^\s*q\d+\b\s*[—–:-]?\s*', re.I)  # `nightlane ask` prints the id; the **Ask:** line leads with it
+RECOMMENDED_RE = re.compile(r'\s*\(\s*recommended\b.*$', re.I | re.S)
+NEEDS_UNIT_RE = re.compile(r'^(U\d+(?:[a-z]\d*)*|R\d+): (.+?)(?: \(\+\d+ more\))?$', re.S)  # U2 / U5a, or R1 (review)
+
+
+def ask_text(q):
+    """A question as the owner reads it: no leading `q1 —` id, no trailing `(recommended: …)`."""
+    return RECOMMENDED_RE.sub('', ASK_ID_RE.sub('', str(q or ''), count=1)).strip()
+
+
+def _same_question(a, b):
+    """True when a and b are the same question by their text (case, spacing, backticks, end mark, a `q1 —` id and a
+    `(recommended: …)` tail aside). Not goalfile.same_ask: its word-share and first-60-characters matches tie two
+    different questions ("Which port does the bot / the web app listen on?"), and the tie settles the other one."""
+    from nightlane import goalfile
+    a, b = ask_text(a), ask_text(b)
+    if b.endswith('…'):  # an end reason cut at QUESTION_MAX
+        a, b = b, a
+    if a.endswith('…'):
+        head = goalfile.norm_ask(a[:-1])
+        return bool(head) and goalfile.norm_ask(b).startswith(head)
+    na = goalfile.norm_ask(a)
+    return bool(na) and na == goalfile.norm_ask(b)
+
+
+def questions_history(st):
+    """True when a lane's questions are history: it landed, or it finished and its worktree is gone."""
+    from nightlane import core
+    return landed(st) or (isinstance(st, dict) and st.get('status') == 'finished' and bool(core.nothing_to_run(st)))
+
+
+def settled_question(st, q, g=None):
+    """True when a finished lane's open question `q` (an asked record's text or an **Ask:** line) no longer waits on
+    the owner (see above). g: the lane's parsed goal when the caller has it. False for a lane still running or held,
+    or a goal that can't be read: gone, or no units (callers pass an empty parse for a goal they couldn't read, and
+    "U2 went from the goal" must not be read from a goal that never showed its units)."""
+    from nightlane import goalfile
+    if not isinstance(st, dict) or st.get('status') != 'finished':
+        return False
+    if questions_history(st):
+        return True
+    g = g if g is not None else _goal(st)
+    if not g or not g.get('units'):
+        return False
+    tied = [u for u in g['units'] if _same_question(goalfile.unit_question(u) or '', q)]
+    if not tied:
+        why = str(st.get('finished_reason') or '')
+        m = NEEDS_UNIT_RE.match(why[len(NEEDS_YOU):]) if why.startswith(NEEDS_YOU) else None
+        if not (m and _same_question(m.group(2), q)):
+            return False  # tied to no unit: nothing says it was settled
+        tied = [u for u in g['units'] if u['id'] == m.group(1)]  # none left: the unit went from the goal
+    return not any(not u['done'] and u['blocked'] and u['blocked']['kind'] == 'owner'
+                   and _same_question(u['blocked']['question'], q) for u in tied)
+
+
+def settled_ask(st, a, p, g=None):
+    """settled_question for an **Ask:** question as the progress parse gives it (one of p['asks']): goalfile.ask_history
+    folds a loosely alike line of the last block into the first one, so `a` is settled only when every line folded
+    into it is (a different question folded in must not go with it)."""
+    from nightlane import goalfile
+    last = p['entries'][-1]['asks'] if p.get('entries') else []
+    return all(settled_question(st, x, g) for x in [a] + [x for x in last if x != a and goalfile.same_ask(x, a)])
 
 
 def _key(q):

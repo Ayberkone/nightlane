@@ -9,7 +9,7 @@ outside any terminal tab said it "needs a terminal tab" instead of showing the l
 """
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
-import argparse, contextlib, glob, io, os, re, unittest
+import argparse, contextlib, glob, io, os, re, shutil, tempfile, unittest
 from unittest import mock
 
 from nightlane import cli, core, i18n, init, oneshot, plancheck, run
@@ -163,7 +163,12 @@ class Status(unittest.TestCase):
         self.assertEqual(rc, 2)
 
     def test_outside_a_tab_status_lists_the_lanes_and_never_says_this_tab(self):
-        rc, out, err = run_cli(['status'], NO_TAB)
+        # its own empty state dir: the run's shared sandbox holds whatever lane another test saved there (17 Dec, a
+        # paused lane left by a baseline test failed this check in a land run)
+        state = tempfile.mkdtemp(prefix='nl-status-empty-')
+        self.addCleanup(shutil.rmtree, state, True)
+        with mock.patch.object(core, 'STATE_DIR', state):
+            rc, out, err = run_cli(['status'], NO_TAB)
         self.assertEqual(rc, 0)
         self.assertNotIn('tab', out + err)
         self.assertIn('nightlane "<task>"', out)  # nothing ran yet: the newcomer's start

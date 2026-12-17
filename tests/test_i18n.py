@@ -26,6 +26,21 @@ class Table(unittest.TestCase):
         for k in en:
             self.assertEqual(fields(en[k]), fields(tr[k]), k)
 
+    def test_no_dict_in_the_package_writes_a_key_twice(self):
+        # 17 Dec: two lanes each added 'dash.inbox.stale' (a suggestion's "stale" chip, a question's age note); the
+        # later literal silently won, so the chip read "asked {n} days ago — still open?" with no number in it
+        import ast, collections, glob
+        pkg = os.path.join(os.path.dirname(HERE), 'nightlane')
+        twice = []
+        for path in sorted(glob.glob(os.path.join(pkg, '**', '*.py'), recursive=True)):
+            with open(path, encoding='utf-8') as f:
+                tree = ast.parse(f.read())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Dict):
+                    keys = collections.Counter(k.value for k in node.keys if isinstance(k, ast.Constant))
+                    twice += [f'{os.path.relpath(path, pkg)}:{node.lineno}: {k!r}' for k, n in keys.items() if n > 1]
+        self.assertEqual(twice, [])
+
     def test_english_table_has_no_turkish_letters(self):
         for k, v in i18n.STRINGS['en'].items():
             self.assertFalse(set(v) & set('çğıöşüÇĞİÖŞÜ'), k)

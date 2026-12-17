@@ -249,9 +249,10 @@ def add_units(goal, findings, n_round, today):
         rid = f'R{k}'
         ids.append(rid)
         where = f" ({f['where']})" if f['where'] else ''
-        new.append(f"- [ ] {rid} Review finding: {_one_line(f['what'], 160)}{where}")
-        new.append(f"  - AC: fixed, with a test that shows it — {_one_line(f['why'] or f['what'], 240)} "
-                   f"(review round {n_round}, {today})")
+        # the finding's own words may quote `done: <sha>`; written as is, it would read as this unit's tick
+        new.append(f"- [ ] {rid} Review finding: {goalfile.quote_done(_one_line(f['what'], 160) + where)}")
+        new.append(f"  - AC: fixed, with a test that shows it — "
+                   f"{goalfile.quote_done(_one_line(f['why'] or f['what'], 240))} (review round {n_round}, {today})")
     lines[at:at] = new
     with open(goal, 'w', encoding='utf-8') as fh:
         fh.write('\n'.join(lines))

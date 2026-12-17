@@ -145,8 +145,9 @@ class SupervisorRound(Base):
         p.start()
         self.addCleanup(p.stop)
 
-    def q(self, repo):
-        return {'manager_surface': 'M-OTHER', 'managers': {repo: {'surface': 'M-SRC', 'handoff': '/h.md'}}}
+    def q(self, repo):  # the manager's plan is inside its repo: a prompt never names a file outside it (16 Dec)
+        return {'manager_surface': 'M-OTHER',
+                'managers': {repo: {'surface': 'M-SRC', 'handoff': os.path.join(repo, 'PLAN.md')}}}
 
     def test_findings_go_to_the_nightlane_manager_once(self):
         mem = {}
@@ -155,7 +156,7 @@ class SupervisorRound(Base):
             supervisor.selfcheck_round(self.q(self.src), mem, self.now + 10)
         self.assertEqual(wake.call_count, 1)
         surface, text, q = wake.call_args[0]
-        self.assertEqual((surface, q['handoff']), ('M-SRC', '/h.md'))
+        self.assertEqual((surface, q['handoff']), ('M-SRC', os.path.join(self.src, 'PLAN.md')))
         self.assertIn('owner-typed', text)
         self.assertEqual(selfcheck.untold(), [])
 

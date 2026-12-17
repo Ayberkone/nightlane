@@ -11,6 +11,7 @@ are its body. Conventions, all optional (an old-style `- [ ] text` goal keeps pa
       - REJECTED(nightlane): tests: … — 2026-11-30   nightlane's own tick checks unticked it (not a question)
       - BLOCKED(nightlane): rejected twice, see above  not retried by the lane; a morning item, not an owner question
       - BLOCKED(wait): until 2026-12-23 (date gate)   waits on a date or an outside event; not workable now
+                                              (`until D` / `not before D`: workable again from 00:00 on D)
       - ACCEPTED(owner) a43ee02: …            `nightlane accept` settled the rejections above it (history now)
     - [ ] U4 Hard refactor model:opus          `model:` on the unit line = the model for that unit's cycle
 
@@ -21,6 +22,7 @@ PROGRESS file: blocks headed `### <date> cycle N — U<n>` (or `## …`, see ent
 
 Python 3 stdlib only; every reader returns None for an unreadable file and never raises.
 """
+import datetime
 import re
 
 CHECK_RE = re.compile(r'^(\s*)[-*]\s*\[([ xX])\]\s?(.*)$')
@@ -51,6 +53,82 @@ BARE_BULLET_RE = re.compile(r'^\s*[-*]\s*$')  # a body line left with only its b
 def strip_done(text):
     """`text` without its `done:` note(s) (see DONE_NOTE_RE), trailing blanks dropped."""
     return DONE_NOTE_RE.sub('', text).rstrip()
+
+
+def quote_done(text):
+    """Outside text copied into a unit (a review finding, a rejection reason, an issue task) with each `done: <sha>`
+    written `done - <sha>` (`already done:` too): the sha stays readable but never parses as a tick note."""
+    return DONE_RE.sub(lambda m: m.group(0)[:4] + ' - ' + m.group(0)[5:].lstrip(), text or '')
+
+
+def _note_only(line):
+    """True when the body line holds a `done:` note and nothing else but its bullet (`  - done: <sha>`)."""
+    s = line.strip()
+    return bool(DONE_RE.search(s)) and (not strip_done(s) or bool(BARE_BULLET_RE.match(strip_done(s))))
+
+
+def _outside_code(line, m):
+    """True when the `done:` word of `line`'s DONE_NOTE_RE match `m` is outside `code` (a quote in backticks is
+    never a note)."""
+    word = m.start() + len(m.group(0)) - len(m.group(0).lstrip(' \t('))
+    return not any(c.start() <= word < c.end() for c in CODE_RE.finditer(line))
+
+
+def own_note(lines, fallback=True):
+    """Where the unit's own tick note is: (i, m) — `lines[i]` holds it, `m` is its DONE_NOTE_RE match — or None.
+    `lines` are the unit's lines, its checkbox line (or title) first. The own note ends the last title line (the
+    checkbox line or the last unbulleted line wrapped under it; outside `code`) or the checkbox line itself (nightlane
+    and the HARD RULE format tick there even when the title wraps), else it is a body line holding only the note.
+    Only a unit with none of these falls back: to the last note outside `code` on its title lines (`done: abc1234 —
+    after: U4`, `**done: abc1234**`), else to its first `done: <sha>`. So a `done: <sha>` quoted earlier in the unit (a
+    review finding copied into its title) is never its tick."""
+    last = 0
+    for i in range(1, len(lines)):
+        s = lines[i].strip()
+        if not s or BULLET_RE.match(s):
+            break
+        last = i
+    for i in dict.fromkeys((last, 0)) if lines else ():
+        notes = list(DONE_NOTE_RE.finditer(lines[i]))
+        if notes and lines[i][notes[-1].end():].strip(' \t.') == '' and _outside_code(lines[i], notes[-1]):
+            return i, notes[-1]
+    for i in range(last + 1, len(lines)):
+        if _note_only(lines[i]):
+            return i, DONE_NOTE_RE.search(lines[i])
+    for i in range(last, -1, -1) if fallback and lines else ():
+        notes = [m for m in DONE_NOTE_RE.finditer(lines[i]) if _outside_code(lines[i], m)]
+        if notes:
+            return i, notes[-1]
+    for i, ln in enumerate(lines if fallback else ()):
+        d = DONE_RE.search(ln)
+        if d:
+            return i, next(m for m in DONE_NOTE_RE.finditer(ln) if m.start() <= d.start() < m.end())
+    return None
+
+
+def note_sha(m):
+    """The sha of a DONE_NOTE_RE match (own_note's `m`)."""
+    return DONE_RE.search(m.group(0)).group(1)
+
+
+def drop_notes(lines):
+    """The unit's lines (checkbox line first, no line ends) with its tick notes gone, for an untick: its own note
+    (own_note) and every body line holding only a note; a `done: <sha>` quoted in its text stays word for word.
+    → (lines, shas dropped); a dropped body line is None."""
+    out, shas = list(lines), []
+    own = own_note(lines)
+    if own:
+        i, m = own
+        shas.append(note_sha(m))
+        out[i] = (lines[i][:m.start()] + lines[i][m.end():]).rstrip()
+    for i in range(1, len(lines)):
+        if own and i == own[0]:
+            if not out[i].strip() or BARE_BULLET_RE.match(out[i]):
+                out[i] = None
+        elif _note_only(lines[i]):
+            shas += [d.group(1) for d in DONE_RE.finditer(lines[i])]
+            out[i] = None
+    return out, shas
 # `already done: <sha>`: the unit's work was on the base before the lane started (another lane or a person did
 # it). The tick names that older commit instead of redoing the work; rules/verify accept it when the commit is in the
 # lane's history.
@@ -67,9 +145,31 @@ NL_REJECTED_RE = re.compile(r'^(?:[-*]\s+)?\**REJECTED\(nightlane\)\**\s*:\**\s*
 BLOCK_NL_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(nightlane\)\**\s*:\**\s*(\S.*)', re.I)
 # a unit that waits on a date or an outside event (traffic, a deploy window): not workable now, and not a question
 BLOCK_WAIT_RE = re.compile(r'^(?:[-*]\s+)?\**BLOCKED\(wait\)\**\s*:\**\s*(\S.*)', re.I)
+# the date of a dated wait: `until 2026-12-23` or `not before 2026-12-23` (a wait on an event has none)
+WAIT_DATE_RE = re.compile(r'\b(?:until|not\s+before)\s+(\d{4}-\d{2}-\d{2})\b', re.I)
+
+
+def today():
+    """The day a dated wait is judged against (tests pin it)."""
+    return datetime.date.today()
+
+
+def wait_date(text):
+    """The ISO date of a `BLOCKED(wait)` text (`until D` / `not before D`), None for a wait on an event."""
+    m = WAIT_DATE_RE.search(CODE_RE.sub('', str(text or '')))
+    if not m:
+        return None
+    try:
+        return datetime.date.fromisoformat(m.group(1)).isoformat()
+    except ValueError:  # 2026-02-30: not a date, so the wait is on an event
+        return None
 # `nightlane accept` on a unit the checks rejected writes `- ACCEPTED(owner) <sha>: …`; the REJECTED lines above
 # it stay as history but no longer count (no BLOCKED, and the gate's count of rejections starts again after it)
 ACCEPTED_RE = re.compile(r'^(?:[-*]\s+)?\**ACCEPTED\(owner\)', re.I)
+# A body line nightlane or the review wrote, or a block/accept note: never the owner's word on which files a unit may
+# change (a rejection names the very judge file it rejected; rules._unit_names skips these)
+NOTE_LINE_RE = re.compile(r'^(?:[-*]\s+)?\**(?:REJECTED|BLOCKED|ACCEPTED)\([^)]*\)|^(?:[-*]\s+)?(?:reviewed|closed) by '
+                          r'nightlane\b|^[-*]\s+rejected \d{4}-\d{2}-\d{2}\b', re.I)
 
 
 def since_accepted(lines):
@@ -180,9 +280,9 @@ def _annotate(u):
     u['parallel'] = bool(PAR_RE.search(u['title']))
     v = VERIFY_RE.search(whole)
     u['verify'] = v.group(1).strip() if v else None
-    d = DONE_RE.search(whole)
-    u['sha'] = d.group(1) if d else None
-    u['already'] = bool(u['done'] and ALREADY_RE.search(whole))
+    own = own_note([u['title'], *u['body_lines']])  # the unit's own note, never a `done:` its text quotes
+    u['sha'] = note_sha(own[1]) if own else None
+    u['already'] = bool(u['done'] and own and ALREADY_RE.match(own[1].group(0).lstrip(' \t(')))
     mo = MODEL_RE.search(CODE_RE.sub('', u['title']))
     u['model'] = mo.group(1).rstrip('.:') or None if mo else None  # 'model:x.' ends a sentence
     u['blocked'] = None
@@ -197,6 +297,10 @@ def _annotate(u):
                for m in [BLOCK_NL_RE.match(_mask_code(line))] if m), None)
     wait = next((line[m.start(1):].strip() for line in u['body_lines']
                  for m in [BLOCK_WAIT_RE.match(_mask_code(line))] if m), None)
+    day = wait_date(wait) if wait is not None else None
+    over = bool(day and day <= today().isoformat())  # its date has come: workable again (else it parks again at once)
+    if over:
+        u['wait_over'] = {'id': u['id'] or u['title'][:40], 'until': wait, 'date': day}
     q = _owner_question(u['body_lines'])
     if q is not None:
         since = SINCE_RE.search(q)
@@ -205,14 +309,13 @@ def _annotate(u):
         u['blocked'] = {'kind': 'owner', 'question': q, 'since': since.group(1) if since else None}
     elif nl is not None:
         u['blocked'] = {'kind': 'nightlane', 'reason': nl}
-    elif wait is not None:
-        u['blocked'] = {'kind': 'wait', 'until': wait}
+    elif wait is not None and not over:
+        u['blocked'] = {'kind': 'wait', 'until': wait, 'date': day}
     elif dep:
         on = dep.group(1)
         u['blocked'] = {'kind': 'dep', 'on': 'U' + on[1:]}
         if u['blocked']['on'] not in u['after']:
             u['after'].append(u['blocked']['on'])
-    del u['body_lines']
     if u['done']:
         u['blocked'] = None  # a ticked unit is closed, whatever note is left under it
 
@@ -231,6 +334,16 @@ def _owner_question(lines):
             parts.append(more.strip())
         return ' '.join(p for p in parts if p)
     return None
+
+
+def unit_question(u):
+    """The question of a parsed unit's own BLOCKED(owner) line without its `— since` date, ticked or not (a ticked
+    unit's u['blocked'] is None whatever note is left under it); None without such a line."""
+    q = _owner_question(u.get('body_lines') or [])
+    if q is None:
+        return None
+    since = SINCE_RE.search(q)
+    return q[:since.start()].strip() if since else q
 
 
 def _ask_lines(body, rx=None):
@@ -298,8 +411,10 @@ def _summarise(units):
         'unverified': [u['id'] for u in units if u['unverified']],
         'owner_questions': [{'id': u['id'], 'question': u['blocked']['question'], 'since': u['blocked']['since']}
                             for u in open_ if u['blocked'] and u['blocked']['kind'] == 'owner'],
-        'waits': [{'id': u['id'] or u['title'][:40], 'until': u['blocked']['until']}
+        'waits': [{'id': u['id'] or u['title'][:40], 'until': u['blocked']['until'], 'date': u['blocked']['date']}
                   for u in open_ if u['blocked'] and u['blocked']['kind'] == 'wait'],
+        # dated waits whose day has come (no longer blocking): the supervisor tells the manager of a parked lane
+        'waits_over': [u['wait_over'] for u in open_ if u.get('wait_over') and not u['stuck']],
         # Units nightlane's checks rejected twice — a morning item, never an owner question
         'rules_blocked': [{'id': u['id'] or u['title'][:40], 'reason': u['blocked']['reason'], 'rejections': u['rules_rejected']}
                           for u in open_ if u['blocked'] and u['blocked']['kind'] == 'nightlane'],

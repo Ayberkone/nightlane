@@ -19,6 +19,7 @@ Your working tree is never touched except by a fast-forward, which keeps your un
 pushed or force-updated.
 """
 import argparse
+import datetime as dt
 import glob
 import json
 import os
@@ -27,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 from nightlane import config, core, goalfile, worktree
@@ -92,15 +94,29 @@ def _goal_in(root, branch):
     return None
 
 
+def _started(st):
+    try:
+        return dt.datetime.fromisoformat(str(st.get('started'))).timestamp()
+    except (ValueError, TypeError, OverflowError, OSError):
+        return 0.0
+
+
+def _newest(hits):
+    """Of several lane records on one goal file or branch (worktree paths and branches are reused): a live or held
+    one first, then the latest started; a tie keeps the last by name, as before. None for none. 17 Dec: the last
+    state file by name was taken, so `land` could record and archive an older lane's record."""
+    if not hits:
+        return None
+    return max(reversed(hits), key=lambda h: (h[1].get('status') in core.LIVE + core.HELD, _started(h[1])))
+
+
 def resolve(arg, repo):
     """{'branch', 'goal', 'worktree', 'lane'} for the lane the user named, or {'error'}."""
     states = _states()
     hit = None
     if os.path.isfile(arg):
         goal = _real(arg)
-        for sid, st in states:
-            if _real(st['goal']) == goal:
-                hit = (sid, st)
+        hit = _newest([(sid, st) for sid, st in states if _real(st['goal']) == goal])
         branch = (hit[1].get('branch') if hit else None) or worktree.branch_for(goal)
         if not _ref_ok(repo, branch):
             return {'error': f'{arg} is a goal file, but its lane branch {branch} does not exist in {repo}'}
@@ -119,9 +135,7 @@ def resolve(arg, repo):
             return {'error': f'no lane, goal file or branch called {arg!r} in {repo} '
                              f'(try the branch name: git branch --list "nightlane/*")'}
         if not hit:
-            for sid, st in states:
-                if st.get('branch') == branch:
-                    hit = (sid, st)
+            hit = _newest([(sid, st) for sid, st in states if st.get('branch') == branch])
         goal = _real(hit[1]['goal']) if hit and os.path.isfile(str(hit[1]['goal'])) else None
         lane = {'branch': branch, 'goal': goal, 'lane': hit[0] if hit else None}
     wts = [w for w in worktree.worktrees(repo) if w.get('branch') == lane['branch']]
@@ -545,6 +559,12 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
     if base == branch:
         say(f'✗ {branch} is its own base; pass --into <branch>')
         return 2
+    if why != '--into' and base.startswith(worktree.PREFIX):
+        # 16 Dec: another manager had the main checkout on a lane branch when this lane started, so git says it was
+        # made from that lane; landing there would hide the work in another lane's branch
+        say(f'✗ not landing {branch}: its base {base} ({why}) is another lane\'s branch, not a base. '
+            f'Name the real one: nightlane land {arg} --into <branch>')
+        return 2
     old = _sha(repo, f'refs/heads/{base}')
     if not old:
         say(f'✗ the base branch {base} ({why}) does not exist in {repo}; pass --into <branch>')
@@ -612,9 +632,15 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
         say(f'checking the merge: {cmd}')
         try:
             from nightlane import slots
-            with slots.Slot(f'land {branch}: {cmd}', say=lambda m: say('  ' + m)):
+            # the wait shows on the landed lane (its branch), not on the tab that runs the land, nor on a lane
+            # working in the folder `land` was typed in: the run folder is the temp worktree
+            with slots.Slot(f'land {branch}: {cmd}', say=lambda m: say('  ' + m), lane=lane.get('lane') or '',
+                            cwd=wt, branch=branch):
+                t0 = time.monotonic()
                 r = subprocess.run(cmd, shell=True, cwd=wt, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, stdin=subprocess.DEVNULL)
+            from nightlane import baseline  # the suite's length here, slot wait left out: the baseline timeout
+            baseline.note_run(core.STATE_DIR, repo, time.monotonic() - t0, 'land', cmd)  # follows it
             rc, output = r.returncode, r.stdout or ''
         except OSError as e:
             rc, output = 1, str(e)

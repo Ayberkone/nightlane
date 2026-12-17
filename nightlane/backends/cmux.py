@@ -41,9 +41,23 @@ def _units(label):
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
+_REF = re.compile(r'[a-z]+:\d+')  # a cmux short ref (surface:9), handed out again after a restart
+
+
 def _first_line(r):
     lines = (r.stderr or r.stdout or '').strip().splitlines()
     return lines[0][:120] if lines else 'no answer'
+
+
+def _workspaces(n):
+    """[(workspace node, [its surfaces])] of a `cmux tree` (a workspace is the node that has `panes`)."""
+    if isinstance(n, dict):
+        if 'panes' in n:
+            return [(n, _surfaces(n, []))]
+        return [w for v in n.values() for w in _workspaces(v)]
+    if isinstance(n, list):
+        return [w for v in n for w in _workspaces(v)]
+    return []
 
 
 
@@ -204,26 +218,84 @@ class CmuxBackend(Backend):
 
     def close_tab(self, target, workspace=None):
         """The surface; cmux refuses the last surface of a workspace ("Cannot close the last surface") → the
-        workspace, which then holds only this tab. A lane sharing the starting tab's workspace closes only
-        its own tab: the workspace holds the manager."""
-        if cmux_split.lane(target):
-            ok = self.ok('close-surface', '--surface', target, '--force')
-            if ok:
+        workspace, which then holds only this tab. A split lane (it shared the starting tab's workspace) falls back
+        to its workspace only when `cmux tree` shows that workspace holding nothing but the lane's own surface: a
+        heal may have moved it into a workspace of its own, and its saved workspace is the manager's (15 Dec: one
+        such tab was refused every minute for a day). cmux's refusal is kept in `close_error` (None once closed)."""
+        self.close_error = None
+        rec = cmux_split.lane(target)
+        r = self.run('close-surface', '--surface', target, '--force')
+        if r.returncode == 0:
+            if rec:
                 cmux_split.forget(target)
-            return ok
-        if self.ok('close-surface', '--surface', target, '--force'):
             return True
-        ws = workspace or self.workspace_of(target)  # older lanes never recorded theirs
-        return bool(ws) and self.ok('workspace', 'close', '--workspace', ws, '--force')
+        self.close_error = self.down or _first_line(r)
+        if rec:
+            ws = self.lone_workspace(target, rec)
+            if not ws:
+                return False
+        else:
+            ws = workspace or self.workspace_of(target)  # older lanes never recorded theirs
+            if not ws:
+                return False
+            if self.shared(ws, target):
+                self.close_error = f'{self.close_error} (its workspace holds another tab)'
+                return False
+        r = self.run('workspace', 'close', '--workspace', ws, '--force')
+        if r.returncode:
+            self.close_error = self.down or _first_line(r)
+            return False
+        if rec:
+            cmux_split.forget(target)
+        self.close_error = None
+        return True
 
-    def workspace_of(self, target):
-        """The id of the workspace holding surface `target`, from `cmux tree`; None when it cannot be told."""
+    def _tree(self):
+        """`cmux tree` of every window as a dict; None when it cannot be read."""
         r = self.run('tree', '--all', '--json', '--id-format', 'both')
         if r.returncode:
             return None
         try:
             tree = json.loads(r.stdout)
         except ValueError:
+            return None
+        return tree if isinstance(tree, (dict, list)) else None
+
+    def shared(self, ws, target):
+        """SAFETY: True when `cmux tree` shows workspace `ws` holding any surface but `target` (someone split another
+        pane into the lane's own workspace, and close-surface failed on something else than "last surface"): that
+        workspace is never closed. A tree that cannot be read proves nothing: cmux refuses close-surface for a
+        workspace's last surface, so the lane's own workspace still closes as before."""
+        tree = self._tree()
+        for w, ss in _workspaces(tree) if tree is not None else ():
+            if ws in (w.get('id'), w.get('ref')):
+                return any(target not in (x.get('id'), x.get('ref')) for x in ss)
+        return False
+
+    def lone_workspace(self, target, rec):
+        """SAFETY: the workspace holding split lane surface `target` when that surface is the only one left in it and
+        is the lane's own by the UUID in `rec['ids']`, never the tab the lane started from; else None (also when the
+        tree cannot be read or does not show the lane exactly once). A `surface:N` ref proves nothing: cmux hands refs
+        out again after a restart, so an old ref in `ids` can name the manager or another tab (review R1)."""
+        uuids = {i for i in (rec.get('ids') or [target]) if isinstance(i, str) and not _REF.fullmatch(i)}
+        start = rec.get('start')
+        tree = self._tree()
+        if tree is None or not uuids:
+            return None
+        holding = [(ws, ss) for ws, ss in _workspaces(tree)
+                   if any(target in (x.get('id'), x.get('ref')) for x in ss)]
+        if len(holding) != 1 or len(holding[0][1]) != 1:
+            return None
+        ws, (x,) = holding[0]
+        if x.get('id') not in uuids or (start and start in (x.get('id'), x.get('ref'))):
+            return None
+        wid = ws.get('id') or ws.get('ref')
+        return wid if isinstance(wid, str) and wid else None
+
+    def workspace_of(self, target):
+        """The id of the workspace holding surface `target`, from `cmux tree`; None when it cannot be told."""
+        tree = self._tree()
+        if tree is None:
             return None
         found = []
 

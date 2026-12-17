@@ -91,9 +91,12 @@ _os.environ['NIGHTLANE_CMUX_HOME'] = 'off'
 # fix-first-run U5: `plan` asks a logged-in claude by default; the suite never starts a real one.
 # tests/test_plan_agent_by_default.py turns it on with a fake agent.
 _os.environ['NIGHTLANE_PLAN_AGENT'] = 'off'
+# The supervisor's load watch reads a fixed load, not the machine's: a busy machine (lanes beside the suite) must
+# not add a load notice to a test that counts notices.
+_os.environ['NIGHTLANE_SUP_LOAD'] = '0'
 SUITE_VARS = SANDBOX_VARS + ('NIGHTLANE_NOTIFY_CMUX', 'NIGHTLANE_BASELINE', 'NIGHTLANE_LANE_REVIEW', 'NIGHTLANE_DASH_TABS',
                              'NIGHTLANE_SUP_NO_DAEMON', 'NIGHTLANE_CMUX_HOME', 'NIGHTLANE_PLAN_AGENT',
-                             'NIGHTLANE_INBOX_SERVER', 'NIGHTLANE_NO_CAFFEINATE')
+                             'NIGHTLANE_INBOX_SERVER', 'NIGHTLANE_NO_CAFFEINATE', 'NIGHTLANE_SUP_LOAD')
 
 
 # --- v3 U40: suite speed guard -------------------------------------------------------------------------------

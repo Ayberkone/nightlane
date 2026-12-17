@@ -78,7 +78,8 @@ class LandedCopy(unittest.TestCase):
     def test_no_copy_anywhere_says_moved_or_deleted(self):
         st = self.record()
         r = report.lane_report('x', st, self.state)
-        self.assertEqual(r['verdict'], 'goalmissing')
+        self.assertEqual(r['verdict'], 'landedgone')  # landed: it says so, and the goal it lost needs no one
+        self.assertFalse(report.needs_you(r))
         self.assertIsNone(r['goal_copy'])
         out = report.render([r], lang='en', width=120)
         self.assertIn('goal file moved or deleted', out)

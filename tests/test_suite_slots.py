@@ -77,6 +77,40 @@ class Waiting(unittest.TestCase):
     def fail_sleep(self, _):
         self.fail('waited although a slot was free')
 
+    def test_a_raised_cap_frees_a_waiter_that_started_under_the_old_one(self):
+        """17 Dec: slots raised 2 -> 4 at night; the lanes already waiting kept counting 2 and waited on."""
+        held = self.slot(1).__enter__()
+        self.addCleanup(held.__exit__, None, None, None)
+        sleeps = []
+
+        def sleep(_):
+            sleeps.append(1)
+            if len(sleeps) > 3:
+                self.fail('the raised cap was never read')
+            os.environ['NIGHTLANE_SUITE_SLOTS'] = '2'
+
+        with mock.patch.dict(os.environ, {'NIGHTLANE_SUITE_SLOTS': '1'}):
+            w = slots.Slot('test', say=self.said.append, sleep=sleep, where=self.d)
+            self.assertEqual(w.n, 1)
+            with w:
+                self.assertIsNotNone(w.fh)
+                self.assertEqual(w.n, 2)
+        self.assertEqual(len(sleeps), 1)
+
+    def test_a_count_given_by_the_caller_is_kept(self):
+        held = self.slot(1).__enter__()
+        self.addCleanup(held.__exit__, None, None, None)
+        sleeps = []
+
+        def sleep(_):
+            sleeps.append(1)
+            if len(sleeps) == 2:
+                held.__exit__(None, None, None)
+
+        with mock.patch.dict(os.environ, {'NIGHTLANE_SUITE_SLOTS': '5'}), self.slot(1, sleep=sleep) as w:
+            self.assertEqual(w.n, 1)
+        self.assertEqual(len(sleeps), 2)
+
     def test_a_slot_folder_that_cannot_be_written_runs_without_waiting(self):
         with mock.patch.object(slots.os, 'replace', side_effect=PermissionError('read-only')), self.slot(2) as s:
             self.assertIsNone(s.fh)

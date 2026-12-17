@@ -14,9 +14,16 @@ someone reads it (`read`):
 
 Failing test ids are read from unittest (`FAIL: test_x (mod.Class)` / `ERROR: …`) and pytest (`FAILED path::test`,
 `ERROR path::test`) output. Settings: `baseline = off` (NIGHTLANE_BASELINE) or `--no-baseline` skip it;
-`baseline_timeout` (NIGHTLANE_BASELINE_TIMEOUT: minutes, or a duration like 30m / 1h; default 20 min). A goal with
-no Verify-all line gets nothing.
+`baseline_timeout` (NIGHTLANE_BASELINE_TIMEOUT: minutes, or a duration like 30m / 1h). Without it the timeout
+follows the repo: twice the longest full Verify-all run measured in the repo (its main checkout, so every lane worktree
+counts) in the last 14 days, never under 20 min, at most 2 h. The measured runs are finished baselines (`home` names
+the repo) and the gate's final runs and `nightlane land` checks (`<state>/suite-runs.jsonl`); a timeout is no length.
+A baseline that times out is tried once more, with double the time, in the same background process; while that runs
+the result file says `status: running` with the retry's own `started` and `timeout`. A goal with no Verify-all line
+gets nothing.
 """
+import fcntl
+import glob
 import json
 import os
 import re
@@ -25,11 +32,16 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from nightlane import config, goalfile
 
-TIMEOUT_DEFAULT = 20 * 60
+TIMEOUT_DEFAULT = 20 * 60  # also the floor of a measured timeout
+TIMEOUT_MAX = 2 * 3600  # a measured timeout is at most this
+RECENT_DAYS = 14  # runs older than this are no measure of the suite now
+RUNS_FILE = 'suite-runs.jsonl'  # final runs and land checks: {"home", "secs", "kind", "cmd", "at"}
+RUNS_KEEP = 200  # rows kept in RUNS_FILE
 OFF_WORDS = ('off', '0', 'false', 'no', 'none')
 TAIL_LINES = 20
 GIT_TIMEOUT = 120
@@ -75,15 +87,141 @@ def enabled(no_flag=False):
     return not no_flag and (config.get('NIGHTLANE_BASELINE') or 'on').strip().lower() not in OFF_WORDS
 
 
-def timeout_secs():
-    """config `baseline_timeout`: a bare number is minutes, else a duration (30m, 1h); default 20 minutes."""
+def _configured():
+    """config `baseline_timeout` in seconds (a bare number is minutes, else a duration: 30m, 1h); None when unset."""
     v = (config.get('NIGHTLANE_BASELINE_TIMEOUT') or '').strip()
     if re.fullmatch(r'\d+(\.\d+)?', v):
         return max(60, int(float(v) * 60))
     m = re.fullmatch(r'\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*', v, re.I)
     if v and m and (m.group(1) or m.group(2)):
         return max(60, int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60)
-    return TIMEOUT_DEFAULT
+    return None
+
+
+def timeout_secs(repo=None, state_dir=None):
+    """The timeout of a whole Verify-all run in `repo`: config `baseline_timeout` when set; else twice the longest
+    run measured there recently (longest_run), at least TIMEOUT_DEFAULT (20 min), at most TIMEOUT_MAX (2 h)."""
+    v = _configured()
+    if v:
+        return v
+    try:
+        secs = longest_run(repo, state_dir) if repo else None
+    except Exception:  # R4: a measurement is a hint; a bad file never stops the gate or the lane start
+        secs = None
+    return min(TIMEOUT_MAX, max(TIMEOUT_DEFAULT, int(2 * secs))) if secs else TIMEOUT_DEFAULT
+
+
+def _num(v):
+    """A real number (a JSON true/false is not one)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _home(where, cache=None):
+    """The main checkout of the repo `where` is in (lessons.repo_home, real path); None outside git."""
+    if not where:
+        return None
+    if cache is not None and where in cache:
+        return cache[where]
+    from nightlane import lessons
+    h = lessons.repo_home(where)
+    h = os.path.realpath(h) if h else None
+    if cache is not None:
+        cache[where] = h
+    return h
+
+
+def _read_json(path):
+    try:
+        with open(path) as f:
+            v = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def longest_run(repo, state_dir=None, now=None):
+    """The longest finished whole-suite run (seconds) of `repo`'s main checkout in the last RECENT_DAYS: finished
+    baselines in `<state>/*.baseline.json` (placed by their `home`, else by their lane record's `repo`) and the
+    rows note_run keeps (final runs, land checks). None when nothing was measured. A timeout is no length; a row
+    or file whose fields have the wrong type is skipped (R4)."""
+    cache = {}
+    home = _home(repo, cache)
+    if not home:
+        return None
+    state_dir = state_dir or config.state_dir()
+    since = (now or time.time()) - RECENT_DAYS * 86400
+    best = None
+    for path in glob.glob(os.path.join(state_dir, '*.baseline.json')):
+        res = _read_json(path)
+        if not res or res.get('status') != 'done' or not _num(res.get('duration')):
+            continue
+        if not _num(res.get('finished')) or res['finished'] < since:
+            continue
+        where = res.get('home')
+        if not where:  # written before `home` was kept: the lane's own record names its checkout
+            lane = os.path.basename(path)[:-len('.baseline.json')]
+            where = (_read_json(os.path.join(state_dir, f'{lane}.json')) or {}).get('repo')
+        if isinstance(where, str) and where and _home(where, cache) == home:
+            best = max(best or 0, float(res['duration']))
+    try:
+        with open(os.path.join(state_dir, RUNS_FILE)) as f:
+            rows = f.read().splitlines()
+    except OSError:
+        rows = []
+    for line in rows:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or not _num(row.get('secs')) or not _num(row.get('at')) or row['at'] < since:
+            continue
+        if isinstance(row.get('home'), str) and row['home'] and os.path.realpath(row['home']) == home:
+            best = max(best or 0, float(row['secs']))
+    return best
+
+
+def note_run(state_dir, repo, secs, kind, cmd):
+    """Keep the length of one finished whole-suite run of `repo` (kind 'final' or 'land') for timeout_secs. Never
+    raises: a measurement is a hint, not a gate. The read-modify-write holds `<file>.lock` (R5: two runs finishing
+    at once, in two lanes or two threads, each keep their row)."""
+    home = _home(repo)
+    if not state_dir or not home or not isinstance(secs, (int, float)):
+        return
+    path = os.path.join(state_dir, RUNS_FILE)
+    row = {'home': home, 'secs': round(float(secs), 1), 'kind': kind, 'cmd': cmd, 'at': int(time.time())}
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+        with open(path + '.lock', 'a') as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)  # released when the file closes
+            try:
+                with open(path) as f:
+                    rows = [x for x in f.read().splitlines() if x.strip()]
+            except OSError:
+                rows = []
+            rows = (rows + [json.dumps(row)])[-RUNS_KEEP:]
+            tmp = f'{path}.{os.getpid()}.{threading.get_ident()}.tmp'  # lanes in threads of one process too
+            with open(tmp, 'w') as f:
+                f.write('\n'.join(rows) + '\n')
+            os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+_MEASURE = threading.local()
+
+
+class measure:
+    """`with measure() as took:` collects the lengths (seconds, slot wait left out) of the runs _run_cmd finishes
+    inside the block, in this thread; a run that timed out adds nothing."""
+
+    def __enter__(self):
+        self.prev = getattr(_MEASURE, 'took', None)
+        _MEASURE.took = []
+        return _MEASURE.took
+
+    def __exit__(self, *exc):
+        _MEASURE.took = self.prev
+        return False
 
 
 def verify_all(goal):
@@ -113,10 +251,12 @@ def _git(repo, *args):
     return r.returncode == 0, (r.stdout if r.returncode == 0 else r.stderr).strip()
 
 
-def _slot(cmd, cwd):
-    """The machine-wide test slot for a whole-suite run of `cmd` in `cwd` (slots.Slot)."""
+def _slot(cmd, cwd, lane=None, kind=None):
+    """The machine-wide test slot for a whole-suite run of `cmd` in `cwd` (slots.Slot). lane: whose run it is
+    (default: this tab's lane, the gate's case), so `nightlane status` says the lane waits for a slot; kind:
+    'baseline' for the start baseline (its wait is no part of the agent's reply: slots.DETACHED)."""
     from nightlane import slots
-    return slots.Slot(f'{os.path.basename(os.path.normpath(cwd or "."))}: {cmd}')
+    return slots.Slot(f'{os.path.basename(os.path.normpath(cwd or "."))}: {cmd}', lane=lane, cwd=cwd, kind=kind)
 
 
 def _run_cmd(cmd, cwd, timeout, slot=False):
@@ -125,7 +265,12 @@ def _run_cmd(cmd, cwd, timeout, slot=False):
     `timeout`)."""
     if slot:
         with _slot(cmd, cwd):
-            return _run_cmd(cmd, cwd, timeout)
+            return _run_plain(cmd, cwd, timeout)
+    return _run_plain(cmd, cwd, timeout)
+
+
+def _run_plain(cmd, cwd, timeout):
+    t0 = time.monotonic()
     with tempfile.TemporaryFile(mode='w+') as out:
         from nightlane import worktree
         p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, env=worktree.dep_env(cwd),
@@ -139,14 +284,22 @@ def _run_cmd(cmd, cwd, timeout, slot=False):
                 p.kill()
             p.wait()
             rc = None
+        took = getattr(_MEASURE, 'took', None)
+        if took is not None and rc is not None:
+            took.append(time.monotonic() - t0)
         out.seek(0)
         return rc, out.read()
 
 
-def run(out_path, cmd, repo, sha, cwd, timeout):
+def run(out_path, cmd, repo, sha, cwd, timeout, lane=None):
     """Run `cmd` on commit `sha` of `repo` (a temporary detached worktree; in `cwd` itself when there is no repo)
-    and write the result to `out_path`. Synchronous: the lane calls it in a background process (see `begin`)."""
+    and write the result to `out_path`. A timeout is tried once more with double the time (meanwhile the file says
+    `running`, with the retry's `started` and `timeout`). Synchronous: the lane calls it in a background process
+    (see `begin`). lane: the lane id its slot wait shows on (default: this tab's lane)."""
     res = {'cmd': cmd, 'sha': sha, 'started': int(time.time())}
+    home = _home(repo or cwd)
+    if home:
+        res['home'] = home  # which repo's suite this measured (timeout_secs)
     wt = None
     where = cwd
     if repo and sha:
@@ -164,21 +317,17 @@ def run(out_path, cmd, repo, sha, cwd, timeout):
             res['deps'] = said
         rel = os.path.relpath(cwd, repo) if cwd else '.'
         where = os.path.join(wt, rel) if not rel.startswith('..') else wt
-    # R2: the clock starts once the slot is taken, so `duration` is the suite's own length (the prompt says
-    # "not counting the wait for a test slot")
-    t0 = w0 = None
-    try:
-        with _slot(cmd, where):
-            t0, w0 = time.monotonic(), time.time()
-            rc, output = _run_cmd(cmd, where, timeout)
-    except OSError as e:
-        rc, output = -1, str(e)
-    if t0 is None:  # the slot itself failed
-        t0, w0 = time.monotonic(), time.time()
-    res['duration'] = round(time.monotonic() - t0, 1)
-    slept = time.time() - w0 - res['duration']  # time.monotonic stops while the Mac sleeps; time.time does not
-    if slept > SLEPT_NOTE_SECS:
-        res['slept'] = int(slept)
+    rc, output = _timed_run(res, cmd, where, timeout, lane=lane)
+    if rc is None:  # once more with double the time, so later ticks can compare again
+        res['first_try'] = {'status': 'timeout', 'duration': res['duration'], 'timeout': timeout}
+        timeout *= 2
+        retry = dict(res, status='running', started=int(time.time()), timeout=timeout, pid=os.getpid())
+        retry.pop('duration', None)
+        retry.pop('slept', None)
+        _write(out_path, retry)  # the lane waits for this run now (rules.wait_baseline follows its own clock)
+        res.pop('slept', None)
+        rc, output = _timed_run(res, cmd, where, timeout, out_path=out_path, retry=retry, lane=lane)
+    res['timeout'] = timeout
     if rc is None:
         res.update(status='timeout', exit=None, failed=[], tail=output.rstrip().splitlines()[-TAIL_LINES:])
     else:
@@ -190,6 +339,30 @@ def run(out_path, cmd, repo, sha, cwd, timeout):
         _git(repo, 'worktree', 'prune')
     _write(out_path, res)
     return res
+
+
+def _timed_run(res, cmd, where, timeout, out_path=None, retry=None, lane=None):
+    """One run of `cmd` in `where` with its slot: (exit or None, output); `duration` (and `slept`) go into `res`.
+    With `retry`, its `started` is moved to when the slot was taken and written to `out_path` again. lane: whose
+    slot wait it is (status shows it on that lane)."""
+    # R2: the clock starts once the slot is taken, so `duration` is the suite's own length (the prompt says
+    # "not counting the wait for a test slot")
+    t0 = w0 = None
+    try:
+        with _slot(cmd, where, lane, kind='baseline'):
+            t0, w0 = time.monotonic(), time.time()
+            if retry:
+                _write(out_path, dict(retry, started=int(w0)))
+            rc, output = _run_cmd(cmd, where, timeout)
+    except OSError as e:
+        rc, output = -1, str(e)
+    if t0 is None:  # the slot itself failed
+        t0, w0 = time.monotonic(), time.time()
+    res['duration'] = round(time.monotonic() - t0, 1)
+    slept = time.time() - w0 - res['duration']  # time.monotonic stops while the Mac sleeps; time.time does not
+    if slept > SLEPT_NOTE_SECS:
+        res['slept'] = int(slept)
+    return rc, output
 
 
 def main(argv):
@@ -226,9 +399,9 @@ def begin(st, lane, state_dir, no_flag=False, spawner=None):
         os.remove(out)  # a result left from an earlier lane with this id is not this lane's
     except OSError:
         pass
-    timeout = timeout_secs()
+    timeout = timeout_secs(st.get('repo') or st.get('cwd'), state_dir)
     job = {'out_path': out, 'cmd': cmd, 'repo': st.get('repo'), 'sha': st.get('start_sha'),
-           'cwd': st.get('cwd') or os.getcwd(), 'timeout': timeout}
+           'cwd': st.get('cwd') or os.getcwd(), 'timeout': timeout, 'lane': lane}
     try:
         pid = (spawner or spawn)(job, state_dir, lane)
     except OSError as e:
@@ -253,7 +426,7 @@ def read(st, lane, state_dir):
             res = json.load(f)
     except (OSError, ValueError):
         return b, False
-    if not isinstance(res, dict) or res.get('sha') != b.get('sha'):
+    if not isinstance(res, dict) or res.get('sha') != b.get('sha') or res == b:  # ==: a retry's note read again
         return b, False
     st['baseline'] = res
     return res, True

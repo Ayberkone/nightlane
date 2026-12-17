@@ -348,6 +348,18 @@ def _reopen(st, s, qid, at):
             os.environ['NIGHTLANE_LANE'] = old
 
 
+def reply(s, q, how):
+    """The one line `nightlane answer` and the dashboard's answer form print for an answered question."""
+    st = ap.load(s) or {}
+    goal = os.path.basename(str(st.get('goal') or s))
+    why = q.get('not_resumed') if how == 'recorded' else None
+    if isinstance(why, dict) and why.get('why') in ('landed', 'no_worktree'):
+        line = t(f"answer.{why['why']}", goal=goal, sha=str(why.get('at') or '')[:7] or '?', path=why.get('at') or '')
+    else:
+        line = t(f'answer.{how}', goal=goal)
+    return f"{q['id']}: {q.get('answer')} — {line}"
+
+
 def answer(qid, text, at=None):
     """Record the owner's answer and get it to the agent → (lane, question, how) with how one of 'typed', 'queued',
     'resumed', 'progress' (written, the lane could not be resumed: its tab is closed or headless) or 'recorded'.
@@ -392,13 +404,19 @@ def answer(qid, text, at=None):
                     mine['delivered'] = 'queued'
                 ap.save(st, s)
                 how = 'queued'
+        elif ap.nothing_to_run(st):  # landed / worktree gone: nothing to resume, files are history — record only
+            why, where = ap.nothing_to_run(st)
+            q['delivered'] = 'recorded'
+            q['not_resumed'] = {'why': why, 'at': where}
+            ap.save(st, s)
+            how = 'recorded'
         else:
             written = _append_progress(st, msg)
             q['delivered'] = 'progress' if written else 'recorded'
             ap.save(st, s)
             how = q['delivered']
     ap.log(f"owner answered {q['id']}: {ans} ({how})", s)
-    if how in ('progress', 'recorded') and status in ('finished',) + ap.HELD:
+    if how in ('progress', 'recorded') and status in ('finished',) + ap.HELD and not q.get('not_resumed'):
         b = ap.backend(st)
         alive = st.get('backend') != 'headless' and ap._agent_state(b, s) not in ('gone', 'shell')
         if alive and _reopen(ap.load(s), s, q['id'], at):
@@ -431,7 +449,7 @@ def answer_cli(argv, at=None):
     except ValueError as e:
         print(f'nightlane answer: {e}', file=sys.stderr)
         return 2
-    print(f"{q['id']}: {q['answer']} — " + t(f'answer.{how}', goal=os.path.basename(str(ap.load(s).get('goal') or s))))
+    print(reply(s, q, how))
     return 0
 
 
@@ -440,6 +458,7 @@ def answer_cli(argv, at=None):
 SUGGEST_USAGE = ('usage: nightlane suggest "<text>" [--cmd "<nightlane command>"] [--project P]\n'
                  '       nightlane suggest --list [--all]   (or: list, ls)\n'
                  '       nightlane suggest approve <id>   |   nightlane suggest skip <id>\n'
+                 '       nightlane suggest done <id> [<sha>|<reason>]   (its work is done or out of date: close it)\n'
                  '  the manager\'s proposal for what to do next, waiting for the owner on the page (nightlane inbox).\n'
                  '  Approve with --cmd runs that nightlane command (nothing else is ever run); without --cmd it types\n'
                  '  "Owner approved: <text>" into the project\'s manager tab. Prints the suggestion\'s id (s1, s2, …).')
@@ -615,11 +634,64 @@ def decide(sid, approve, at=None, run=None):
     return x, how
 
 
-def _sline(x):
+_SHA_WORD = re.compile(r'^(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}$')  # a commit, as verify reads one (a digit in it)
+
+
+def close_note(words):
+    """`done <id>`'s words → (sha, reason): a first word that is a commit is the sha, the rest the reason."""
+    words = [str(w) for w in words if str(w).strip()]
+    first = words[0].strip('`').rstrip('.,;:)') if words else ''
+    sha = first if _SHA_WORD.match(first) else None
+    reason = ' '.join(words[1:] if sha else words).strip() or None
+    return sha, reason
+
+
+def close(sid, sha=None, reason=None, at=None, project=None):
+    """Close open suggestion `sid`: its work is done (sha) or it is out of date (reason) → the item. LookupError:
+    unknown, decided already (approved, skipped or closed: left as it is), or, with `project`, one of another
+    project (a manager's plan closes only its own project's)."""
+    when = (at or ap.now()).replace(microsecond=0).isoformat()
+    with _lock():
+        data = _sload()
+        x = next((x for x in data['items'] if x['id'] == sid), None)
+        if x is None:
+            raise LookupError(t('suggest.unknown', id=sid))
+        if project and not (x.get('project') and os.path.realpath(x['project']) == os.path.realpath(project)):
+            raise LookupError(t('suggest.other_project', id=sid))
+        if x.get('status', 'open') != 'open':
+            raise LookupError(t('suggest.already', id=sid, status=x.get('status'), at=x.get('decided') or '?'))
+        x.update({k: v for k, v in (('sha', sha), ('reason', reason)) if v}, status='closed', decided=when)
+        _ssave(data)
+    return x
+
+
+def _age(x, now):
+    """Seconds since suggestion `x` was made, None when its `since` is unreadable."""
+    try:
+        return max(0.0, (now - dt.datetime.fromisoformat(str(x.get('since')))).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
+def age_text(sec):
+    """'3 d', '5 h', '<1 h'."""
+    if sec >= 86400:
+        return t('suggest.age_d', n=int(sec // 86400))
+    return t('suggest.age_h', n=int(sec // 3600)) if sec >= 3600 else t('suggest.age_new')
+
+
+def _sline(x, now=None, stale_s=None):
     from nightlane.backends import cmux_group
     proj = f" [{cmux_group.project_name(x['project'])}]" if x.get('project') else ''
     cmd = f" — {x['cmd']}" if x.get('cmd') else ''
-    state = '' if x.get('status', 'open') == 'open' else f" ({x['status']} {x.get('decided') or ''})".rstrip()
+    status = x.get('status', 'open')
+    if status == 'open':
+        age = _age(x, now or ap.now())
+        state = '' if age is None else f' · {age_text(age)}' + (
+            f", {t('suggest.stale')}" if stale_s is not None and age > stale_s else '')
+    else:
+        note = ' — '.join(str(x[k]) for k in ('sha', 'reason') if x.get(k)) if status == 'closed' else ''
+        state = f" ({status} {x.get('decided') or ''}".rstrip() + (f' — {note}' if note else '') + ')'
     return f"{x['id']}{proj}: {x['text']}{cmd}{state}"
 
 
@@ -635,8 +707,22 @@ def suggest_cli(argv, at=None, run=None):
         items = suggestions(all_=bool(rest))
         if not items:
             print(t('suggest.none'))
+        from nightlane import config
+        now, days = at or ap.now(), config.suggest_stale_days()
+        stale = [x for x in items if x.get('status', 'open') == 'open' and (_age(x, now) or 0) > days * 86400]
         for x in items:
-            print(_sline(x))
+            print(_sline(x, now, days * 86400))
+        if stale:
+            print(t('suggest.stale_hint', n=len(stale), days=f'{days:g}'))
+        return 0
+    if argv[0] == 'done' and len(argv) >= 2 and _SID.match(argv[1]):
+        try:
+            x = close(argv[1], *close_note(argv[2:]), at=at)
+        except LookupError as e:
+            print(f'nightlane suggest: {e.args[0]}', file=sys.stderr)
+            return 1
+        note = ' — '.join(str(x[k]) for k in ('sha', 'reason') if x.get(k))
+        print(f"{x['id']}: " + t('suggest.closed') + (f' — {note}' if note else ''))
         return 0
     if argv[0] in ('approve', 'skip') and len(argv) == 2 and _SID.match(argv[1]):
         try:

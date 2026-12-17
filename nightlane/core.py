@@ -18,6 +18,7 @@ CLI:   nightlane.py start <goal.md> [--until HH:MM | --for 6h|90m|1h30m] [--max-
        (resume also lifts `blocked` — billing / auth / account hold — once the owner fixed the account — and
         `quarantined` — the supervisor saw > 4 resumes/restarts in 2 h and stopped touching the lane)
 Hooks: nightlane.py hook-stop | hook-prompt | hook-agent | hook-tool | hook-notify | hook-stopfail   (stdin = hook JSON)
+       hook-subagent (SubagentStop): untyped forks' short lines (one is the prompt suggestion) → suggestions/<tab>.txt; a prompt showing just one is empty
        hook-notify   (Notification): permission / needs-input / elicitation → state.attention, one Telegram per episode;
                      quota_auto_resume_stale|disabled → attention limit_stale|limit_parked; _fired → logged
        hook-stopfail (StopFailure): rate_limit → state.limit {until, kind, raw} (reset parsed from the message,
@@ -38,6 +39,7 @@ State: $NIGHTLANE_STATE_DIR/<CMUX_SURFACE_ID>.json   log: same dir, <surface>.lo
 Timeline: same dir, <surface>.events.jsonl — one JSON line {ts, kind, cycle, detail} per transition
        (start / cycle_end / defer_forced / resume / stall / recover / finish / pause / attention / limit)
 """
+import contextlib
 import datetime as dt
 import fcntl
 import hashlib
@@ -818,6 +820,20 @@ def _lessons_line(st):
     return lessons.prompt_line(st['repo']) if st.get('repo') else ''  # like base_news: no repo known, no git
 
 
+def nothing_to_run(st):
+    """Why a lane can never take another cycle → ('landed', sha) when its branch is recorded as landed,
+    ('no_worktree', path) when its worktree (or repo) dir is gone, else None. Such a lane is never resumed and its
+    (archived or missing) files are not written: `nightlane answer` only records the answer in its state."""
+    st = st if isinstance(st, dict) else {}
+    ld = st.get('landed') if isinstance(st.get('landed'), dict) else {}
+    if ld.get('into') or ld.get('sha'):
+        return 'landed', str(ld.get('sha') or '')
+    wt = st.get('worktree') or st.get('repo')
+    if isinstance(wt, str) and wt and not os.path.isdir(wt):
+        return 'no_worktree', wt
+    return None
+
+
 def resume_prompt(st):
     news = base_news(st)  # one line, so a lane checks its base before redoing merged work
     learn = _lessons_line(st)  # past lanes' lessons, read first
@@ -1234,11 +1250,7 @@ def _keep_tab(st, s):
     if st.get('human_at'):
         return 'someone typed in it'
     try:
-        b = backends.for_lane(st)
-        draft = b.has_draft(s)
-        if draft is None:
-            from nightlane.backends.tmux import screen_draft
-            draft = screen_draft(b.read_screen(s))
+        draft = backends.unsent(backends.for_lane(st), s)  # the prompt suggestion is no draft
     except Exception:  # noqa: BLE001 — an unreadable tab is kept, not closed
         draft = None
     if draft is not False:
@@ -1687,8 +1699,8 @@ def check_ticks(st, s):
     cwd_rel = os.path.relpath(st.get('cwd') or repo, repo) if repo else '.'
     try:
         results = _rules.check_cycle(st['goal'], repo, set(st.get('ticked_before') or ()), st.get('start_sha'), b,
-                                     cwd_rel, log_path=os.path.join(STATE_DIR, f'{s}.gate.log'),
-                                     since_ts=_started_ts(st))
+                                     cwd_rel, all_timeout=baseline.timeout_secs(repo, STATE_DIR),
+                                     log_path=os.path.join(STATE_DIR, f'{s}.gate.log'), since_ts=_started_ts(st))
     except Exception as e:  # the checks are evidence for the owner; a crash in them must not kill the lane
         log(f'rules: the tick checks crashed ({type(e).__name__}: {e}) — ticks left as they are', s)
         event('rules', st, s, f'checks crashed: {type(e).__name__}: {str(e)[:200]}')
@@ -1828,20 +1840,35 @@ def _hook_stop(payload, s):
         st.pop('review_pending', None)
         marker = review.record(st, s, text)
         save(st, s)
+        if marker == 'DONE' and final_sha(st, s):
+            # A clean review ends the lane: the whole Verify-all at the last commit still comes first (16 Dec: a lane
+            # whose every tick check was skipped while the baseline ran finished DONE with no full run at all)
+            if not os.environ.get('NIGHTLANE_DRY_SPAWN') and not os.environ.get('NIGHTLANE_RULES_INLINE'):
+                return rules_end_detached(st, s, marker, streak, final_only=True)
+            marker = final_marker(st, s, marker)  # tests: inline
         return end_cycle(st, s, marker, streak)
     if rules_pending(st, s, marks[-1]) and not os.environ.get('NIGHTLANE_DRY_SPAWN') and not os.environ.get('NIGHTLANE_RULES_INLINE'):
         # The tick checks run Verify-all (minutes) — too long for a hook; a detached `rules-end` runs them,
         # then ends the cycle the same way (the next cycle starts only after the goal file says what was rejected)
-        st['rules_end'] = {'marker': marks[-1], 'streak': streak, 'cycle': st['cycle']}
-        st['heartbeat'] = int(time.time())
-        save(st, s)
-        log(f"cycle {st['cycle']} ended ({marks[-1]}) — checking its ticks before the next cycle", s)
-        with open(os.path.join(STATE_DIR, f'{s}.log'), 'a') as logfh:  # closed here once the child has its copy
-            subprocess.Popen([sys.executable, os.path.abspath(__file__), 'rules-end', s], stdout=logfh,
-                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-        return 0
+        return rules_end_detached(st, s, marks[-1], streak)
     marker = final_marker(st, s, rules_marker(st, marks[-1], check_ticks(st, s)))  # tests: inline
     return end_cycle(st, s, marker, streak)
+
+
+def rules_end_detached(st, s, marker, streak, final_only=False):
+    """Hand the rest of the cycle end to a detached `rules-end` (the tick checks and the final Verify-all take
+    minutes: never in the Stop hook). `final_only`: no tick checks, only the final full run (after a clean review)."""
+    st['rules_end'] = {'marker': marker, 'streak': streak, 'cycle': st['cycle']}
+    if final_only:
+        st['rules_end']['final_only'] = True
+    st['heartbeat'] = int(time.time())
+    save(st, s)
+    what = 'running the whole Verify-all before it finishes' if final_only else 'checking its ticks before the next cycle'
+    log(f"cycle {st['cycle']} ended ({marker}) — {what}", s)
+    with open(os.path.join(STATE_DIR, f'{s}.log'), 'a') as logfh:  # closed here once the child has its copy
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), 'rules-end', s], stdout=logfh,
+                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    return 0
 
 
 PUSH_BLOCKED = 'blocked: needs --allow-push'
@@ -1994,7 +2021,219 @@ def prompt_kind(prompt):
     return None
 
 
+# Claude Code's prompt suggestion: when a reply ends, a fork (no agent type) writes a suggested next prompt, and
+# Claude Code draws it dim in the empty input, where the `Try "…"` hint sits. A screen read is plain text, so the
+# suggestion reads like the owner's unsent words: 16 Dec, manager wakes were held for hours behind one. The fork's
+# SubagentStop hook carries the suggestion. Other forks stop untyped too, with nothing in the payload to tell them
+# apart (agent_id is random hex): the "while you were away" recap ~3 min after a reply (one line, 200-281 chars on
+# 16 Dec), memory and summary passes. The suggestion stays drawn for hours while they come and go, so every short
+# untyped-fork line since the last sent prompt is kept per tab (newest last, SUGGESTIONS_KEPT at most), and a prompt
+# that holds exactly one of them is an empty prompt (backends.prompt_state). Anything longer than one short line is
+# no suggestion.
+SUGGESTION_MAX = 300
+SUGGESTIONS_KEPT = 20
+
+
+def suggestion_path(s):
+    return os.path.join(STATE_DIR, 'suggestions', f'{s}.txt')
+
+
+@contextlib.contextmanager
+def _suggestions_locked():
+    """One writer at a time for every tab's kept lines: the suggestion and the memory fork can stop in one second."""
+    d = os.path.join(STATE_DIR, 'suggestions')
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, '.lock'), 'a') as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        yield
+
+
+def suggestions(s):
+    """The short untyped-fork lines of tab `s` since its last sent prompt, oldest first; one is the suggestion
+    Claude Code draws in the empty prompt now. [] when none."""
+    try:
+        with open(suggestion_path(s)) as f:
+            return [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+def last_suggestion(s):
+    """The newest of tab `s`'s kept lines (suggestions), or None."""
+    kept = suggestions(s)
+    return kept[-1] if kept else None
+
+
+def forget_suggestion(s):
+    try:
+        with _suggestions_locked():
+            os.remove(suggestion_path(s))
+    except OSError:
+        pass
+
+
+def hook_subagent(payload):
+    """SubagentStop: an untyped fork's one short line may be the suggestion now shown in this tab's prompt (or the
+    away recap, which must not push the suggestion out): it joins the tab's kept lines."""
+    text = payload.get('last_assistant_message')
+    s = surface()
+    if not s or payload.get('agent_type') or not isinstance(text, str):
+        return 0  # a real subagent (it has a type), or no text
+    text = text.strip()
+    if not text or '\n' in text or len(text) > SUGGESTION_MAX:
+        return 0
+    path = suggestion_path(s)
+    try:
+        with _suggestions_locked():
+            kept = [ln for ln in suggestions(s) if ln != text] + [text]  # a repeat moves to the end
+            tmp = f'{path}.{os.getpid()}.tmp'
+            with open(tmp, 'w') as f:
+                f.write('\n'.join(kept[-SUGGESTIONS_KEPT:]) + '\n')
+            os.replace(tmp, path)
+    except OSError:
+        pass
+    return 0
+
+
+# A session that was open before the SubagentStop hook was added may not run it, so no line is kept for its tab.
+# The second check: a prompt text found word for word in the tab's own last reply is the suggestion too (17 Dec:
+# "try a tournament on the test address", a phrase of the reply above it, held a manager's wakes for 5.5 h). The
+# hooks every older install has (Stop, UserPromptSubmit, …) say which session and transcript a tab holds.
+REPLY_TAIL = 512 * 1024  # the end of the transcript that is read for the last reply
+REPLY_MIN_WORDS = 3      # fewer words are in any reply by chance ("the page"): they prove nothing
+
+
+def tab_session_path(s):
+    return os.path.join(STATE_DIR, 'suggestions', f'{s}.session.json')
+
+
+def tab_session(s):
+    """What the hooks last said about tab `s`: {session, transcript, prompted}, or {}."""
+    try:
+        with open(tab_session_path(s)) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def note_tab_session(s, cmd, payload):
+    """A hook fired in tab `s`: keep its session id and transcript path, and whether a prompt was sent since the
+    last reply ended (`prompted`: a prompt the owner stopped comes back into the prompt box as their own text, and
+    no Stop follows it). Written only on a change: hooks fire on every tool call."""
+    sid, tp = payload.get('session_id'), payload.get('transcript_path')
+    if not (s and isinstance(sid, str) and sid and isinstance(tp, str) and tp):
+        return
+    old = tab_session(s)
+    new = {'session': sid, 'transcript': tp,
+           'prompted': True if cmd == 'hook-prompt' else False if cmd == 'hook-stop'
+           else bool(old.get('prompted')) if old.get('session') == sid else True}
+    if new == old:
+        return
+    path = tab_session_path(s)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(new, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def last_reply(s):
+    """The text of the reply that ended last in tab `s`'s own session, or None: no session known for the tab, a
+    prompt was sent since, the transcript is gone or its last line is cut off, or its last turn is not a finished
+    reply (a prompt, a tool result or a tool call comes after the text). Side chains (forks, subagents) and
+    records that are no turn (system notes, snapshots) are skipped."""
+    rec = tab_session(s)
+    if not rec.get('transcript') or rec.get('prompted'):
+        return None
+    path = rec['transcript']
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (st.st_size, st.st_mtime_ns)
+    seen = _REPLY_SEEN.get(path)
+    if seen and seen[0] == key:  # unchanged since the last look: one stat, not a 512 KB read (R5)
+        return seen[1]
+    text = _reply_in(path)
+    _REPLY_SEEN.pop(path, None)
+    _REPLY_SEEN[path] = (key, text)
+    while len(_REPLY_SEEN) > REPLY_SEEN_MAX:
+        _REPLY_SEEN.pop(next(iter(_REPLY_SEEN)))
+    return text
+
+
+_REPLY_SEEN = {}  # transcript path → ((size, mtime_ns), its last reply): a held draft is looked at every tick
+REPLY_SEEN_MAX = 64
+
+
+def _reply_in(path):
+    """The text of the reply that ended last in the transcript at `path` (see last_reply), or None."""
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            cut = f.tell() > REPLY_TAIL
+            f.seek(-REPLY_TAIL if cut else 0, os.SEEK_END if cut else os.SEEK_SET)
+            lines = f.read().decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return None
+    texts, open_call = [], False
+    for i, ln in enumerate(lines[1:] if cut else lines):  # a tail starts inside a line
+        if not ln.strip():
+            continue
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            if i >= len(lines) - (2 if cut else 1):
+                return None  # the last record is still being written: something came after the reply
+            continue
+        if not isinstance(d, dict) or d.get('isSidechain'):
+            continue
+        if d.get('type') == 'user':
+            texts, open_call = [], False
+        elif d.get('type') == 'assistant':
+            msg = d.get('message')
+            content = msg.get('content') if isinstance(msg, dict) else None
+            blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+            texts += [b['text'] for b in blocks if b.get('type') == 'text' and isinstance(b.get('text'), str)]
+            if isinstance(content, str):
+                texts.append(content)
+            open_call = any(b.get('type') == 'tool_use' for b in blocks)
+    return '\n'.join(texts) if texts and not open_call else None
+
+
+def in_reply(draft, reply):
+    """True when `draft` (the prompt as the screen shows it) stands word for word in `reply`: the same letters in
+    the same case, whole words at both ends, REPLY_MIN_WORDS words or more. Whitespace is dropped on both sides (a
+    terminal wraps mid-word, a reply breaks its lines elsewhere)."""
+    words = (draft or '').split()
+    if len(words) < REPLY_MIN_WORDS or not reply:
+        return False
+    shown = ''.join(words)
+    flat, gap, spaced = [], [], True
+    for ch in reply:
+        if ch.isspace():
+            spaced = True
+            continue
+        flat.append(ch); gap.append(spaced)
+        spaced = False
+    flat = ''.join(flat)
+    i = flat.find(shown)
+    while i >= 0:
+        j = i + len(shown)
+        starts = i == 0 or gap[i] or not (flat[i - 1].isalnum() and shown[0].isalnum())
+        ends = j == len(flat) or gap[j] or not (flat[j].isalnum() and shown[-1].isalnum())
+        if starts and ends:
+            return True
+        i = flat.find(shown, i + 1)
+    return False
+
+
 def hook_prompt(payload):
+    forget_suggestion(surface())  # a sent prompt: the suggestion it replaced is gone (and the same words typed later are real)
     prompt = payload.get('prompt') or ''
     kind = prompt_kind(prompt)
     st = load()
@@ -2222,16 +2461,99 @@ def hook_notify(payload):
     return 0
 
 
+def _stopfail_text(payload):
+    details = payload.get('error_details')
+    text = ' '.join(x if isinstance(x, str) else json.dumps(x, ensure_ascii=False)
+                    for x in (payload.get('last_assistant_message'), details) if x)
+    return ANSI_RE.sub('', text)
+
+
+def manager_fail_path(s):
+    return os.path.join(STATE_DIR, 'supervisor', f'mgrfail-{s}.json')
+
+
+def manager_fail(s):
+    """The open reply-failure mark of manager tab `s` ({error, raw, ts, n, since, net}), or None. A file of its own
+    per tab, not the queue: the hook writes it while the supervisor holds the queue lock."""
+    try:
+        with open(manager_fail_path(s)) as f:
+            m = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return m if isinstance(m, dict) else None
+
+
+def _is_manager_tab(s):
+    try:
+        with open(os.path.join(STATE_DIR, 'supervisor', 'queue.json')) as f:
+            q = json.load(f)
+        from nightlane import supervisor
+        return isinstance(q, dict) and supervisor.is_manager(q, s)
+    except Exception:
+        return False
+
+
+def manager_stopfail(s, payload):
+    """16 Dec: a reply in a registered manager tab ended on an API/network error. Mark it (n = failures in a row, as
+    `stopfail` for lanes) so the supervisor resumes the manager within minutes instead of at the next idle nudge.
+    Billing / sign-in / usage limits are marked too (`blocking`): the supervisor alerts them and types nothing; a
+    usage limit with a readable reset also keeps `until`, when the supervisor drops the mark."""
+    if not s or not _is_manager_tab(s):
+        return 0
+    err = str(payload.get('error') or '') or '?'
+    text = _stopfail_text(payload)
+    old = manager_fail(s) or {}
+    nowts = int(time.time())
+    n = int(old.get('n') or 0) + 1
+    try:
+        from nightlane import netcheck
+        net = netcheck.path_from_env()
+    except Exception:
+        net = None
+    mark = {'error': err, 'raw': text[:300], 'ts': nowts, 'n': n, 'since': old.get('since') or nowts, 'net': net,
+            'blocking': err in BLOCKING_ERRORS or err == 'rate_limit'}
+    if err == 'rate_limit' and not HARD_STOP_RE.search(text):  # a usage limit resets: the supervisor drops the mark
+        at, _kind = parse_reset(text)                            # then, and the idle nudge takes the tab back;
+        mark['until'] = int(at.timestamp()) if at else nowts + LIMIT_FALLBACK_SECS  # unreadable: the lanes' fallback
+    path = manager_fail_path(s)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=os.path.basename(path) + '.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            json.dump(mark, f)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return 0
+
+
+def clear_manager_fail(s, why):
+    """Real work in a manager tab (a tool use) ends its run of failed replies."""
+    m = manager_fail(s)
+    if m is None:
+        return
+    try:
+        os.unlink(manager_fail_path(s))
+    except OSError:
+        return
+    try:
+        from nightlane import supervisor
+        supervisor.slog(f"manager {s}: reply failures over: {why} (after {m.get('n') or '?'} in a row)")
+    except Exception:
+        pass
+
+
 def hook_stopfail(payload):
     s = surface()
     st = load(s)
     if not st or st.get('status') not in LIVE:
-        return 0
+        return manager_stopfail(s, payload)  # no live lane here: a manager tab is resumed too
     err = str(payload.get('error') or '')
-    details = payload.get('error_details')
-    text = ' '.join(x if isinstance(x, str) else json.dumps(x, ensure_ascii=False)
-                    for x in (payload.get('last_assistant_message'), details) if x)
-    text = ANSI_RE.sub('', text)
+    text = _stopfail_text(payload)
     if err in BLOCKING_ERRORS or (err == 'rate_limit' and HARD_STOP_RE.search(text)):
         release_awake(st)
         st['blocked_from'] = st['status']
@@ -2267,8 +2589,11 @@ def hook_stopfail(payload):
     old = st.get('stopfail') if isinstance(st.get('stopfail'), dict) else {}
     nowts = int(time.time())
     n = int(old.get('n') or 0) + 1
+    # `mono`: the supervisor's wait before the next try counts awake time only (the monotonic clock stops while the Mac
+    # sleeps; 16 Dec: a reply that died as the lid closed was not resumed for 2 h)
     st['stopfail'] = {'error': err or '?', 'raw': text[:300], 'ts': nowts, 'n': n, 'since': old.get('since') or nowts,
-                     'cycle_started': st.get('cycle_started'), 'slept': old.get('slept') or 0}
+                     'cycle_started': st.get('cycle_started'), 'slept': old.get('slept') or 0,
+                     'mono': round(time.monotonic(), 1)}
     save(st, s)
     log(f'StopFailure {err or "?"} (failure {n} in a row; the supervisor resumes the lane in minutes): {text[:200]}', s)
     event('stall', st, s, f'reply failed ({err or "?"}, {n} in a row): {text[:120]}')
@@ -2389,7 +2714,7 @@ def manager_session(s, payload):
 
 # ---------------------------------------------------------------- CLI
 HOOKS = {'hook-stop': hook_stop, 'hook-prompt': hook_prompt, 'hook-agent': hook_agent, 'hook-bash': hook_bash,
-         'hook-message': hook_message,
+         'hook-message': hook_message, 'hook-subagent': hook_subagent,
          'hook-tool': lambda p: 0,
          'hook-notify': hook_notify, 'hook-stopfail': hook_stopfail}
 
@@ -2416,11 +2741,29 @@ def type_cmd(argv):
         log(f'not typing into {target}: only a shell runs in that tab (the agent is gone) — '
             '`nightlane recover` restarts it', target)
         return 5
+    lane = st if isinstance(st, dict) and st.get('goal') else None
     if what == 'clear':
         ok = b.send_text(target, '/clear', submit=True)
     else:
-        ok = b.paste(target, argv[3])
-    lane = st if isinstance(st, dict) and st.get('goal') else None
+        token = os.environ.get('NIGHTLANE_SPAWN') or (lane or {}).get('spawn') or '-'
+        own = _own_draft(b, target, lane, argv[3], token) if lane and backends else None
+        if own and lane.get('lost_enter') == token:  # one Enter per spawn: never a loop of Enters
+            log(f"not typing into {target}: the lost Enter of nightlane's own prompt did not take — the prompt "
+                'still holds it; refused as a draft', target)
+            return 1
+        # Every write after the Enter/paste goes through _patch_lane (a fresh read): the keystroke submits the prompt,
+        # the UserPromptSubmit hook acks it in the lane state, and saving our copy from before it would wipe that ack
+        # → the spawn script saw no ack, pasted the prompt a second time or marked the lane stalled (review R1/R2).
+        if own:
+            ok = b.send_key(target, 'enter')
+            if ok:
+                lane = _patch_lane(target, lost_enter=token) or lane
+                log(f"{target}: sent the lost Enter of nightlane's own prompt (it sat unsent in the prompt)", target)
+                event('lost-enter', lane, target, 'sent the lost Enter of our own pasted prompt')
+        else:
+            ok = b.paste(target, argv[3])
+            if ok and lane:  # what we pasted: a later attempt can tell our unsent text from the owner's
+                lane = _patch_lane(target, pasted={'text': argv[3], 'at': time.time(), 'spawn': token}) or lane
     down = None if ok else getattr(b, 'down', None)
     if down:  # 3 = the backend itself is not answering → the spawn script waits, no stall retry is spent
         msg = backend_down_text(b.name, down)
@@ -2430,14 +2773,65 @@ def type_cmd(argv):
             print(msg, file=sys.stderr)
         return 3
     if ok and lane and (lane.get('attention') or {}).get('kind') == 'backend':
-        lane.pop('attention')
-        save(lane, target)
+        lane = _patch_lane(target, attention=None) or lane
         log(f'{b.name} answers again — the lane goes on', target)
         event('attention', lane, target, f'cleared ({b.name} answers again)')
     if not ok and b.tab_exists(target) is False:  # the tab was closed → the typer is done, not refused
         log(f'not typing into {target}: its tab is gone', target)
         return 4
     return 0 if ok else 1
+
+
+def _patch_lane(target, **changes):
+    """Re-read lane `target`'s state, apply `changes` (None removes the key), save it, return it (None = no lane
+    any more). For writes after a keystroke into the tab: the hooks it fires write the same file meanwhile."""
+    st = load(target)
+    if not isinstance(st, dict) or not st.get('goal'):
+        return None
+    for k, v in changes.items():
+        if v is None:
+            st.pop(k, None)
+        else:
+            st[k] = v
+    save(st, target)
+    return st
+
+
+LOST_ENTER_MARKER_AGE = 15 * 60  # a `[Pasted text #N]` marker is ours only this soon after our own paste
+
+
+def _own_draft(b, target, lane, text, token=None):
+    """True when the draft in the tab's prompt is nightlane's own pasted text whose Enter got lost (14 Dec: the
+    paste landed, the Enter did not, every retry was refused as 'draft in prompt' until the typer gave up): the
+    text, or its start wrapped over lines, or a `[Pasted text #N]` marker right after our paste with our line
+    count. Anything else — the owner's typing, a dialog, an unreadable screen — is not ours (False).
+
+    A marker hides its text, so it is never proof by itself (review R3): it counts only when THIS spawn (`token`)
+    made the last paste and the prompt hook has not acked it yet. Once acked, our paste went through, and a marker
+    seen later is a paste of the owner's."""
+    try:
+        screen = b.read_screen(target)
+    except Exception:  # noqa: BLE001 — cannot tell = the owner's (today's behaviour)
+        return False
+    if not isinstance(screen, str) or backends.screen_dialog(screen):
+        return False
+    draft = backends.screen_draft_text(screen)
+    if not draft:
+        return False
+    pasted = lane.get('pasted') if isinstance(lane.get('pasted'), dict) else {}
+    texts = [t for t in (text, pasted.get('text')) if isinstance(t, str) and t]
+    if any(backends.draft_is_start_of(draft, t) for t in texts):
+        return True
+    m = backends.PASTED_MARKER_RE.match(draft)
+    if not m or not pasted.get('text') or not isinstance(pasted.get('at'), (int, float)):
+        return False
+    if not token or pasted.get('spawn') != token:  # an older spawn's paste (or one from before R3): not proof
+        return False
+    if lane.get('ack') and lane.get('ack') == token.rsplit(':', 1)[0]:  # our paste was submitted and acked
+        return False
+    if time.time() - pasted['at'] > LOST_ENTER_MARKER_AGE:
+        return False
+    return abs(int(m.group(1) or 0) - pasted['text'].count('\n')) <= 1
 
 
 def _agent_state(b, target):
@@ -2549,7 +2943,7 @@ def cli(argv):
         set_ticks_doing(st, sid)  # minutes to hours of Verify-all must not look like a stuck lane (10 Dec: 5 h blank)
         save(st, sid)  # claimed: a second rules-end for the same cycle finds nothing pending
         try:
-            actions = check_ticks(st, sid)
+            actions = [] if pend.get('final_only') else check_ticks(st, sid)
         finally:
             st.pop('doing', None)
         marker = rules_marker(st, pend.get('marker'), actions)
@@ -2580,6 +2974,7 @@ def cli(argv):
     if cmd == 'status' and '--all' in argv[1:]:
         import glob
         live, done, broken = [], [], []
+        slot_waiters = _slot_waiters()  # read the slot folder once for every row
         for f in glob.glob(os.path.join(STATE_DIR, '*.json')):
             try:  # one malformed / half-written / foreign json must not hide the other lanes
                 with open(f) as fh:
@@ -2589,26 +2984,38 @@ def cli(argv):
                 seen = os.path.getmtime(f[:-5] + '.log') if os.path.exists(f[:-5] + '.log') else os.path.getmtime(f)
                 cyc = f"cycle {st.get('cycle', '?')}/{st.get('max_cycles', '?')}"
                 from nightlane.land import landed_text  # "landed into <base> at <sha>"
-                from nightlane.decide import current_reason  # a settled "needs you" is not said again
-                tail = ' · '.join(x for x in (doing_text(st, short=True), current_reason(st),
-                                              landed_text(st), bg_watch(st)) if x)
-                tail = ' · '.join(x for x in (long_turn_text(os.path.basename(f)[:-5], st), tail) if x)
+                from nightlane.decide import current_reason, LANDED_WITH  # a settled "needs you" is not said again
+                why, ld = current_reason(st), landed_text(st)
+                if ld and why.startswith(LANDED_WITH):  # one phrase: "landed into main at <sha> with U3 open"
+                    why, ld = ld + ' ' + why[len('landed '):], ''
+                tail = ' · '.join(x for x in (doing_text(st, short=True), why, ld, bg_watch(st)) if x)
+                waits = slot_wait_text(os.path.basename(f)[:-5], st, slot_waiters)
+                tail = ' · '.join(x for x in (waits,
+                                              long_turn_text(os.path.basename(f)[:-5], st),
+                                              failed_reply_text(os.path.basename(f)[:-5], st), tail) if x)
                 row = (f"{st['status']:9} {units_label(st['goal'], st):24} {cyc:12} last {lane_age_min(f):>4} min ago  "
                        f"{os.path.basename(str(st['goal']))}  {tail}".rstrip())
-                (live if st['status'] in LIVE + HELD else done).append((seen, row))
+                from nightlane.decide import parked_until  # parked on a date still ahead: listed until that date
+                day = parked_until(st)
+                if day and day not in row:
+                    row += f' · waits until {day}'
+                # a finished lane parked on a date ahead, or whose land check waits for a test slot now, is never
+                # folded into the "+N older" line however old it is (R7: its wait showed only with --old)
+                (live if st['status'] in LIVE + HELD else done).append((seen, row, bool(day or waits)))
             except (OSError, ValueError, TypeError) as e:
                 broken.append(f"{'broken':9} {os.path.basename(f)}: {type(e).__name__}")
         # Live and held lanes first (oldest first), then the newest finished ones; history folds into one line
         live.sort(key=lambda x: x[0])
         done.sort(key=lambda x: -x[0])
-        keep = done if '--old' in argv else [d for d in done[:STATUS_FINISHED_SHOWN] if time.time() - d[0] <= STATUS_RECENT]
+        keep = done if '--old' in argv else [d for i, d in enumerate(done) if d[2] or (
+            i < STATUS_FINISHED_SHOWN and time.time() - d[0] <= STATUS_RECENT)]
         old = len(done) - len(keep)
         try:  # a tab `run` opened whose lane never wrote its file (shown with the live lanes: it needs a look)
             from nightlane import run as _run
             nostart = _run.failed_start_rows()
         except Exception:
             nostart = []
-        rows = [r for _, r in live] + nostart + [r for _, r in keep] + broken
+        rows = [d[1] for d in live] + nostart + [d[1] for d in keep] + broken
         print('\n'.join(rows) if rows else 'no lanes in the last 48 h — start one: nightlane "<task>"')
         if live:
             down = supervisor_down()
@@ -2670,9 +3077,14 @@ def cli(argv):
             payload = {}
         if cmd in ('hook-prompt', 'hook-agent', 'hook-bash', 'hook-tool'):
             clear_attention(s, f"{cmd[5:]} {payload.get('tool_name') or ''}".strip(), work=cmd != 'hook-prompt')
+            if cmd != 'hook-prompt':
+                clear_manager_fail(s, f"{cmd[5:]} {payload.get('tool_name') or ''}".strip())
+        if cmd != 'hook-subagent':
+            note_tab_session(s, cmd, payload)  # before the hook's own work: an error there must not lose a sent prompt
         rc = HOOKS[cmd](payload)
-        heartbeat(s, payload)
-        manager_session(s, payload)
+        if cmd != 'hook-subagent':  # a fork's end after the reply: not the session moving (its id may be the fork's)
+            heartbeat(s, payload)
+            manager_session(s, payload)
         return rc
     if not s:
         print('nightlane needs a terminal tab it can type into: run it inside cmux ($CMUX_SURFACE_ID), herdr ($HERDR_PANE_ID) or tmux ($TMUX_PANE)')
@@ -2756,6 +3168,13 @@ def cli(argv):
         log(f'START goal={goal} for={a.for_ or "-"} until={st["deadline"]} cycles={a.max_cycles} agents={a.max_agents}', s)
         event('start', st, s, f"{os.path.basename(goal)} until {st['deadline'][11:16]} repo={st['repo'] or '-'} "
                               f"sha={(st['start_sha'] or '-')[:12]}")
+        from nightlane import init  # a project wired by an older nightlane gets the hooks added since
+        for root in dict.fromkeys(r for r in (os.getcwd(), st['repo']) if r):
+            found = init.top_up(root)
+            if found:
+                log(init.top_up_line(found), s)
+                from nightlane import supervisor
+                supervisor.slog(init.top_up_line(found))  # where the other paths say it (ensure, run, manager)
         if st.get('max_cost_usd'):
             print('note: --max-cost is not enforced in a tab lane (Claude Code transcripts carry no price); '
                   'use --max-tokens, or a headless lane')
@@ -2773,6 +3192,13 @@ def cli(argv):
         st = load(s)
         if not st or st['status'] not in ('stalled', 'running') + HELD:
             print('nothing to resume in this tab')
+            return 1
+        gone = nothing_to_run(st)
+        if gone:  # every revive path (answer, supervisor wake, crash recovery) comes through here
+            log(f'RESUME refused: {gone[0]} {gone[1]}', s)
+            print(f'nothing to resume: the lane already landed at {gone[1][:7] or "?"} — start a new lane for more work'
+                  if gone[0] == 'landed' else
+                  f'nothing to resume: its worktree {gone[1]} is gone — start a new lane for more work')
             return 1
         if st['status'] == 'blocked':
             log(f"UNBLOCKED by command (was {(st.get('blocked') or {}).get('error')})", s)
@@ -2872,9 +3298,15 @@ def cli(argv):
     else:  # units first, cycles as a detail; --json for the raw state
         goal = str(st.get('goal', '?'))
         print(status_line(st))
+        waiting = slot_wait_text(s, st)
+        if waiting:  # a run of the lane queued behind other suites: not stuck (16 Dec)
+            print(waiting)
         stuck = long_turn_text(s, st)
         if stuck:
             print(stuck)
+        failed = failed_reply_text(s, st)
+        if failed:  # the tab sits at its prompt after an API error: when nightlane tries again
+            print(failed)
         doing = doing_text(st)
         if doing:  # the check phase (Verify-all) or a wait looked like a stuck lane
             print(f'doing: {doing}')
@@ -2952,7 +3384,14 @@ def status_line(st):
     nxt = (STATUS_NEXT.get(status, 'nightlane resume continues, nightlane stop ends it') if live
            else 'nightlane report shows what it did')
     return (f"nightlane {word} at cycle {st.get('cycle', '?')}/{st.get('max_cycles', '?')}{why} · "
-            f"{units_label(str(st.get('goal', '?')), st)} — {nxt}")
+            f"{units_label(str(st.get('goal', '?')), st)}{va_unproven_text(st)} — {nxt}")
+
+
+def va_unproven_text(st):
+    """` · Verify-all not run yet` while the lane's baseline never finished and no full run has passed
+    (rules.verify_all_unproven), else ''."""
+    from nightlane import rules as _rules
+    return ' · Verify-all not run yet' if _rules.verify_all_unproven(st, st.get('surface') or '', STATE_DIR) else ''
 
 
 def long_turn_text(s, st):
@@ -2961,6 +3400,32 @@ def long_turn_text(s, st):
     from nightlane import dashboard_data
     lt = dashboard_data.long_turn(STATE_DIR, s, st, time.time())
     return dashboard_data.long_turn_words(lt) if lt else ''  # or `running tests for N min`
+
+
+def _slot_waiters():
+    """The live waiters in the machine-wide test slot folder (slots.waiters), [] when it can't be read."""
+    from nightlane import slots
+    try:
+        return slots.waiters(slots.slot_dir())
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def slot_wait_text(s, st, ws=None):
+    """`waiting for a test slot, 2 ahead (2 of 2 running) · 12 min` while a run of this lane (its `verify --suite`,
+    baseline, tick gate or land check) waits for a machine-wide test slot (dashboard_data.slot_wait); '' otherwise.
+    Before, the lane read as plain running and an outside watcher called it a stall (16 Dec)."""
+    from nightlane import dashboard_data
+    sw = dashboard_data.slot_wait(s, st, time.time(), ws)
+    return dashboard_data.slot_wait_words(sw) if sw else ''
+
+
+def failed_reply_text(s, st):
+    """`reply failed (server_error, 2 in a row) · resumes ~17:31` while the lane's current reply ended on an API error
+    (dashboard_data.failed_reply); '' otherwise. Without it the lane read as plain "running" for hours (16 Dec)."""
+    from nightlane import dashboard_data
+    fr = dashboard_data.failed_reply(STATE_DIR, s, st, time.time())
+    return dashboard_data.failed_reply_words(fr) if fr else ''
 
 
 def bg_watch(st):
@@ -2975,6 +3440,26 @@ def bg_watch(st):
 def set_final_doing(st, sha):
     """The final full run of a DONE lane (tab or headless): `final check: the whole test suite at 1acc205`."""
     set_doing(st, f'final check: the whole test suite at {sha[:7]}', 'final check')
+
+
+def final_wait_note(st, s, sha):
+    """rules.final_gate's wait for a baseline still running: the doing row says so, with when the wait ends
+    (`final check: waiting for the baseline retry (until 14:20), then the whole test suite at 1acc205`), and goes
+    back to set_final_doing once the run starts. Only the row is saved at once (the wait can last hours), onto the
+    record as it is now, so a pause or stop that came meanwhile is kept."""
+    def note(b, until):
+        if b is None:
+            set_final_doing(st, sha)
+        else:
+            what = 'the baseline retry' if b.get('first_try') else 'the baseline'
+            end = dt.datetime.fromtimestamp(until).strftime('%H:%M') if until else '?'
+            set_doing(st, f'final check: waiting for {what} (until {end}), then the whole test suite at {sha[:7]}',
+                      'final check')
+        cur = load(s)
+        if cur:
+            cur['doing'] = st['doing']
+            save(cur, s)
+    return note
 
 
 def check_label(st, s):

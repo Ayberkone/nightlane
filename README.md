@@ -102,7 +102,8 @@ fix-rounding  U2 rejected by nightlane — verify: U2's verify command fails at 
   ✓ U1 VERIFIED 9ad9471 test: U1 failing test for total() rounding · +9/-0, 1 file · git show 9ad9471
   ✓ U2 VERIFIED 37767c9 fix: U2 total() rounds to cents · +4/-1, 2 files · git show 37767c9
       rules: U2 rejected — verify: U2's verify command fails at ea1bec7 (exit 1): FAILED (failures=1) | commit ok, judge ok, tests ok, kept-tests ok, lint ok, secrets ok…
-      rules: U2 passed — commit ok, judge ok, tests ok, kept-tests ok, lint ok, secrets ok, deps ok, verify ok, verify-all ok
+      rules: U2 passed — commit ok, judge ok, tests ok, kept-tests ok, lint ok, secrets ok, deps ok, verify ok, verify-all skipped (no baseline ran)
+  rules: final passed — Verify-all (full, final) passes at 37767c9
   Land it: nightlane land fix-rounding
 
 ▶ nightlane status — every lane in one table

@@ -5,7 +5,7 @@ told why, its progress commits kept the no-progress check quiet, and the lane ra
 Now: `BLOCKED(wait): <until …>` marks a unit that waits on a date or an outside event (not workable, not a question),
 a lane with only such units left ends `parked: waiting on …`; a refused DONE is explained in the next prompt; and a
 second refused DONE in a row with nothing new ticked ends the lane as `stopped: …`, never as DONE."""
-import os, subprocess, sys, tempfile, unittest
+import datetime, glob, os, re, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,6 +50,21 @@ class WaitMarker(Base):
                '  - BLOCKED(wait): until 2026-12-23 (date gate)\n'
                '- [ ] U9 finish books\n'
                '  - BLOCKED(dep:U5)\n')
+
+    def setUp(self):
+        super().setUp()
+        # a dated wait stops blocking on its day: judge U5's 23 Dec gate on the day of the report (11 Dec), not on
+        # the real clock, or these tests fail from 23 Dec on with no code change
+        p = mock.patch.object(goalfile, 'today', lambda: datetime.date(2026, 12, 11))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_date_gate_opens_on_its_day(self):
+        self.st(self.WAITING)
+        with mock.patch.object(goalfile, 'today', lambda: datetime.date(2026, 12, 23)):
+            g = goalfile.parse_goal(self.goal)
+        self.assertEqual(g['actionable'], 2)  # U5 is workable again, so U9 (dep on U5) is open work too
+        self.assertEqual([w['id'] for w in g['waits']], ['U4'])
 
     def test_a_waiting_unit_is_not_workable_and_not_a_question(self):
         self.st(self.WAITING)
@@ -115,6 +130,22 @@ class RefusedDone(Base):
             self.assertEqual(finished, [])
             core.end_cycle(st, 'lane', 'DONE', 1)
         self.assertEqual(finished, ['stopped: the agent said DONE 2 cycles in a row with U4, U5, U9 open'])
+
+
+class DatedWaitsInTests(unittest.TestCase):
+    def test_a_test_with_a_dated_wait_pins_the_day(self):
+        """A dated wait stops blocking on its day, so a test that writes one with a fixed date must pin
+        goalfile.today; else it passes today and fails once the real clock reaches the date."""
+        here = os.path.dirname(os.path.abspath(__file__))
+        loose = []
+        for path in sorted(glob.glob(os.path.join(here, 'test_*.py'))):
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+            dated = [m.group(0) for m in re.finditer(r'BLOCKED\(wait\)[^\n\'"]*', text)
+                     if goalfile.WAIT_DATE_RE.search(m.group(0))]
+            if dated and "goalfile, 'today'" not in text:
+                loose.append(f'{os.path.basename(path)}: {dated[0]}')
+        self.assertEqual(loose, [])
 
 
 if __name__ == '__main__':

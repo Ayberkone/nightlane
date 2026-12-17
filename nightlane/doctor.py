@@ -209,6 +209,25 @@ def _program(command):
     return None
 
 
+def _missing_fix(cwd, have):
+    """What adds the missing hooks, by the scope that holds the others: a project-wired repo gets them by itself
+    (init.top_up at the next prompt, lane start or `nightlane run`), or now with `init` for that file; hooks wired
+    only in ~/.claude/settings.json (`init --global`) are never topped up, so `init --global` it is."""
+    from nightlane import init
+    scopes = {w for where in have.values() for w in where}
+    q = shlex.quote(cwd)
+    if 'local' in scopes or 'project' in scopes:
+        local = 'local' in scopes
+        now = f'nightlane init {q}' if local else f'nightlane init --shared {q}'
+        path = os.path.join(cwd, init.LOCAL if local else init.SHARED)
+        if init._in_git(path) == 'tracked':  # the top-up leaves a tracked file in your checkout alone
+            return f'run `{now}`: it adds only the missing ones ({os.path.basename(path)} is in git, so the ' \
+                   f'automatic top-up leaves it alone)'
+        return (f'nightlane adds them by itself at the next prompt, lane start or `nightlane run` in this repo; '
+                f'to add them now, run `{now}`: it adds only the missing ones')
+    return 'run `nightlane init --global`: it adds only the missing ones (your user settings are never topped up)'
+
+
 def c_hooks(cwd, which=shutil.which):
     from nightlane import init, plugin
     have = {sub: [] for _ev, _m, sub, _t in init.HOOKS}
@@ -257,8 +276,7 @@ def c_hooks(cwd, which=shutil.which):
                          'agent session'))
     else:
         status = FAIL if 'hook-stop' in missing else WARN
-        out.append(check('hooks', status, f'missing: {", ".join(missing)}',
-                         f'run `nightlane init {shlex.quote(cwd)}`: it adds only the missing ones'))
+        out.append(check('hooks', status, f'missing: {", ".join(missing)}', _missing_fix(cwd, have)))
     if stale:
         fix = ('`nightlane` is not on PATH: run `pipx ensurepath` and open a new terminal, or rerun `nightlane init` '
                'so the hooks call it by its full path' if stale == ['nightlane'] else
@@ -363,7 +381,13 @@ def c_manager():
     lost = supervisor.unrouted_lines()  # a live lane of a repo with no manager reaches nobody
     if lost:
         return check('manager', WARN, '; '.join(lost), t('sup.unrouted_fix'))
-    mgr = supervisor.jload(supervisor.QUEUE, {}).get('manager_surface')
+    q = supervisor.jload(supervisor.QUEUE, {})
+    bare = [(r, m['surface']) for r, m in sorted(supervisor.managers(q).items())
+            if not supervisor.manager_plan(r, m, q)]  # its wakes can name no plan file of its own repo
+    if bare:
+        return check('manager', WARN, '; '.join(f'manager tab {s} (repo {r}) has no plan file' for r, s in bare),
+                     ' ; '.join(supervisor.no_plan_hint(s) for _r, s in bare))
+    mgr = q.get('manager_surface')
     return check('manager', OK, f'manager tab {mgr}: finished lanes report there' if mgr
                  else 'no manager tab (no live lanes need one)')
 

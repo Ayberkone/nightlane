@@ -163,9 +163,9 @@ def stays(s, st, busy=None, mem=None):
     if (mem is not None and not landed_text(st)
             and ((mem.get(s) if isinstance(mem, dict) else None) or {}).get('handoff') != st.get('finished_at')):
         return 'its hand-off is not written yet and it has not landed'
-    qs = supervisor.open_questions(st)
-    if qs:
-        return f'open question: {qs[0][:80]}'
+    held = supervisor.question_hold(st)  # the close rule's own answer: a settled question or a landed lane holds nothing
+    if held:
+        return held
     if busy and busy(s, st):
         return 'its agent is still working'
     return ''
@@ -206,6 +206,7 @@ def classify(tree, lanes, q, claude_ttys=None, busy=None, mem=None):
             elif st is not None:
                 status = st.get('status') or '?'
                 goal = os.path.basename(str(st.get('goal') or ''))
+                row['lane'] = lane_name(goal)  # `tabs close <lane>`: the tab's title says more ("x · 9/9 done")
                 if status in core.LIVE + core.HELD:
                     row.update(role=LANE_RUNNING, action=LEAVE_IT, why=f'lane {goal} is {status}')
                 else:
@@ -351,15 +352,31 @@ def tidy(b, rows, gs, dry_run=False):
     return n
 
 
+def lane_name(goal):
+    """`manager-stopfail` for NIGHTLANE-manager-stopfail.md (the name `nightlane status` and the tab title show)."""
+    base = os.path.basename(str(goal or ''))
+    base = base[:-3] if base.endswith('.md') else base
+    return base[len('NIGHTLANE-'):] if base.startswith('NIGHTLANE-') else base
+
+
+def _names(r):
+    """What the owner may call a row: its surface id or ref, its title, and for a lane tab its lane name and goal
+    file (16 Dec: `tabs close manager-stopfail` was refused three times while the row's title read
+    "manager-stopfail · 9/9 done")."""
+    out = {r['surface'], r['surface_ref'], r['title']}
+    if r.get('lane'):
+        out |= {r['lane'], f"NIGHTLANE-{r['lane']}.md"}
+    return out - {None, ''}
+
+
 def _pick(which, names):
-    """The can-close rows the owner named (a list number, title, surface id or ref) → (rows, refused names).
-    A name that matches no can-close row is refused, even when it names a real tab (the manager, a running lane, a
-    shell, a helper session or another project's tab)."""
+    """The can-close rows the owner named (a list number, title, lane name, surface id or ref) → (rows, refused
+    names). A name that matches no can-close row is refused, even when it names a real tab (the manager, a running
+    lane, a shell, a helper session or another project's tab); so is a name two can-close rows share."""
     can = [r for r in which if r['action'] == CAN_CLOSE]
     picked, refused = [], []
     for n in names:
-        hit = [can[int(n) - 1]] if n.isdigit() and 0 < int(n) <= len(can) else [
-            r for r in can if n in (r['surface'], r['surface_ref'], r['title'])]
+        hit = [can[int(n) - 1]] if n.isdigit() and 0 < int(n) <= len(can) else [r for r in can if n in _names(r)]
         if len(hit) != 1:
             refused.append(n)
         elif hit[0] not in picked:
@@ -369,8 +386,10 @@ def _pick(which, names):
 
 def _refusal(which, name):
     """Why a named tab is not closed; another project's tab is never described."""
-    r = next((x for x in which if name in (x['surface'], x['surface_ref']) or (x['title'] and x['title'] == name)),
-             None)
+    same = [x for x in which if x['action'] == CAN_CLOSE and name in _names(x)]
+    if len(same) > 1:
+        return t('tabs.close_ambiguous', name=name, n=len(same))
+    r = next((x for x in which if name in _names(x)), None)
     if r is None:
         return t('tabs.close_unknown', name=name)
     if r['role'] == NOT_NIGHTLANE:

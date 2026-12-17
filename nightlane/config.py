@@ -236,6 +236,12 @@ def checks_mode():
     return 'full' if v in ('full', 'all', 'off', '0', 'false', 'no', 'none') else 'picked'
 
 
+def suggest_stale_days(default=7):
+    """An open suggestion older than this many days is shown as stale (`suggest_stale_days`, default 7)."""
+    v = get_float('NIGHTLANE_SUGGEST_STALE_DAYS', default)
+    return v if v > 0 else float(default)
+
+
 def full_checks_every(default=5):
     """Every Nth gate check runs the whole Verify-all (`[lane] full_checks_every`, default 5; 1 = always)."""
     try:

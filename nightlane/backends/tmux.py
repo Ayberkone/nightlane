@@ -18,7 +18,7 @@ import time
 
 from nightlane.backends import Backend, down_reason, program_kind
 # moved to backends/__init__.py (every backend reads a draft the same way); re-exported for older imports
-from nightlane.backends import PLACEHOLDER_RE, PROMPT_RE, screen_draft  # noqa: F401
+from nightlane.backends import PLACEHOLDER_RE, PROMPT_RE, screen_draft, unsent  # noqa: F401
 
 KEYS = {'enter': 'Enter', 'return': 'Enter', 'escape': 'Escape', 'esc': 'Escape', 'tab': 'Tab', 'space': 'Space',
         'backspace': 'BSpace', 'up': 'Up', 'down': 'Down', 'left': 'Left', 'right': 'Right'}
@@ -83,7 +83,7 @@ class TmuxBackend(Backend):
 
     # ---- typing (refused over a draft, like cmux)
     def _clear_to_type(self, target):
-        return self.has_draft(target) is not True
+        return unsent(self, target) is not True  # the prompt suggestion is no draft
 
     def _enter(self, target):
         if self.submit_delay:

@@ -48,7 +48,7 @@ class DemoRun(unittest.TestCase):
         self.assertIn(ticks['U2'], shas)
         # The fake tick is unticked twice, then blocked for the owner
         self.assertRegex(goal, r'(?m)^- \[ \] U3 ')
-        self.assertEqual(len(re.findall(r'REJECTED\(nightlane\): commit: U3 is ticked with done deadbee', goal)), 2)
+        self.assertEqual(len(re.findall(r'REJECTED\(nightlane\): commit: U3 is ticked with done - deadbee', goal)), 2)
         self.assertIn('- BLOCKED(nightlane): rejected twice, see above', goal)
         self.assertIn('U3 rejected by nightlane — commit:', self.out)
         self.assertIn('U3 blocked by nightlane — commit:', self.out)

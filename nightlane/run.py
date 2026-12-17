@@ -350,9 +350,23 @@ def wire_hooks(cwd, nightlane_checkout, backend, dry, out):
     that file is not in git (kept out of git, as preflight does); a tracked one there is not written, and a tab lane,
     which would stop after cycle 1, is not started. Headless lanes run without them in the user's checkout, as
     before. → an exit code (0: go on)."""
-    if hooks_wired(cwd) is True:
-        return 0
     from nightlane import init, preflight
+    if hooks_wired(cwd) is True:
+        # wired by an older nightlane: the hooks added since (a tracked file only in a checkout nightlane made,
+        # which marks it skip-worktree below; the owner's own tracked file is left alone)
+        found = init.top_up(cwd, dry_run=dry, tracked_ok=nightlane_checkout)
+        if found:
+            subs, path = found
+            if dry:
+                print(f"would add the nightlane hooks added since ({', '.join(subs)}) to {path}", file=out)
+                return 0
+            rel = os.path.relpath(path, cwd)
+            if nightlane_checkout and preflight.tracked(cwd, rel):  # the lane's agent must not commit it
+                preflight._git_out(cwd, 'update-index', '--skip-worktree', '--', rel)
+            from nightlane import supervisor
+            supervisor.slog(init.top_up_line(found))
+            print(('' if nightlane_checkout else 'fixed: ') + init.top_up_line(found), file=out)
+        return 0
     if not nightlane_checkout:
         if backend == 'headless':
             return 0

@@ -16,7 +16,7 @@
   commands a cycle needs (never push), and the repo's test command. Without it an `acceptEdits` lane asked 4 times
   in its first cycle, starting with nightlane's own `start`. Existing rules are kept; deny/ask rules still win.
 """
-import argparse, json, os, re, shlex, shutil, sys, time
+import argparse, json, os, re, shlex, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, 'templates', 'goal-template.md')
@@ -34,6 +34,7 @@ HOOKS = (
     ('Stop', None, 'hook-stop', 'hook-stop'),
     ('StopFailure', None, 'hook-stopfail', 'hook-stopfail'),
     ('Notification', None, 'hook-notify', 'hook-notify'),
+    ('SubagentStop', None, 'hook-subagent', 'hook-subagent'),  # the prompt suggestion, so it is not taken for a draft
 )
 
 
@@ -97,8 +98,9 @@ def wired(settings):
     return {sub: any(is_ours(c, tok) for c in _commands(hooks.get(ev))) for ev, _m, sub, tok in HOOKS}
 
 
-def merge(settings, base, statusline=True):
-    """Return (new settings, list of human-readable changes). `settings` is not mutated."""
+def merge(settings, base, statusline=True, only=None):
+    """Return (new settings, list of human-readable changes). `settings` is not mutated. `only`: the sub-commands
+    to add (the top-up: a hook another settings file already runs is not added here too)."""
     out = json.loads(json.dumps(settings))
     if out.get('hooks') is None:
         out['hooks'] = {}
@@ -106,10 +108,13 @@ def merge(settings, base, statusline=True):
         raise ValueError('"hooks" is not an object')
     changes = []
     for ev, matcher, sub, tok in HOOKS:
+        fresh = ev not in out['hooks']
         groups = out['hooks'].setdefault(ev, [])
         if not isinstance(groups, list):
             raise ValueError(f'"hooks.{ev}" is not a list')
-        if any(is_ours(c, tok) for c in _commands(groups)):
+        if any(is_ours(c, tok) for c in _commands(groups)) or (only is not None and sub not in only):
+            if fresh:
+                del out['hooks'][ev]  # an event nothing is added to is not left behind as an empty list
             continue
         hook = {'type': 'command', 'command': f'{base} {sub}'}
         # one group per (event, matcher) for nightlane's own entries, appended after everything the owner already has
@@ -142,6 +147,113 @@ def _write(path, text):
     os.replace(tmp, path)
 
 
+def _backup(path, old_text):
+    """Keep the file as it was next to it (`<file>.nightlane-bak-<stamp>`). → the backup's path."""
+    bak = f"{path}.nightlane-bak-{time.strftime('%Y%m%d-%H%M%S')}"
+    n = 1
+    while os.path.exists(bak):
+        bak = f"{path}.nightlane-bak-{time.strftime('%Y%m%d-%H%M%S')}-{n}"
+        n += 1
+    with open(bak, 'w') as f:
+        f.write(old_text)
+    return bak
+
+
+def _read_settings(path):
+    """(text, dict) of a settings file; (None, None) when it is not there; (text, None) when it cannot be used."""
+    try:
+        with open(path) as f:
+            text = f.read()
+    except FileNotFoundError:
+        return None, None
+    except OSError:
+        return '', None
+    try:
+        s = json.loads(text)
+    except ValueError:
+        return text, None
+    return text, (s if isinstance(s, dict) else None)
+
+
+def _base_of(settings):
+    """How this file's nightlane hooks call nightlane (`/path/nightlane` of `/path/nightlane hook-stop`), else None.
+    A call through the plugin (`nightlane plugin-hook <sub>`, its `nightlane-hook` script) is no base: plugin-hook
+    steps aside for a hook a settings file wires, so a new hook written that way would never run."""
+    hooks = settings.get('hooks') if isinstance(settings.get('hooks'), dict) else {}
+    for ev, _m, sub, tok in HOOKS:
+        for c in _commands(hooks.get(ev)):
+            base = c[:-len(sub) - 1] if is_ours(c, tok) and c.endswith(' ' + sub) else ''
+            words = base.split()
+            if not words or words[-1] == 'plugin-hook' or os.path.basename(words[-1]) == 'nightlane-hook':
+                continue
+            return base
+    return None
+
+
+def _in_git(path):
+    """How git holds a settings file: None (not tracked, or no git), 'skip' (tracked, marked skip-worktree: its
+    changes stay out of commits) or 'tracked'."""
+    try:
+        r = subprocess.run(['git', '-C', os.path.dirname(path), 'ls-files', '-v', '--', os.path.basename(path)],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    line = r.stdout.strip() if r.returncode == 0 else ''
+    return None if not line else 'skip' if line[:1] == 'S' else 'tracked'
+
+
+def top_up(root, dry_run=False, tracked_ok=False):
+    """A project wired by an older nightlane gets the hooks added since (17 Dec: no repo had `hook-subagent`, as
+    only `init` wrote hooks and nobody ran it again). Called wherever nightlane meets a project: the prompt hook,
+    a lane start, `nightlane run`, a manager registration.
+
+    The missing HOOKS entries go into the project settings file that already holds nightlane's hooks (the local
+    one before the shared one), called the way that file calls the others, with init's merge and one backup (kept
+    out of git). Nothing is written when: no project file holds our hooks (an unwired project, or one wired only by
+    `--global`: the user's own file is never written here), the plugin is enabled in any scope (it runs every
+    hook), another scope already runs the hook (it would fire twice), a settings file cannot be read as JSON, or
+    git tracks the file (a changed tracked file in the owner's checkout gets committed by a `git add -A`, home path
+    and all): unless it is marked skip-worktree already, or `tracked_ok` (run.wire_hooks in a checkout nightlane
+    made, which marks it). Costs a read of the project's files when there is nothing to do. Never raises.
+    → (the sub-commands added, the file) or None."""
+    try:
+        from nightlane import plugin
+        files = [os.path.join(root, LOCAL), os.path.join(root, SHARED)]
+        read = [(p,) + _read_settings(p) for p in files]
+        target = next(((p, text, s) for p, text, s in read if s is not None and any(wired(s).values())), None)
+        if target is None:
+            return None
+        read.append((None,) + _read_settings(os.path.join(os.path.expanduser('~'), '.claude', 'settings.json')))
+        if any(text is not None and s is None for _p, text, s in read):
+            return None  # a file we cannot read may run the hook already
+        scopes = [s for _p, _t, s in read if s is not None]
+        if any(plugin.plugin_enabled(s) for s in scopes):
+            return None
+        missing = [sub for _ev, _m, sub, _tok in HOOKS if not any(wired(s).get(sub) for s in scopes)]
+        if not missing:
+            return None
+        path, old_text, settings = target
+        new, changes = merge(settings, _base_of(settings) or base_command(), statusline=False, only=missing)
+        if not changes:
+            return None
+        if not tracked_ok and _in_git(path) == 'tracked':
+            return None  # doctor names the `init` that adds them (doctor._missing_fix)
+        if dry_run:
+            return missing, path
+        bak = _backup(path, old_text)
+        _write(path, json.dumps(new, indent=2, ensure_ascii=False) + '\n')
+        ensure_ignored(root, [bak])
+        return missing, path
+    except Exception:
+        return None
+
+
+def top_up_line(found):
+    """The one log line of a top-up: `hooks: added hook-subagent to <path>`."""
+    subs, path = found
+    return f"hooks: added {', '.join(subs)} to {path}"
+
+
 def init_settings(path, base, statusline=True, dry_run=False, allow=()):
     """Returns (exit code, lines to print)."""
     old_text = None
@@ -170,14 +282,7 @@ def init_settings(path, base, statusline=True, dry_run=False, allow=()):
     if dry_run:
         return 0, lines + ['  (dry run: nothing written)']
     if old_text is not None:
-        bak = f"{path}.nightlane-bak-{time.strftime('%Y%m%d-%H%M%S')}"
-        n = 1
-        while os.path.exists(bak):
-            bak = f"{path}.nightlane-bak-{time.strftime('%Y%m%d-%H%M%S')}-{n}"
-            n += 1
-        with open(bak, 'w') as f:
-            f.write(old_text)
-        lines.append(f'  backup: {bak}')
+        lines.append(f'  backup: {_backup(path, old_text)}')
     _write(path, json.dumps(new, indent=2, ensure_ascii=False) + '\n')
     return 0, lines
 
@@ -440,5 +545,6 @@ def cli(argv):
             from nightlane import run
             print(f'  3. {run.start_command(g, root)}')
             print('     (a new tab in herdr/tmux/cmux when you are in one, else a detached headless runner)')
-        print('  agent sessions that are already open load the new hooks only after a restart')
+        print('  agent sessions that are already open normally pick the new hooks up by themselves; '
+              'restart one that does not')
     return 0

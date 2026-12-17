@@ -33,7 +33,7 @@ What it is not:
 
 - **Not a sandbox.** An agent that writes a script that pushes, or calls the GitHub API directly, gets past it. It stops the common slip (an agent that "helpfully" pushes after its last commit), not a determined one.
 - **Claude Code only.** It is a Claude Code hook. Codex and Gemini lanes don't run it. For those, use the backstops below.
-- **Hooks must be wired.** `nightlane doctor` reports `missing: hook-bash` for a settings file wired before this hook existed. Run `nightlane init` again: it adds only the missing hook.
+- **Hooks must be wired.** `nightlane doctor` reports `missing: hook-bash` for a settings file wired before this hook existed. A repo wired with `nightlane init` gets the missing hook by itself at the next prompt, lane start or `nightlane run` there ([Hooks added by a later version](hooks.md#hooks-added-by-a-later-version)). Hooks wired with `nightlane init --global` are not topped up: run `nightlane init --global` again, which adds only the missing ones.
 
 ### Weekly quota cap
 

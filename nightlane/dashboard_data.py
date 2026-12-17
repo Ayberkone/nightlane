@@ -175,7 +175,8 @@ def long_turn(d, s, st, at):
             and isinstance(mark.get('since'), (int, float)) and mark['since'] == st.get('cycle_started')):
         return None
     cmd = mark.get('cmd') if mark.get('kind') == 'tests' and mark.get('cmd') else None
-    return {'since': mark['since'], 'kind': mark.get('kind'), 'min': max(0, int((at - mark['since']) // 60)),
+    waited = mark.get('waited') if isinstance(mark.get('waited'), (int, float)) else 0  # its test-slot waits
+    return {'since': mark['since'], 'kind': mark.get('kind'), 'min': max(0, int((at - mark['since'] - waited) // 60)),
             'cmd': cmd,  # a command in the reply still uses CPU ('tests', 'make', …)
             'alert': not cmd or isinstance(mark.get('told'), (int, float))}  # running tests: no alert before the cap
 
@@ -188,6 +189,63 @@ def long_turn_words(lt, lang_=None):
     if lt.get('cmd'):
         return t('lane.running_cmd', lang_, cmd=lt['cmd'], min=lt['min'])
     return t('lane.long_turn', lang_, min=lt['min'])
+
+
+def slot_wait(s, st, at, ws=None, reply=False):
+    """Lane `s`'s run that waits for a machine-wide test slot now (slots.lane_wait: the agent's `nightlane verify
+    --suite`, the start baseline, the tick gate, `land`'s check) as {ahead, running, n, since, min, kind}, or None.
+    reply=True: not the start baseline (slots.DETACHED)."""
+    from nightlane import slots
+    try:
+        return slots.lane_wait(s, st, at, ws, reply=reply)
+    except (OSError, ValueError, TypeError):  # an unreadable slot folder must not break status or the page
+        return None
+
+
+def _slot_waiters(cache):
+    """The slot folder's live waiters, read once per page (kept in `cache`); None reads them per lane."""
+    if cache is None:
+        return None
+    if 'slot_waiters' not in cache:
+        from nightlane import slots
+        try:
+            cache['slot_waiters'] = slots.waiters(slots.slot_dir())
+        except (OSError, ValueError, TypeError):
+            cache['slot_waiters'] = []
+    return cache['slot_waiters']
+
+
+def slot_wait_words(sw, lang_=None):
+    """`waiting for a test slot, 2 ahead (2 of 2 running) · 12 min` (`start baseline waiting …` for the baseline)."""
+    key = 'lane.slot_wait_baseline' if sw.get('kind') == 'baseline' else 'lane.slot_wait'
+    return t(key, lang_, ahead=sw['ahead'], running=sw['running'], n=sw['n'], min=sw['min'])
+
+
+def failed_reply(d, s, st, at):
+    """The lane's current reply ended on an API error (core.hook_stopfail's mark, same cycle_started, lane
+    running/stalled) as {error, n, due, stopped}, or None. `due` is the next try the supervisor worked out at its last
+    tick (supervisor/mem.json → <s>.stopfail_due; awake time only, so a sleep moves it), None while unknown or when
+    that time is long past (a supervisor that stopped ticking); `stopped`: it is not resumed again."""
+    sf = st.get('stopfail')
+    if (st.get('status') not in ('running', 'stalled') or not isinstance(sf, dict)
+            or sf.get('cycle_started') != st.get('cycle_started') or not isinstance(sf.get('ts'), (int, float))):
+        return None
+    m = (_json(os.path.join(d, 'supervisor', 'mem.json'), {}) or {}).get(s)
+    mark = m.get('stopfail_due') if isinstance(m, dict) else None
+    mark = mark if isinstance(mark, dict) and mark.get('ts') == sf['ts'] else {}
+    due = mark.get('due') if isinstance(mark.get('due'), (int, float)) and mark['due'] >= at - 600 else None
+    return {'error': sf.get('error') or '?', 'n': int(sf.get('n') or 1), 'due': due,
+            'stopped': bool(mark.get('stopped'))}
+
+
+def failed_reply_words(fr, lang_=None):
+    """`reply failed (server_error, 2 in a row) · resumes ~17:31` (or `· not resumed again`)."""
+    out = t('lane.reply_failed', lang_, error=fr['error'], n=fr['n'])
+    if fr.get('stopped'):
+        return out + ' · ' + t('lane.reply_failed_stopped', lang_)
+    if fr.get('due'):
+        return out + ' · ' + t('lane.reply_failed_due', lang_, at=datetime.fromtimestamp(fr['due']).strftime('%H:%M'))
+    return out
 
 
 def lane_state(st, at, claimed=()):
@@ -320,7 +378,7 @@ def phase_of(l):
         return 'now'
     if l.get('superseded'):
         return 'done'
-    if l['claimed']:
+    if l['claimed'] and not l.get('claims_settled'):
         return 'review'
     if l.get('merged') is True:
         return 'done'
@@ -355,16 +413,24 @@ def build_lane(d, s, st, last, at, queue, cache=None):
     status = st.get('status')
     qs, prose_done = asked_questions(st)
     asks = [(i, goalfile.ask_label(p, a)) for i, a in enumerate(p['asks'])  # each once, "(asked 4 times)"
-            if not _is_asked_again(a, st) and _norm(a) not in prose_done]
+            if not _is_asked_again(a, st) and _norm(a) not in prose_done and not decide.settled_ask(st, a, p, g)]
+    qs = [q for q in qs if not decide.settled_question(st, q['question'], g)]  # settled another way: no card
+    oqs = [q for q in g['owner_questions'] if _norm(q.get('question') or '') not in prose_done]
+    # s63: a landed lane's questions are history ("landed with U3 open"), not a Needs-you item; so are those of a
+    # finished lane whose worktree is gone (`nightlane answer` only records them)
+    if decide.questions_history(st):
+        qs, asks, oqs = [], [], []
     return {
         'surface': s, 'goal_name': goal_name(st.get('goal')), 'goal': st.get('goal'), 'progress': st.get('progress'),
         'status': status, 'state': lane_state(st, at, claimed), 'reason': lane_reason(st), 'live': status in LIVE,
         'units': {k: g[k] for k in ('total', 'done', 'open', 'blocked', 'actionable')},
         'unverified': g['unverified'], 'proven': pf['proven'], 'claimed': claimed,
         'claimed_sha': pf['unproven_sha'], 'ready': g['ready'], 'next_unit': g['ready'][0] if g['ready'] else None,
+        # landed, and git has the commit it landed at: its claimed ticks stay CLAIMED but are history, not a card
+        'claims_settled': bool(claimed and report and report.claims_settled(st)),
         'next': p['next'], 'next_repeats': p['next_repeats'],
         'asks': [a for _, a in asks], 'ask_keys': [f'ask{i}' for i, _ in asks],  # the answer key
-        'owner_questions': [q for q in g['owner_questions'] if _norm(q.get('question') or '') not in prose_done],
+        'owner_questions': oqs,
         'questions': qs, 'head_sha': (st.get('head_sha') or '')[:7] or None,
         'decided': decide.decided(st.get('progress'), st.get('started')),
         'cycle': int(st.get('cycle') or 0), 'max_cycles': int(st.get('max_cycles') or 0),
@@ -375,12 +441,24 @@ def build_lane(d, s, st, last, at, queue, cache=None):
         'tokens': st.get('tokens'), 'cost_usd': st.get('cost_usd'), 'max_tokens': st.get('max_tokens'),
         'max_cost_usd': st.get('max_cost_usd'), 'log_tail': log_tail(d, s), 'chain_queue': chain,
         'long_turn': long_turn(d, s, st, at),
+        'slot_wait': slot_wait(s, st, at, _slot_waiters(cache)),  # `waiting for a test slot, 2 ahead`, as status says
+        'failed_reply': failed_reply(d, s, st, at),  # `reply failed (…) · resumes ~HH:MM`, as status says
         'doing': (ap.doing_text(st) if ap else '') or None,  # `final check: … since 18:21 (42 min)`, as status says
         'bg_watch': (ap.bg_watch(st) if ap else '') or None,  # `claude attach <id>` for a claude-bg lane
+        'va_unproven': va_unproven(d, s, st),  # `Verify-all not run yet`, as status says
         'manager': s == queue.get('manager_surface'),
         **project_facts(st, cache), 'run_units': run_units(s, st, proof),
         '_rows': (commits or {}).get('rows') or [], '_st': st,
     }
+
+
+def va_unproven(d, s, st):
+    """rules.verify_all_unproven: the baseline never finished and no full Verify-all has passed yet."""
+    try:
+        from nightlane import rules
+    except Exception:  # a lone copy without rules.py
+        return False
+    return rules.verify_all_unproven(st, s, d)
 
 
 def _norm(text):
@@ -399,6 +477,15 @@ def asked_questions(st):
     return opened, {_norm(q.get('question')) for q in qs if q.get('prose') and q.get('answered')}
 
 
+def open_asked(st):
+    """The lane's open `nightlane ask` questions that still wait on the owner (decide.settled_question)."""
+    qs = asked_questions(st)[0]
+    if not qs:
+        return []
+    g = goalfile.parse_goal(st.get('goal')) if st.get('status') == 'finished' else None  # parsed once
+    return [q for q in qs if not decide.settled_question(st, q['question'], g)]
+
+
 def _is_asked_again(text, st):
     """An **Ask:** line that starts with an asked question's id (`q3: …`) is that question again (U1 rule)."""
     first = (str(text).replace(':', ' ').split() or [''])[0]
@@ -410,15 +497,18 @@ def suggestions(d, at):
     """The manager's open proposals, oldest first (read-only; `nightlane suggest` writes them)."""
     data = _json(os.path.join(d, 'inbox', 'suggestions.json'), {})
     items = data.get('items') if isinstance(data, dict) else None
-    out = []
+    out, days = [], config.suggest_stale_days()
     for x in items if isinstance(items, list) else []:
         if not (isinstance(x, dict) and x.get('id') and x.get('text')) or x.get('status', 'open') not in ('open', 'approving'):
             continue
         since = _epoch(x.get('since'))
         proj = str(x.get('project') or '')
+        age = int(at - since) if since else None
         out.append({'id': str(x['id']), 'text': str(x['text'])[:600], 'cmd': str(x['cmd']) if x.get('cmd') else None,
                     'project': proj, 'project_name': os.path.basename(proj.rstrip(os.sep)) if proj else '',
-                    'status': x.get('status', 'open'), 'since': since, 'age': int(at - since) if since else None})
+                    'status': x.get('status', 'open'), 'since': since, 'age': age,
+                    'stale': bool(age is not None and age > days * 86400 and x.get('status', 'open') == 'open'),
+                    'stale_days': days})
     return out
 
 
@@ -455,15 +545,24 @@ def cmd(s, sub):
     return f'NIGHTLANE_LANE={s} nightlane {sub}'
 
 
+def question_stale_days():
+    """Days after which a question card says how old it is and asks "still open?" (`question_stale_days`,
+    NIGHTLANE_QUESTION_STALE_DAYS; default 3, 0 = never)."""
+    return config.get_float('NIGHTLANE_QUESTION_STALE_DAYS', 3)
+
+
 def attention_items(lane, at):
     st, s, g = lane['_st'], lane['surface'], lane['goal_name']
     items = []
+    stale = question_stale_days()
 
     def add(kind, since, message, command, key='', then=None):
         since = _epoch(since)
         item = {'key': f'{s}:{kind}:{key}', 'kind': kind, 'severity': SEVERITY[kind], 'lane': s, 'goal': g,
                 'since': since, 'age': int(at - since) if since else None, 'message': str(message)[:300],
                 'command': command}
+        if kind in ('question', 'owner_question') and since and stale > 0 and at - since >= stale * 86400:
+            item['stale_days'] = max(1, int((at - since) // 86400))  # settled another way? (a knob under a day: 1)
         if then:  # a second command, shown on its own line under the first
             item['then'] = then
         items.append(item)
@@ -509,7 +608,7 @@ def attention_items(lane, at):
         items[-1].update(qid=f'{s}:{k}', question=str(ask)[:2000], options=[], recommended=None)
     # one line per lane and kind, not one per tick: five mail-test ticks with no commit are one thing to look at
     shas = lane.get('claimed_sha') or {}
-    for has_sha in (True, False):
+    for has_sha in (True, False) if not lane.get('claims_settled') else ():  # a landed lane's claims are history
         uids = [u for u in lane['claimed'] if bool(shas.get(u)) == has_sha]
         if not uids:
             continue
@@ -601,8 +700,8 @@ def build(state_dir=None, at=None):
     for s, st, last in lane_files(d):
         live = st.get('status') in LIVE + ('blocked', 'quarantined')
         # an open `nightlane ask` question keeps a finished lane on the page whatever its age: hiding the lane
-        # would hide the question from Needs you, and nobody would answer it
-        if not live and not asked_questions(st)[0] and at - (_epoch(st.get('finished_at')) or last) > RECENT:
+        # would hide the question from Needs you, and nobody would answer it (one settled another way does not)
+        if not live and not open_asked(st) and at - (_epoch(st.get('finished_at')) or last) > RECENT:
             hidden += 1
             continue
         shown.append((s, st, last))

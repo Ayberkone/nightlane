@@ -37,14 +37,12 @@ exit: 0 accepted · 1 git has no such commit, or a goal/progress-only commit wit
 REJECT_USAGE = """usage: nightlane reject <goal.md> U<n> [--note TEXT]
        (an item with no id: its text, or a unique prefix of it, in quotes instead of U<n>)
 
-A claimed unit is not done: untick it, drop its `done: <sha>`, and add `- rejected <date>: <note>` under it, so
-the next run does it again. Only that unit's lines change.
+A claimed unit is not done: untick it, drop its own `done: <sha>` (a `done:` quoted elsewhere in its text stays),
+and add `- rejected <date>: <note>` under it, so the next run does it again. Only that unit's lines change.
 
-  --note TEXT  why (default: "no commit proves it")
+  --note TEXT  why (default: "no commit proves it"); a `done: <sha>` in it is written `done - <sha>`
 
 exit: 0 rejected · 1 the unit is not ticked · 2 usage error"""
-
-BARE_BULLET_RE = goalfile.BARE_BULLET_RE
 
 
 def _tilde(path):
@@ -277,13 +275,16 @@ def accept(goal, uid, sha, repo=None, today=None, force=False):
         return 1
     new = list(lines)
     head, eol = _split_eol(new[start])
+    ticked = goalfile.CHECK_RE.match(head).group(2) in 'xX'
     new[start] = _tick(head, 'x') + eol
-    for i in range(start, end):
+    # the unit's own note gets the new sha; an unticked unit has no first-match fallback (its untick dropped the
+    # note, so a `done: <sha>` left in its text is a quote, never rewritten)
+    own = goalfile.own_note([_split_eol(x)[0] for x in new[start:end]], fallback=ticked)
+    if own:
+        i, m = start + own[0], own[1]
         body, e = _split_eol(new[i])
-        m = goalfile.DONE_RE.search(body)
-        if m:
-            new[i] = body[:m.start(1)] + short + body[m.end(1):] + e
-            break
+        d = goalfile.DONE_RE.search(body, m.start())
+        new[i] = body[:d.start(1)] + short + body[d.end(1):] + e
     else:  # `Title. done: <sha>` (the goal template's tick) — after the title's last wrapped line
         last = _title_end(new, start, end)
         body, e = _split_eol(new[last])
@@ -351,24 +352,20 @@ def reject(goal, uid, note=None, today=None):
         print(f'nightlane reject: {uid} is not ticked, so there is nothing to reject; nothing changed.',
               file=sys.stderr)
         return 1
-    note = ' '.join((note or '').split()) or 'no commit proves it'
+    note = goalfile.quote_done(' '.join((note or '').split())) or 'no commit proves it'  # a quoted sha is no tick
     today = today or datetime.date.today().isoformat()
     head, eol = _split_eol(lines[start])
-    dropped = []
+    # the unit's own note goes, with its `, tests <sha>.` tail and any body line that only held a note; a
+    # `done: <sha>` its text quotes stays word for word
+    kept, dropped = goalfile.drop_notes([_split_eol(x)[0] for x in lines[start:end]])
     out = []
     for i in range(start, end):
-        body, e = _split_eol(lines[i])
-        if i == start:
-            body = _tick(body, ' ')
-        shas = [x.group(1) for x in goalfile.DONE_RE.finditer(body)]
-        if shas:
-            dropped += shas
-            body = goalfile.strip_done(body)  # with its `, tests <sha>.` tail, no fragment left
-            if i != start and BARE_BULLET_RE.match(body):
-                continue
+        body, e = kept[i - start], _split_eol(lines[i])[1]
+        if body is None:
+            continue
         if i == start:  # the note goes right under the unit line, so that line needs an end even at end of file
             nl = eol or next((_split_eol(x)[1] for x in lines if _split_eol(x)[1]), '\n')
-            out.append(body + nl)
+            out.append(_tick(body, ' ') + nl)
             out.append(f'{m.group(1)}  - rejected {today}: {note}' + e)
         else:
             out.append(body + e)

@@ -29,6 +29,7 @@ import subprocess
 import time
 
 from nightlane.backends import Backend
+from nightlane.backends import unsent
 from nightlane.backends.tmux import screen_draft
 
 DEFAULT_SOCKET = os.path.join('~', '.config', 'herdr', 'herdr.sock')
@@ -258,7 +259,7 @@ class HerdrBackend(Backend):
     def _clear_to_type(self, target):
         if self.agent_status(target) == 'blocked':
             return False
-        return self.has_draft(target) is not True
+        return unsent(self, target) is not True  # the prompt suggestion is no draft
 
     def _enter(self, target):
         return self.call('pane.send_keys', {'pane_id': target, 'keys': ['Enter']}) is not None

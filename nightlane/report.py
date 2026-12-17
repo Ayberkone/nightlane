@@ -30,7 +30,7 @@ TG_MAX = 3900  # Telegram caps a message at 4096 chars
 # The words live in i18n.STRINGS ('report.*'); WORDS stays as the {lang: {word: template}} view of them.
 WORDS = {lg: {k[len('report.'):]: v for k, v in table.items() if k.startswith('report.')}
          for lg, table in i18n.STRINGS.items()}
-ICON = {'goalmissing': '⚠️', 'rulesblocked': '⛔', 'done': '✅', 'owner': '❓', 'budget': '⌛', 'spendcap': '💸', 'weeklycap': '📅', 'stopped': '■', 'noprog': '⚠️', 'doneopen': '⚠️', 'openwork': '↺', 'doneunproven': '⚠️', 'running': '▶️',
+ICON = {'goalmissing': '⚠️', 'rulesblocked': '⛔', 'done': '✅', 'owner': '❓', 'budget': '⌛', 'spendcap': '💸', 'weeklycap': '📅', 'stopped': '■', 'noprog': '⚠️', 'doneopen': '⚠️', 'openwork': '↺', 'landedopen': '⤵', 'landedgone': '⤵', 'parked': '⏳', 'doneunproven': '⚠️', 'running': '▶️',
         'stalled': '⚠️', 'paused': '⏸', 'blocked': '⛔', 'quarantined': '⛔', 'ended': '•'}
 
 
@@ -95,9 +95,15 @@ def verdict(st, g):
     if status in HELD:
         info = st.get(status) or {}
         return status, {'why': info.get('error') or info.get('reason') or status}
+    if decide.landed(st) and g['open']:  # s63: what a landed lane left open is history, not a question
+        head, more = decide.shown_ids(decide.open_ids(g), ' (+{n})')
+        return 'landedopen', {'u': head, 'more': more}
     if g['open'] and not g['actionable'] and g['blocked']:
         if not g['owner_questions'] and g.get('rules_blocked'):  # rejected twice by nightlane's checks: not a question
             return 'rulesblocked', {'n': len(g['rules_blocked'])}
+        if not (g['owner_questions'] or g.get('manager_questions')) and g.get('waits'):  # BLOCKED(wait) only
+            w = g['waits']
+            return 'parked', {'w': f"{w[0]['id']}: {w[0]['until']}", 'more': f' (+{len(w) - 1})' if len(w) > 1 else ''}
         return 'owner', {'n': len(g['owner_questions']) or g['blocked']}
     if why == 'blocked: needs --allow-push' and g['open']:  # said DONE, but stopped for want of a push
         return 'blocked', {'why': 'needs --allow-push'}
@@ -214,6 +220,18 @@ def repo_proven(st, claimed, cache=None):
     return set(known[key]['proven']) & set(claimed)
 
 
+def claims_settled(st):
+    """True for a landed lane whose landing commit git has (in core.lane_repo). A squash or rebase landing leaves
+    the lane's own shas behind, a hand-recorded landing has no `proven` list, a tick added after the finish is in
+    none: such ticks stay CLAIMED on every screen (the proof as it stood at landing), but the work went in at that
+    commit, so they are history (s63), never an "unverified" card, a "check" step or a "needs you"."""
+    sha = verify.landed_sha(st)
+    if not (sha and decide.landed(st)):
+        return False
+    root = ap.lane_repo(st, st.get('goal'))
+    return bool(root) and verify.commit_ts(root, sha) is not None
+
+
 def full_last(path):
     """The last progress entry's Result and the last **Next:** uncut (goalfile keeps 300 chars of each)."""
     text = goalfile.read_text(path) if path else None
@@ -282,14 +300,20 @@ def lane_report(s, st, state_dir=None):
         proven = proven + [u for u in unproven if u in in_repo]
         unproven = [u for u in unproven if u not in in_repo]
     key, args = verdict(st, g)
-    if key == 'done' and rows is not None and unproven:  # a green tick over a claim git cannot see would be a lie
+    settled = bool(unproven) and claims_settled(st)  # landed: what git can't prove is history, not a to-do
+    if key == 'done' and rows is not None and unproven and not settled:  # a green tick over a claim git can't see
         key, args = 'doneunproven', {'n': len(unproven)}
     goal_missing = goal_gone(st.get('goal'))
     if goal_missing:  # with no goal file there are no units to count; "all 0 units closed" would be a lie
-        key, args = 'goalmissing', {'p': verify.short_path(str(st.get('goal')))}
-    questions = [f"{q['id'] or '?'}: {q['question']}" for q in g['owner_questions']] + list(p['asks'])
+        # landed, goal and its copy gone with the worktree: status says landed and nothing waits on the owner (s63)
+        key, args = ('landedgone' if decide.landed(st) else 'goalmissing'), {'p': verify.short_path(str(st.get('goal')))}
+    questions = [f"{q['id'] or '?'}: {q['question']}" for q in g['owner_questions']] + [
+        a for a in p['asks'] if not decide.settled_ask(st, a, p, g)]  # one settled another way is not asked again
     questions, manager_qs = goalfile.split_for_manager(questions, g, p, st.get('goal'))
     questions = [goalfile.ask_label(p, q, 'en') for q in questions]  # "(asked 4 times)"; render translates
+    # s63: since d2e6992 an answer to a landed lane (or one whose worktree is gone) only records it; nothing waits
+    if decide.questions_history(st):
+        questions = []
     manager_qs = [goalfile.ask_label(p, q, 'en') for q in manager_qs]
     run_units = run_unit_rows(st, pf, rows, proven, in_repo)
     last = p['entries'][-1] if p['entries'] else {}
@@ -305,7 +329,7 @@ def lane_report(s, st, state_dir=None):
         'spend': ap.spend(st),
         'agents': agents_of(st),
         'claimed': {'units_ticked': n_ticked, 'done': g['done'], 'total': g['total'],
-                    'unproven': unproven, 'units': run_units,
+                    'unproven': unproven, 'units': run_units, 'settled': settled,
                     'result': full_result or last.get('result') or ''},
         'branch': st.get('branch'), 'worktree': st.get('worktree'), 'landed': st.get('landed'),
         'repo': repo, 'start_sha': start,
@@ -374,13 +398,14 @@ def outcome(r):
     if r['questions']:
         q = r['questions'][0] + (f" (+{len(r['questions']) - 1})" if len(r['questions']) > 1 else '')
         return 'r_needs_q', {'q': q}
-    if r.get('goal_missing'):
-        return 'r_needs_goal', {}
+    if r.get('goal_missing'):  # a landed lane's goal left with its worktree: history, not a to-do
+        return ('r_landed', {}) if decide.landed(r) else ('r_needs_goal', {})
     if r['verdict'] in HELD:
         return 'r_needs_held', {'v': r['verdict'], 'why': r['verdict_args'].get('why', '')}
-    if c['unproven']:
+    if c['unproven'] and not c.get('settled'):
         return 'r_needs_check', {'u': ', '.join(c['unproven'])}
-    if r.get('open_findings'):  # the review's last round left a must-fix: never "ready to merge"
+    # a must-fix left open: never "ready to merge"; once landed it is history, listed under its ⚠ block (s63)
+    if r.get('open_findings') and not decide.landed(r):
         f = r['open_findings']
         return 'r_needs_review', {'n': len(f), 'f': f[0]}
     if r.get('tests') and r['tests'][0] == 'tests_new':
@@ -426,6 +451,16 @@ def verify_all_tests(rules):
     return 'tests_rules', {'n': n}
 
 
+# A tests line that only says "fine": with no finished baseline and no full pass, nothing nightlane ran backs it
+# (the 16-17 Dec skips read `verify-all ok`); a line that names failures stays.
+UNPROVEN_OVER = ('tests_notrun', 'tests_ok', 'tests_clean', 'tests_rules')
+
+
+def _va_unproven(st, s, state_dir):
+    from nightlane import rules  # lazily, as _doc_lag
+    return rules.verify_all_unproven(st, s, state_dir or ap.STATE_DIR)
+
+
 def one_result(out, s, st, state_dir, git_ok):
     """Adds the U4 fields to a lane report: outcome, changed files, rules checks per unit, review, how to try it."""
     ev = run_events(state_dir, s, st.get('started'))
@@ -437,6 +472,8 @@ def one_result(out, s, st, state_dir, git_ok):
     out['rules_other'] = [d for d in rules if not (UNIT_HEAD_RE.match(d) and UNIT_HEAD_RE.match(d)[1] in ids)]
     if out.get('tests') and out['tests'][0] == 'tests_notrun':  # nightlane's own per-unit Verify-all counts
         out['tests'] = verify_all_tests(rules) or out['tests']
+    if (not out.get('tests') or out['tests'][0] in UNPROVEN_OVER) and _va_unproven(st, s, state_dir):
+        out['tests'] = ('tests_unproven', {})  # the baseline never finished and no full run passed: nothing is known
     reviews = [str(e.get('detail') or '') for e in ev if e.get('kind') == 'review']
     out['review'] = reviews[-1] if reviews else None
     out['files'] = changed_files(out['repo'], out['start_sha']) if git_ok else None
@@ -459,7 +496,7 @@ def outcome_text(r, lang=None):
     return i18n.singular(text) if w is WORDS['en'] else text
 
 
-OUTCOME_ICON = {'r_ready': '✅', 'r_partial': '◐', 'r_running': '▶️'}
+OUTCOME_ICON = {'r_ready': '✅', 'r_partial': '◐', 'r_running': '▶️', 'r_landed': '⤵'}
 
 
 def end_line(s, st, lang=None, state_dir=None):
@@ -641,7 +678,7 @@ def build(state_dir=None, since=12 * 3600, at=None):
         except Exception:
             continue
     order = {'goalmissing': 2, 'blocked': 0, 'quarantined': 0, 'owner': 1, 'rulesblocked': 1, 'stalled': 1, 'doneopen': 2, 'doneunproven': 2, 'noprog': 2, 'spendcap': 3, 'weeklycap': 3, 'budget': 3,
-             'running': 4, 'paused': 4, 'stopped': 5, 'ended': 5, 'done': 6}
+             'running': 4, 'paused': 4, 'stopped': 5, 'ended': 5, 'parked': 5, 'landedopen': 6, 'landedgone': 6, 'done': 6}
     out.sort(key=lambda r: (order.get(r['verdict'], 5), r['goal_name']))
     for r, t in zip(out, tell_apart([(r['goal_name'], r.get('branch'), r['surface']) for r in out])):
         r['title'] = t
@@ -833,7 +870,7 @@ def render(reports, lang=None, at=None, width=None):
         nxt = r['next_text'] or r['next']
         if r['verdict'] in ('doneopen', 'openwork'):  # the agent said DONE, yet units are open: the next step is a run
             nxt = run_cmd(r)
-        if c['unproven'] and not any(verify_cmd(r) in x for x in rows):  # checking comes first; said once
+        if c['unproven'] and not c.get('settled') and not any(verify_cmd(r) in x for x in rows):  # said once
             lines.append('  → ' + w['check'].format(u=', '.join(c['unproven']), cmd=verify_cmd(r)))
         if nxt and r['verdict'] != 'done' and (c['done'] < c['total'] or not c['unproven']):  # units still open
             lines.append('  → ' + w['next'].format(n=verify.clip(nxt, 200)))
@@ -878,9 +915,11 @@ NEEDS_YOU = ('goalmissing', 'owner', 'rulesblocked', 'noprog', 'doneopen', 'done
 
 
 def needs_you(r):
-    """A lane the owner has to look at: an unproven tick, a question, or a run that ended badly."""
-    return bool(r['claimed']['unproven'] or r.get('questions') or r['verdict'] in NEEDS_YOU
-                or r.get('stuck_min') is not None or r.get('open_findings'))
+    """A lane the owner has to look at: an unproven tick (not a landed lane's once git has the commit it landed at),
+    a question, or a run that ended badly."""
+    return bool((r['claimed']['unproven'] and not r['claimed'].get('settled')) or r.get('questions')
+                or r['verdict'] in NEEDS_YOU
+                or r.get('stuck_min') is not None or (r.get('open_findings') and not decide.landed(r)))
 
 
 def summary(reports, w):
@@ -924,6 +963,7 @@ def run_cmd(r):
 
 PR_VERDICT = {'done': 'done', 'owner': 'waiting on you', 'rulesblocked': 'blocked by nightlane\'s checks', 'budget': 'budget ended', 'spendcap': 'spend cap reached', 'weeklycap': 'weekly cap reached',
               'stopped': 'stopped by command', 'noprog': 'stopped: no progress', 'doneopen': 'said DONE with units open',
+              'landedopen': 'landed with units open', 'landedgone': 'landed, goal file gone', 'parked': 'parked: waiting on a date or an event',
               'doneunproven': 'all ticked, some not proven', 'running': 'still running', 'stalled': 'stalled',
               'paused': 'paused', 'blocked': 'blocked', 'quarantined': 'quarantined', 'ended': 'ended'}
 
@@ -958,7 +998,7 @@ def render_pr_body(reports, at=None):
         units = c.get('units') or []
         n_ok = sum(u['status'] == 'VERIFIED' for u in units)
         gone = r.get('goal_missing')
-        word = (WORDS['en']['goalmissing'].format(**r['verdict_args']) if gone
+        word = (WORDS['en'][r['verdict']].format(**r['verdict_args']) if gone
                 else PR_VERDICT.get(r['verdict'], r['verdict']))
         head = f"## nightlane: {_md(lane_title(r))} — {_md(word)}"
         out += [head, '']
@@ -1018,12 +1058,12 @@ def render_pr_body(reports, at=None):
         needs = []
         if r['verdict'] in ('blocked', 'quarantined'):
             needs.append(f"The lane is {r['verdict']}: {_md(r['verdict_args'].get('why', ''))}")
-        if gone:
+        if gone and r['verdict'] == 'goalmissing':  # not a landed lane's (landedgone): that is history
             needs.append(f"The goal file is gone ({_md(r['verdict_args']['p'])}): it was moved or deleted after the "
                          'lane ran. Its commits are listed below.')
         needs += [f"Question: {_md(q)}" for q in r['questions'][:5]]
         unproven = [u for u in units if u['status'] == 'CLAIMED']
-        if unproven:
+        if unproven and not c.get('settled'):  # landed, git has its landing commit: nothing to check
             needs.append('Check the claimed unit(s) before merging: '
                          + ', '.join(_md(u['id'] or u['title'][:40]) for u in unproven))
         if r['verdict'] in ('stalled', 'noprog', 'doneopen'):

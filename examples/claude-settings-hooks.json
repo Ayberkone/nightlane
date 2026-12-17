@@ -27,6 +27,9 @@
     ],
     "Notification": [
       { "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-notify" }] }
+    ],
+    "SubagentStop": [
+      { "hooks": [{ "type": "command", "command": "python3 ~/nightlane/hooks/nightlane.py hook-subagent" }] }
     ]
   }
 }

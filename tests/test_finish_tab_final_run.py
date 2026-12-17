@@ -78,9 +78,9 @@ class FinalRun(unittest.TestCase):
         git(self.repo, 'commit', '-qm', 'fix: later')
         return git(self.repo, 'rev-parse', 'HEAD')
 
-    def stop(self, marker='DONE'):
+    def stop(self, marker='DONE', text='ok'):
         with mock.patch.object(core, 'spawn_next_cycle') as spawn, mock.patch.object(core, 'finish') as fin:
-            core.hook_stop({'last_assistant_message': f'ok\nNIGHTLANE: {marker}', 'session_id': f'sess-{time.time_ns()}',
+            core.hook_stop({'last_assistant_message': f'{text}\nNIGHTLANE: {marker}', 'session_id': f'sess-{time.time_ns()}',
                             'cwd': self.repo})
         return spawn, fin
 
@@ -192,6 +192,60 @@ class FinalRun(unittest.TestCase):
         spawn.assert_not_called()
         self.assertEqual(core.load(self.s)['status'], 'paused')
 
+
+    def review_cycle(self):
+        """The cycle that was the fresh review (every unit ticked on CONTINUE, so the lane never said DONE itself)."""
+        st = core.load(self.s)
+        st['review_pending'] = 1
+        core.save(st, self.s)
+
+    def test_a_clean_review_still_owes_the_final_run(self):
+        # 16 Dec: every tick check was skipped while the baseline ran, then a clean review ended the lane DONE
+        # with no full Verify-all at all
+        self.stale_full_run()
+        self.review_cycle()
+        with mock.patch.object(rules, 'final_gate', return_value=(PASS, [])) as fg:
+            spawn, fin = self.stop('DONE', 'REVIEW: CLEAN')
+        fg.assert_called_once()
+        fin.assert_called_once()
+        self.assertEqual(self.rules_events(), ['final passed — ' + PASS[2]])
+
+    def test_a_clean_review_with_a_failing_final_run_goes_on(self):
+        self.stale_full_run()
+        self.review_cycle()
+
+        def gate(st, lane, state_dir, head=None):
+            write(self.goal, '# g\n\n- [ ] U1 first\n  - REJECTED(nightlane): verify-all: 1 new failure — 2026-12-16\n')
+            return FAIL, [{'unit': 'U1', 'action': 'rejected', 'rule': 'verify-all', 'detail': '1 new failure'}]
+        with mock.patch.object(rules, 'final_gate', side_effect=gate):
+            spawn, fin = self.stop('DONE', 'REVIEW: CLEAN')
+        fin.assert_not_called()
+        spawn.assert_called_once()
+
+    def test_a_clean_review_hands_the_final_run_to_rules_end_without_tick_checks(self):
+        self.stale_full_run()
+        self.review_cycle()
+        real, spawned = subprocess.Popen, []
+
+        def popen(argv, *a, **kw):
+            if 'rules-end' in argv:
+                spawned.append(argv)
+                return mock.Mock()
+            return real(argv, *a, **kw)
+        with mock.patch.dict(os.environ, {'NIGHTLANE_DRY_SPAWN': ''}), \
+                mock.patch.object(core.subprocess, 'Popen', side_effect=popen), \
+                mock.patch.object(rules, 'final_gate') as fg:
+            spawn, fin = self.stop('DONE', 'REVIEW: CLEAN')
+        fg.assert_not_called()
+        fin.assert_not_called()
+        self.assertEqual(spawned[0][-2:], ['rules-end', self.s])
+        self.assertTrue(core.load(self.s)['rules_end'].get('final_only'))
+        with mock.patch.object(rules, 'final_gate', return_value=(PASS, [])), \
+                mock.patch.object(core, 'check_ticks') as ct, \
+                mock.patch.object(core, 'finish') as fin2, mock.patch.object(core, 'spawn_next_cycle'):
+            self.assertEqual(core.cli(['rules-end', self.s]), 0)
+        ct.assert_not_called()  # the review ticked its own unit: not a lane tick to check
+        fin2.assert_called_once()
 
 if __name__ == '__main__':
     unittest.main()

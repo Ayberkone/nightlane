@@ -58,8 +58,8 @@ class StaysOpen(tu.Base):
         self.kept(st, self.mem(st), 'needs you: its summary says "NOT safe to /clear"')
 
     def test_a_lane_that_ended_needing_you(self):
-        st = self.tab_lane(finished_reason='needs you: U2: which port?')
-        self.kept(st, self.mem(st), 'needs you: U2: which port?')
+        st = self.needs_you_lane()
+        self.kept(st, self.mem(st), 'open question: which port?')
 
     def test_a_draft_in_the_prompt(self):
         self.b.has_draft = lambda s: True
@@ -79,7 +79,7 @@ class StaysOpen(tu.Base):
         self.kept(st, self.mem(st), 'not a tab nightlane opened')
 
     def test_supervisor_status_lists_the_tabs_that_stay_open_and_why(self):
-        st = self.tab_lane(finished_reason='needs you: U2: which port?')
+        st = self.needs_you_lane()
         m = self.mem(st)
         self.run_close(st, m)
         with open(supervisor.MEM, 'w') as f:
@@ -87,7 +87,7 @@ class StaysOpen(tu.Base):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             supervisor.cli(['status'])
-        self.assertIn('tab A (NIGHTLANE-A.md) stays open: needs you: U2: which port?', out.getvalue())
+        self.assertIn('tab A (NIGHTLANE-A.md) stays open: open question: which port?', out.getvalue())
 
     def test_status_forgets_a_tab_once_it_closed(self):
         st = self.tab_lane()

@@ -499,6 +499,7 @@ def _quote(text, limit=1200):
 
 
 def _unit(n, title, verify, after=(), par=False, ac=None):
+    title, ac = goalfile.quote_done(title), ac and goalfile.quote_done(ac)  # an issue's `done: <sha>` is no tick
     line = f"- [ ] U{n}{' [P]' if par else ''} {title}"
     if after:
         line += ' after:' + ','.join(f'U{a}' for a in after)

@@ -150,7 +150,7 @@ class FakeAgentLane(unittest.TestCase):
                                   '--max-cycles', '8', '--cwd', cls.repo], cwd=cls.repo, env=env,
                                  capture_output=True, text=True, timeout=300)
         lanes = glob.glob(os.path.join(cls.state, 'headless-*.json'))
-        lanes = [p for p in lanes if not p.endswith(('.events.jsonl',))]
+        lanes = [p for p in lanes if '.' not in os.path.basename(p)[:-5]]  # the lane's state, not .checks/.baseline
         with open(lanes[0]) as f:
             cls.st = json.load(f)
         with open(lanes[0][:-5] + '.events.jsonl') as f:

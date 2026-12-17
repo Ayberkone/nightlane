@@ -11,7 +11,9 @@ Protocol (see `Backend`):
     readiness(target, workspace=None) -> 'idle' | 'busy' | 'input' | None
     is_busy(target, workspace=None) -> bool | None  readiness() folded to a yes/no
     has_draft(target) -> bool | None                text sits unsent in the prompt (None = cannot tell)
+  screen_draft_text(screen) -> str | None   that text, wrapped lines joined (core.type_cmd: is the draft ours?)
   prompt_state(backend, target) -> 'drafted' | 'idle' | 'busy' | 'unknown'   the one question to ask before typing
+  unsent(backend, target, screen=None) -> bool | None   has_draft for every reader: a prompt suggestion is no draft
     tab_exists(target) -> bool | None
     agent_state(target) -> 'agent' | 'shell' | 'gone' | None   what runs in the tab (never type into a shell)
     new_tab(cwd=None, command=None, name=None) -> str | None   the new tab's id
@@ -59,7 +61,10 @@ def screen_dialog(screen):
     return bool(DIALOG_RE.search(tail))
 # Claude Code's input line: `> text` (newer, between two rules) or `│ > text │` (boxed); `❯` in some themes
 PROMPT_RE = re.compile(r'^\s*[│|]?\s*[>❯]\s?(.*?)\s*[│|]?\s*$')
-PLACEHOLDER_RE = re.compile(r'^Try "')  # the dim hint Claude Code shows in an empty prompt
+# The dim text Claude Code shows in an empty prompt: the `Try "…"` hint, and the fixed lines that take its place (after
+# an API error, a rewind, a queued message). The suggested next prompt sits there too: see is_suggestion.
+PLACEHOLDER_RE = re.compile(r'^(?:Try "|(?:Resend your message to try again|Run /rewind to go back|'
+                            r'Press up to edit queued messages)$)')
 # The line that closes the input box: a plain rule (`────`) or the boxed prompt's bottom (`╰───╯`)
 PROMPT_END_RE = re.compile(r'^\s*[╰└]?[─━]{3,}')
 # A selection menu (a permission dialog): `❯ 1. Yes` with `  2. …` under it is not a prompt with text in it
@@ -94,17 +99,100 @@ def screen_draft(screen):
     return None
 
 
+# Claude Code's stand-in for a pasted block: `[Pasted text #2 +12 lines]` (no `+N lines` for a one-line paste)
+PASTED_MARKER_RE = re.compile(r'^\[Pasted text #\d+(?:\s*\+(\d+) lines?)?\]$')
+OWN_PREFIX_MIN = 24  # a draft shorter than this proves nothing ("NIGHT" could be anyone's)
+
+
+def screen_draft_text(screen):
+    """The text that sits unsent in the agent's prompt, its wrapped lines joined by one blank ('' = an empty
+    prompt or the placeholder hint; None = no prompt line seen, or a dialog's option list). The lines under the
+    prompt line count up to the rule that closes the input box; with no closing rule only the prompt line counts."""
+    if screen is None:
+        return None
+    tail = screen.rstrip().splitlines()[-20:]
+    for i in range(len(tail) - 1, -1, -1):
+        m = PROMPT_RE.match(tail[i])
+        if not m:
+            continue
+        text = m.group(1).strip()
+        if MENU_RE.match(text) and any(MENU_NEXT_RE.match(ln) for ln in tail[i + 1:i + 3]):
+            return None
+        if PLACEHOLDER_RE.match(text):
+            return ''
+        below = tail[i + 1:]
+        end = next((j for j, ln in enumerate(below) if PROMPT_END_RE.match(ln)), None)
+        more = [ln.strip(' \t│|') for ln in below[:end]] if end is not None else []
+        return ' '.join(x for x in [text, *more] if x)
+    return None
+
+
+def draft_is_start_of(draft, text):
+    """True when `draft` (as the screen shows it) is `text` or its start: whitespace is dropped on both sides,
+    since a terminal wraps mid-word and a box pads its lines. A start shorter than OWN_PREFIX_MIN proves nothing."""
+    d, t = ''.join((draft or '').split()), ''.join((text or '').split())
+    return len(d) >= min(OWN_PREFIX_MIN, len(t) or 1) and bool(t) and t.startswith(d)
+
+
+# Which rule took the text in a tab's prompt for Claude Code's suggestion at the last look: {tab: (rule, text)}.
+# 'hook' = one of the tab's kept fork lines, 'reply' = the text stands word for word in the tab's last reply.
+_RULE = {}
+
+
+def suggestion_rule(target):
+    """(rule, text) of the last unsent()/is_suggestion() look at tab `target` that found only the prompt
+    suggestion, else (None, None). The supervisor logs a 'reply' clearing once (draft_watch)."""
+    return _RULE.get(target) or (None, None)
+
+
+def is_suggestion(screen, target):
+    """True when the prompt on `screen` holds exactly the suggestion Claude Code drew dim in tab `target`'s empty
+    prompt. Rule 'hook': it is one of the tab's kept fork lines (core.hook_subagent keeps them, a sent prompt ends
+    them; a later away recap must not push the suggestion out). Rule 'reply', for a session that does not run that
+    hook (it was open before the hook was added): the text stands word for word in the tab's own last reply and no
+    prompt was sent since (core.last_reply, core.in_reply). Whitespace is dropped on both sides (a terminal wraps
+    mid-word); anything more, less or other is the owner's."""
+    _RULE.pop(target, None)
+    draft = screen_draft_text(screen) if isinstance(screen, str) else None
+    shown = ''.join(draft.split()) if draft else ''
+    if not shown:
+        return False
+    try:
+        from nightlane import core
+        if any(shown == ''.join(k.split()) for k in core.suggestions(target)):
+            _RULE[target] = ('hook', draft)
+        elif core.in_reply(draft, core.last_reply(target)):
+            _RULE[target] = ('reply', draft)
+    except Exception:  # noqa: BLE001 — no record: the text counts as typed (the safe answer)
+        return False
+    return target in _RULE
+
+
+def unsent(b, target, screen=None):
+    """True = text sits unsent in tab `target`'s prompt, False = the prompt is empty, None = cannot tell. The
+    backend's has_draft when it gives a yes/no, else the screen (`screen` = one the caller already read). The tab's
+    recorded prompt suggestion alone in the prompt is no draft (is_suggestion). Every reader that asks "may I type
+    or close here?" asks this, never has_draft: on 16 Dec a finished lane tab stayed open, "draft in the prompt",
+    behind its summary's suggestion, and tmux/herdr refused a wake prompt_state had let through."""
+    _RULE.pop(target, None)
+    draft = b.has_draft(target)
+    if draft is not True and draft is not False:  # only a real yes/no counts (None = the screen decides)
+        screen = b.read_screen(target) if screen is None else screen
+        draft = screen_draft(screen) if isinstance(screen, str) else None
+    if draft is True and is_suggestion(b.read_screen(target) if screen is None else screen, target):
+        return False
+    return draft
+
+
 def prompt_state(b, target):
     """Ask before typing into a tab: 'drafted' (text sits unsent in its prompt: never type, never clear),
     'idle' (an empty prompt, no reply running: safe to type), 'busy' (a reply runs or a dialog waits) or 'unknown'
     (the screen cannot be read, or no prompt line was seen). One answer for every backend: the backend's own
     has_draft when it knows (tmux/herdr read the pane, claude_bg has no prompt), else the screen (cmux, which only
-    refuses to type over a draft and never says so beforehand). A draft wins over busy: it is the owner's text."""
+    refuses to type over a draft and never says so beforehand). A draft wins over busy: it is the owner's text.
+    The tab's recorded prompt suggestion alone in the prompt is no draft (is_suggestion)."""
     try:
-        draft = b.has_draft(target)
-        if draft is not True and draft is not False:  # only a real yes/no counts (None = the screen decides)
-            a = b.read_screen(target)
-            draft = screen_draft(a) if isinstance(a, str) else None
+        draft = unsent(b, target)
         if draft is True:
             return 'drafted'
         r = b.readiness(target)
@@ -181,6 +269,7 @@ class Backend:
     """Base class: generic screen heuristics on top of read_screen(); subclasses override what they know better."""
     name = 'base'
     down = None  # why the last call found the backend program not answering (None = it answered)
+    close_error = None  # why the last close_tab was refused, in the backend's own words (None = closed / not told)
     snap_wait = 8  # seconds between the two screenshots of the "unchanged screen = idle" heuristic
 
     def ping(self):

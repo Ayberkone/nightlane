@@ -198,6 +198,24 @@ class Land(LandCase):
         self.assertNotIn('error', res)
         self.assertEqual(land.created_from(self.repo, 'nightlane/wt'), 'base')
 
+    def test_a_base_that_is_another_lane_branch_is_refused(self):
+        # the main checkout sat on a lane branch when this lane started: git says it was made from that lane
+        git(self.repo, 'branch', 'nightlane/other', 'base')
+        git(self.repo, 'branch', 'nightlane/mine', 'nightlane/other')  # reflog: Created from nightlane/other
+        git(self.repo, 'checkout', '-q', 'nightlane/mine')
+        write(os.path.join(self.repo, 'm.txt'), 'm\n')
+        git(self.repo, 'add', 'm.txt')
+        git(self.repo, 'commit', '-qm', 'mine')
+        git(self.repo, 'checkout', '-q', 'base')
+        other = git(self.repo, 'rev-parse', 'nightlane/other')
+        rc, out = self.land('nightlane/mine')
+        self.assertEqual(rc, 2, out)
+        self.assertIn("another lane's branch", out)
+        self.assertIn('--into', out)
+        self.assertEqual(git(self.repo, 'rev-parse', 'nightlane/other'), other)  # nothing moved
+        rc, out = self.land('nightlane/mine', '--into', 'base')
+        self.assertEqual(rc, 0, out)
+
     def test_cli_dispatches_land(self):
         from nightlane import cli
         self.assertIn('land', cli.PUBLIC)

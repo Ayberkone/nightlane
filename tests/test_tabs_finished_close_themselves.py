@@ -33,6 +33,14 @@ class Base(h1.Base):
         kw.update(kv)
         return self.lane(s, T0, **kw)
 
+    def needs_you_lane(self, s='A', **kv):
+        """A tab lane that ended needing the owner and whose goal still waits on it: U2's BLOCKED(owner) question
+        (a "needs you" end over a goal that no longer waits was settled another way and keeps no tab)."""
+        st = self.tab_lane(s, finished_reason='needs you: U2: which port?', **kv)
+        with open(st['goal'], 'w') as f:
+            f.write('# g\n\n## Units\n\n- [x] U1 a\n- [ ] U2 b\n  - BLOCKED(owner): which port? — since 2027-01-15\n')
+        return st
+
     def mem(self, st, **kv):
         return dict({'handoff': st['finished_at']}, **kv)
 

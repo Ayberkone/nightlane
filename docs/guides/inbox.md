@@ -14,10 +14,17 @@ the background.
 ## What is on the page
 
 1. **Needs you**: every open question from every lane. Each card shows the lane, the question, its options (the
-   recommended one is marked), a box for your own answer, and how long the question has been waiting. Lanes that are
+   recommended one is marked), a box for your own answer, and how long the question has been waiting; a question 3
+   days old or more says "asked N days ago — still open?" (`question_stale_days`). A question settled another way
+   (you ticked its unit, turned it `BLOCKED(wait)` or removed the line from the goal) leaves on the next refresh, and
+   so does every question of a finished lane whose worktree is gone. A question is tied to its unit by its exact
+   text: one the lane asked in other words than the unit's `BLOCKED(owner)` line, or a different question that
+   shares most of its words, stays until you answer it. Lanes that are
    stuck in some other way (stalled, at a usage limit, blocked, ticked but not proven) are listed here as well, each
    with the command that fixes it.
-2. **Suggested next**: the manager's proposals, each with **Approve** and **Skip**.
+2. **Suggested next**: the manager's proposals, each with **Approve** and **Skip** and how long it has waited. One
+   open longer than 7 days (`suggest_stale_days`) is marked stale and shows the command that closes it when its work
+   is done or out of date: `nightlane suggest done <id> <sha|reason>`.
 3. **Running**: one row per lane, with its units done out of all units, a progress bar and the last activity. Open a
    row to see its last log lines.
 4. **Done**: closed by default. Each finished lane shows its hand-off summary and its units, and whether it has
@@ -56,3 +63,5 @@ message; the question is on the page anyway. `NIGHTLANE_NO_NOTIFY=1` turns this 
 - A lane asks with `nightlane ask "<question>" --option "<a>" --option "<b>" --recommend 1`, then carries on with its
   other units ([CLI](../reference/cli.md)).
 - A manager proposes with `nightlane suggest "<text>" [--cmd "nightlane …"]` instead of leaving it in its own pane.
+- When a suggestion's work lands or goes out of date, the manager closes it with `nightlane suggest done <id> <sha|reason>`,
+  or writes `CLOSED: s<n> — <sha>` in its hand-off file, which the supervisor reads to close it.

@@ -1124,7 +1124,7 @@ def run_suite(goals, cwd=None):
         return 2
     cmd, cwd = m.group(1).strip(), cwd or os.getcwd()
     from nightlane import slots, worktree
-    with slots.Slot(f'{os.path.basename(cwd)}: {cmd}'):
+    with slots.Slot(f'{os.path.basename(cwd)}: {cmd}', cwd=cwd):  # the folder says whose wait it is (status)
         print(f'nightlane: running Verify-all: {cmd}', file=sys.stderr, flush=True)
         try:
             return subprocess.call(cmd, shell=True, cwd=cwd, env=worktree.dep_env(cwd), stdin=subprocess.DEVNULL)
