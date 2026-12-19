@@ -19,11 +19,20 @@ landed lane's branch). `kind: 'baseline'` marks the start baseline: a detached b
 reply, so the supervisor's watchers ignore its wait
 (lane_wait(reply=True)) while status still says it.
 
+`python3 -m nightlane.slots --label 'release 1.2.3' [--kind release] [--log FILE] -- <cmd>` runs a command inside a
+slot and exits with its exit code (main): scripts/release.sh runs the release's full suite this way, so a release cut
+during a night of lanes queues like the lanes' suites. Its ticket names no lane (`lane: ''`, kind `release`): run
+from a manager's tab, it is no wait of that tab, and its folder (the release worktree, beside the repo) is in no
+lane's worktree. --log sends the command's output to FILE, so the wait lines still reach the terminal.
+
 Knobs: `[suite] slots` / NIGHTLANE_SUITE_SLOTS = how many at once (default max(1, cpu count // 6); 0 or off = no
 cap); NIGHTLANE_SUITE_SLOTS_DIR = the folder (the test suite points it into its sandbox)."""
+import argparse
 import fcntl
 import json
 import os
+import signal
+import subprocess
 import sys
 import time
 
@@ -114,6 +123,22 @@ def holds(pid, d=None):
         if isinstance(rec, dict) and rec.get('pid') == pid and _alive(pid):
             return True
     return False
+
+
+def pids(d=None):
+    """{pid (str): (label, 'waiting' | 'running')} of the live processes waiting for or holding a test slot in
+    folder `d` (the supervisor's manager-command sign: a release waiting for a slot gains no CPU but is busy)."""
+    d = d or slot_dir()
+    out = {str(rec.get('pid')): (rec.get('label') or '', 'waiting') for _n, rec in waiters(d)}
+    try:
+        names = sorted(n for n in os.listdir(d) if n.startswith('slot-') and n.endswith('.lock'))
+    except OSError:
+        return out
+    for n in names:
+        rec = _read(os.path.join(d, n))
+        if isinstance(rec, dict) and _alive(rec.get('pid')):
+            out[str(rec.get('pid'))] = (rec.get('label') or '', 'running')
+    return out
 
 
 def _stderr(msg):
@@ -302,3 +327,89 @@ class Slot:
                 self.fh.close()
                 self.fh = None
         return False
+
+
+USAGE = "python3 -m nightlane.slots --label LABEL [--kind KIND] [--log FILE] -- CMD [ARG ...]"
+
+
+def _end(child, grace=10):
+    """Stop the command (SIGTERM, then SIGKILL after `grace` s) and wait for it, so its slot frees with it. A second
+    Ctrl-C or SIGTERM meanwhile does not cut this short: it goes straight to SIGKILL and still waits."""
+    if child.poll() is not None:
+        return
+    try:
+        child.terminate()
+        child.wait(timeout=grace)
+        return
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        pass
+    except OSError:
+        return
+    while True:
+        try:
+            child.kill()
+            child.wait()
+            return
+        except KeyboardInterrupt:  # yet another signal: the command must still be gone before the slot frees
+            continue
+        except OSError:
+            return
+
+
+def main(argv=None, sleep=None):
+    """`python3 -m nightlane.slots --label L -- cmd ...`: wait for a test slot, run cmd while holding it, exit with
+    cmd's exit code (128+signal when a signal killed it). Slots off or an unusable slot folder runs cmd at once (Slot).
+    Ctrl-C or SIGTERM, while waiting or running, ends cmd and frees the slot (exit 130 / 143). No command is a usage
+    error (exit 2)."""
+    argv = sys.argv[1:] if argv is None else list(argv)
+    cmd = []
+    if '--' in argv:
+        i = argv.index('--')
+        argv, cmd = argv[:i], argv[i + 1:]
+    ap = argparse.ArgumentParser(prog='python3 -m nightlane.slots', usage=USAGE, allow_abbrev=False,
+                                 description='Run a command inside a machine-wide test slot.')
+    ap.add_argument('--label', default='', help='what the held slot and the ticket say, e.g. "release 1.2.3"')
+    ap.add_argument('--kind', default='release', help='the ticket kind (default: release)')
+    ap.add_argument('--log', default=None, help="write the command's stdout and stderr to this file")
+    args = ap.parse_args(argv)  # an unknown option exits 2 with the usage
+    if not cmd:
+        ap.error('no command after --')  # exit 2
+    out = None
+    if args.log:
+        try:
+            out = open(args.log, 'w')
+        except OSError as e:
+            ap.exit(2, f'nightlane: cannot write {args.log}: {e}\n')
+
+    got = [signal.SIGINT]
+
+    def term(signum, _frame):
+        got[0] = signum
+        raise KeyboardInterrupt  # SIGTERM: the same clean end as Ctrl-C
+    old = signal.signal(signal.SIGTERM, term) if sleep is None else None  # main thread only; tests call in-process
+    code = 0
+    try:
+        with Slot(args.label, sleep=sleep, lane='', kind=args.kind or None):
+            child = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT if out else None)
+            try:
+                code = child.wait()
+                if code < 0:  # killed by a signal: the shell's 128+signal (137 for KILL), not sys.exit(-9) = 247
+                    code = 128 - code
+            except KeyboardInterrupt:  # end the command while the slot is still held: no other suite may start
+                _end(child)            # beside it (the slot frees on leaving the `with`, after this)
+                raise
+    except KeyboardInterrupt:
+        code = 128 + int(got[0])
+    except OSError as e:  # the command is not there
+        _stderr(f'cannot run {cmd[0]}: {e}')
+        code = 127
+    finally:
+        if old is not None:
+            signal.signal(signal.SIGTERM, old)
+        if out:
+            out.close()
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main())

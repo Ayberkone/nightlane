@@ -105,8 +105,9 @@ PYEOF
 
   say "release_check.sh"
   ( cd "$RC" && bash scripts/release_check.sh --python "$PY" ) || die "release_check failed"
-  say "full test suite (takes ~15 min)"
-  ( cd "$RC" && python3 -m unittest discover -s tests >"$RC.suite.log" 2>&1 ) || {
+  # waits for a machine-wide test slot like every other full suite (s81); the wait lines show here, the suite in the log
+  say "full test suite (takes ~15 min, after a free test slot)"
+  ( cd "$RC" && python3 -m nightlane.slots --label "release $ver" --log "$RC.suite.log" -- python3 -m unittest discover -s tests ) || {
     grep -A12 '^FAIL:\|^ERROR:' "$RC.suite.log" | head -40; die "suite failed: $RC.suite.log"; }
   tail -3 "$RC.suite.log"
 

@@ -45,6 +45,7 @@ if not __package__:  # run or loaded as a plain file → make the `nightlane` pa
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from nightlane import core as ap  # noqa: E402  (STATE_DIR, notify)
 from nightlane import goalfile  # noqa: E402  (U9 goal conventions)
+from nightlane import i18n  # noqa: E402  (every language's asks: reply_tail)
 from nightlane.i18n import t  # noqa: E402
 from nightlane import backends  # noqa: E402  (terminal backends)
 from nightlane.backends.tmux import PROMPT_RE  # noqa: E402  (where the prompt line is)
@@ -97,6 +98,7 @@ def _off_or_num(name, default):
 
 
 MGR_CTX = _off_or_num('NIGHTLANE_SUP_MGR_CTX', 150000)  # an idle manager tab at this context (tokens) is asked ONCE to write its chat-only items down and end "Safe to /clear" (0 = off)
+MGR_CMD_CAP = _off_or_num('NIGHTLANE_SUP_MGR_CMD_CAP', 3 * 3600)  # a command in a manager's own tab busy this long (a forgotten dev server, a hung process) no longer counts its repo busy (0/off = it never counts)
 MGR_CTX_STEP = _num('NIGHTLANE_SUP_MGR_CTX_STEP', 50000)  # after a "NOT safe" answer it is asked again only once its context grew this much more
 MGR_CTX_GRACE = 60  # after that prompt, a "Safe" answer unchanged this long is cleared (not another MGR_IDLE)
 JITTER_LO = _num('NIGHTLANE_SUP_JITTER_LO', 60)    # after a usage-limit reset: wait a random 60–180 s more
@@ -110,6 +112,44 @@ CLOSE_RETRY = (600, 3600)                           # a refused close is tried a
 MAX_RESUMES, MAX_RESTARTS, MAX_START_TRIES = 5, 2, 3
 MAX_LIMIT_REWAITS = 3                               # a limit hit again in the same cycle, after the first wait
 VERDICT_RE = re.compile(r'(NOT safe|Safe) to /clear')
+# 19 Dec: status read the wake prompt's own "`Safe to /clear`, or `NOT safe to /clear — <what exists only in this
+# chat>`" as the manager's NOT safe, its placeholder as the reason. Every reader of a phrase on a tab's screen reads
+# reply_tail: only the text after nightlane's last prompt there (found by its fixed asks: each language's verdict ask,
+# the context prompt, the nudge's "nothing can start" sentence, the wake's closing suggest lines), matched with all
+# whitespace dropped, as a tab wraps a pasted prompt. Review: a verdict of the reply BEFORE that prompt is stale too.
+NOTHING_ASK = ('Reply "nothing can start" only if no plan or backlog item has code left, and then list what waits '
+               'on the owner in one short list.')
+WAKE_TAIL = ('Close a suggestion whose work is done or out of date: `nightlane suggest done <id> <sha|reason>`. '
+             'Propose follow-up work to the owner with `nightlane suggest "<what>"`, not only in your reply.')
+
+
+def _own_asks():
+    """Whitespace-free texts nightlane types into a tab and never reads back as the tab's answer."""
+    out = {NOTHING_ASK, WAKE_TAIL}
+    for lang in i18n.STRINGS:
+        out.add(t('sup.verdict_ask', lang_=lang))
+        out.update(p for p in re.split(r'\{[a-z_]+\}', t('sup.ctx_prompt', lang_=lang, k='{k}', plan='{plan}'))
+                   if len(''.join(p.split())) >= 12)  # its fixed parts; one says "end your reply with `Safe to /clear`"
+    return sorted({''.join(x.split()) for x in out}, key=len, reverse=True)
+
+
+def reply_tail(a, n=40):
+    """What the tab wrote after nightlane's last prompt, within the last `n` lines of screen `a` (all of them when no
+    prompt of nightlane's is there). A prompt is looked for in a wider window, so one whose start scrolled above the
+    tail still ends it; nothing above the tail comes in."""
+    lines = (a or '').splitlines()
+    top = '\n'.join(lines[-(n + 120):-n]) if len(lines) > n else ''
+    text = (top + '\n' if top else '') + '\n'.join(lines[-n:])
+    end = len(top) + 1 if top else 0
+    pos = [i for i, ch in enumerate(text) if not ch.isspace()]
+    flat = ''.join(text[i] for i in pos)
+    for ask in _own_asks():
+        k = flat.rfind(ask)
+        if k >= 0:
+            end = max(end, pos[k + len(ask) - 1] + 1)
+    return text[end:]
+
+
 BUSY_RE = backends.BUSY_RE
 
 
@@ -500,8 +540,7 @@ def wake_manager(mgr, text, q):
               f"check it is not already done on the base or taken by a running lane, and if it is done, write CLOSED: "
               f"<item> — <sha> where it was left open instead of starting it), reply in a few plain lines. "
               + t('sup.verdict_ask', lang_='en') + ' '  # before the suggest lines: their sentence stays the last, short one
-              f"Close a suggestion whose work is done or out of date: `nightlane suggest done <id> <sha|reason>`. "
-              f"Propose follow-up work to the owner with `nightlane suggest \"<what>\"`, not only in your reply.")
+              + WAKE_TAIL)
     if not bk(mgr).paste(mgr, prompt):
         _draft_seen(mgr, None, time.time(), refused=True, join=True)  # a refused paste stays in the open episode
         return False
@@ -617,7 +656,7 @@ def deliver_error_wake(q, at=None):
 def safe_to_clear(s):
     """The manager's own last verdict line says so ."""
     a = bk(s).read_screen(s)
-    found = VERDICT_RE.findall('\n'.join(a.splitlines()[-40:])) if a is not None else []
+    found = VERDICT_RE.findall(reply_tail(a)) if a is not None else []
     return bool(found) and found[-1] == 'Safe'
 
 
@@ -919,16 +958,30 @@ def _idle_clear(q, mem, at):
 # line with its reason, and it is asked again only once its context grew MGR_CTX_STEP more. The episode lives in
 # mem['~mctx'][tab] (saved with the supervisor memory), so a restart does not ask again.
 NOT_SAFE_RE = re.compile(r'NOT safe to /clear\s*[—–:-]+\s*(.+)')
+ASK_PLACEHOLDER_RE = re.compile(r'NOT safe to /clear\s*[—–:-]+\s*(<[^<>]+>)')  # in sup.verdict_ask: its `<…>` slot
+
+
+def is_ask_placeholder(why):
+    """True when NOT-safe reason `why` is only the verdict ask's own `<…>` slot (any language), whole or cut off at a
+    line end, with at most closing punctuation after it. Review: a real reason that starts with `<` stays a reason."""
+    w = ''.join((why or '').split())
+    for lang in i18n.STRINGS:
+        m = ASK_PLACEHOLDER_RE.search(t('sup.verdict_ask', lang_=lang))
+        slot = ''.join(m.group(1).split()) if m else ''
+        if slot and (w == slot[:len(w)] or (w.startswith(slot) and not re.search(r'[^\W_]', w[len(slot):]))):
+            return True
+    return False
 
 
 def last_verdict(a):
     """('Safe' | 'NOT safe' | None, the NOT-safe reason or None) of the last verdict line on screen `a`."""
-    tail = '\n'.join((a or '').splitlines()[-40:])
+    tail = reply_tail(a)
     found = VERDICT_RE.findall(tail)
     if not found:
         return None, None
     why = NOT_SAFE_RE.findall(tail) if found[-1] == 'NOT safe' else []
-    return found[-1], (why[-1].strip() if why else None)
+    why = why[-1].strip() if why else None
+    return found[-1], (None if why and is_ask_placeholder(why) else why)
 
 
 def manager_context(tab):
@@ -1068,16 +1121,19 @@ def lane_sign(s, st, mem, at):
     return seen
 
 
-NOTHING_RE = re.compile(r'(?<!")\bnothing can start\b', re.I)  # the quoted instruction in the nudge is no reply
+# reply_tail already drops the nudge's own `Reply "nothing can start" …` (any wrap); the lookbehind only skips a reply
+# that quotes the phrase instead of saying it.
+NOTHING_RE = re.compile(r'(?<!")\bnothing can start\b', re.I)
 
 
 def said_nothing_can_start(tab):
-    """The manager's last reply (last 40 screen lines, as safe_to_clear reads its verdict) says "nothing can start"."""
+    """The manager's reply after nightlane's last prompt (reply_tail, the same scope safe_to_clear reads its verdict
+    in) says "nothing can start". A "nothing can start" above that prompt, or in the nudge itself, is no reply."""
     try:
         a = bk(tab).read_screen(tab)
     except Exception:
         return False
-    return a is not None and bool(NOTHING_RE.search('\n'.join(a.splitlines()[-40:])))
+    return a is not None and bool(NOTHING_RE.search(reply_tail(a)))
 
 
 def plans_changed(repo):
@@ -1334,7 +1390,10 @@ def nudge_idle_managers(q, mem, at, all_lanes):
     plan allows (an owner question is no reason to idle: build the default, or pull backlog code), close finished
     tabs, and put what waits on the owner in one list. Still nothing working? Asked again with backoff (15, 30, 60
     min, then every 2 h; see nudge_due); a reply "nothing can start" rests it until something changes. A lane of its
-    repo working resets the spell. At most one prompt per backoff step, never one per tick.
+    repo working resets the spell, and so does a command in the manager's own tab gaining CPU (a release, a hand-run
+    suite, a build; see manager_command) or waiting for or holding a test slot (a release queued for one) until it
+    has been busy MGR_CMD_CAP s (NIGHTLANE_SUP_MGR_CMD_CAP): past that cap it no longer counts, and the nudge names
+    it. At most one prompt per backoff step, never one per tick.
     8 Dec: the owner found three managers sitting idle with their lanes finished hours earlier; only a lane's end woke
     a manager, so once a manager answered that wake and stopped, nothing ever asked it again.
     12 Dec: a manager nudged once answered, idled, and was never asked again ("keep managing please")."""
@@ -1344,7 +1403,7 @@ def nudge_idle_managers(q, mem, at, all_lanes):
     if not regs:
         mem.pop('~mgrstat', None)
         return
-    busy, quiet, ended = {}, {}, {}
+    busy, quiet, ended, rows = {}, {}, {}, []
     for s, st in all_lanes:
         tab = (route(q, st) or {}).get('surface')
         with contextlib.suppress(TypeError, ValueError):
@@ -1357,11 +1416,24 @@ def nudge_idle_managers(q, mem, at, all_lanes):
             quiet[tab] = max(quiet.get(tab, 0), sign)
     n = mem.setdefault('~nudge', {})
     seen = mem.setdefault('~mgrstat', {})  # what `supervisor status` shows per manager
+    cmds = mem.setdefault('~mgrcmd', {})  # manager_command's last read per manager tab
     for gone in set(seen) - {r['surface'] for r in regs.values()}:  # a manager no longer registered
         seen.pop(gone)
+    for gone in set(cmds) - {r['surface'] for r in regs.values()}:
+        cmds.pop(gone)
+
+    def table():  # the process table at most once per tick, however many managers look at it
+        if not rows:
+            rows.append(proctree.table())
+        return rows[0]
     for repo, m in regs.items():
         tab = m['surface']
+        mc = None if tab in busy else manager_command(tab, mem, at, table)
+        if mc and not mc[1]:  # 19 Dec: a release's suite in the manager's own tab got it nudged "nothing has run"
+            busy[tab] = [None, f'manager command {mc[0]}']
         row = seen[tab] = {'repo': repo, 'at': at, 'last': (seen.get(tab) or {}).get('last'), 'busy': busy.get(tab)}
+        if mc and mc[1]:  # the cap this supervisor applied, for `supervisor status` (another process, maybe another env)
+            row['cmd_cap'] = [mc[0], MGR_CMD_CAP]
         if tab in busy:
             n.pop(tab, None)
             continue
@@ -1378,12 +1450,13 @@ def nudge_idle_managers(q, mem, at, all_lanes):
         if at < due:
             continue
         where = f'in {repo} ' if repo else ''
-        text = (f"nothing has run {where}for {int((at - e['since']) // 60)} min. Start the next lane your plan "
+        own = (f"Your own tab's command {mc[0]} has been busy past the {cap_text(MGR_CMD_CAP)} cap, so it no longer "
+               f"counts as work: stop it if it is stuck or forgotten. " if mc and mc[1] else '')  # it sees it running
+        text = (f"nothing has run {where}for {int((at - e['since']) // 60)} min. {own}Start the next lane your plan "
                 f"allows now; close finished lane tabs whose hand-off is recorded. An open owner question does not "
                 f"block code: build the safe default behind an off switch and leave only the go-live to the owner, "
                 f"or start code work from the parked backlog. Only a push, deploy, secret or payment may wait. "
-                f"Reply \"nothing can start\" only if no plan or backlog item has code left, and then list what "
-                f"waits on the owner in one short list.")
+                + NOTHING_ASK)
         head = ap.head_sha(repo) if repo else None  # before the prompt: what follows the nudge is judged from here
         if wake_manager(tab, text, dict(q, handoff=manager_plan(repo, m, q))):
             e.update(last=at, step=e.get('step', 0) + 1, head=head)
@@ -1411,10 +1484,14 @@ def nudge_lines(mem=None, at=None):
             continue
         if r.get('busy'):
             sign = str(r['busy'][1])
-            now = f'busy: {sign}' if sign.startswith('land ') else f"busy: lane {r['busy'][0]} ({sign})"
+            now = (f'busy: {sign}' if sign.startswith('land ') or r['busy'][0] is None
+                   else f"busy: lane {r['busy'][0]} ({sign})")
             nxt = 'none while busy'
         else:
             now = f"nothing working for {max(int((at - r.get('since', at)) // 60), 0)} min"
+            if r.get('cmd_cap'):
+                cc = r['cmd_cap'] if isinstance(r['cmd_cap'], list) else [r['cmd_cap'], MGR_CMD_CAP]  # older: a name
+                now += f" (manager command {cc[0]} busy past the {cap_text(cc[1])} cap)"
             nxt = hm(r.get('due'))
             if r.get('rest') == 'fruitless':
                 nxt = (f'{nxt} (resting: {FRUITLESS_REST} nudges changed nothing; lifts on a lane, a code commit, '
@@ -1781,6 +1858,92 @@ def busy_command(s, st, m, at, table=None):
     cmd = proctree.short_name(row['cmd']) if row else None
     m['long_turn_cpu'] = {'at': at, 'since': st.get('cycle_started'), 'cpu': now, 'cmd': cmd}
     return cmd
+
+
+def cap_text(sec):
+    """A cap in seconds as the status line says it: whole hours as `3 h`, else minutes (`10 min`, `90 min`), and
+    seconds below a minute (`30 s`)."""
+    sec = int(round(float(sec)))
+    if sec < 60:
+        return f'{sec} s'
+    return f'{sec // 3600} h' if sec % 3600 == 0 else f'{round(sec / 60)} min'
+
+
+def manager_command(tab, mem, at, table=None):
+    """(short name, past MGR_CMD_CAP) of a command the manager tab's own tool shell runs that gained CPU since the
+    last read (a release's test suite → 'tests'), or None: nothing busy, the sign is off (MGR_CMD_CAP 0), the backend
+    is not cmux, or the process table / the tab's tty cannot be read (then the idle-manager nudge works as before;
+    the first-busy times are kept, only the CPU baseline goes, so a read failing now and then never restarts the cap).
+    The cap counts from the first read that saw a command busy under that tool shell (proctree.tool_shell), so a
+    forgotten dev server, a hung process or a command that keeps restarting its children stops holding the nudge
+    off; the busiest command under its cap wins over a busier one past it. The last read is kept in
+    mem['~mgrcmd'][tab] = {'at', 'cpu': {pid: seconds}, 'cmd', 'pid': its tool shell, 'first': {tool shell pid: at}};
+    reads closer than proctree.MIN_GAP reuse it, a read older than 10 min is no baseline. A command that waits for
+    or holds a test slot (slot_rows) counts busy without a CPU gain: a release's suite queued for a slot sleeps
+    between polls (R3 of release-in-slots: its 30-min wait brought the 19 Dec nudge back); the cap still applies."""
+    if not MGR_CMD_CAP:
+        return None
+    allm = mem.setdefault('~mgrcmd', {})
+    last = allm.get(tab) if isinstance(allm.get(tab), dict) else {}
+    if not (isinstance(last.get('at'), (int, float)) and 0 <= at - last['at'] < proctree.MIN_GAP):
+        b = bk(tab)
+        if getattr(b, 'name', None) != 'cmux':
+            allm.pop(tab, None)
+            return None  # no tty to look under: do not read the process table at all
+        rows = (table or proctree.table)()
+        from nightlane import recover as rc
+        surfaces = rc.tree(b) if rows else None
+        mine = next((x for x in surfaces or () if tab in (x.get('id'), x.get('ref'))), None)
+        roots = proctree.tty_roots(rows, mine['tty']) if mine and mine.get('tty') else []
+        if not roots:
+            if surfaces and not mine:  # the tab is gone from a readable tree: forget it
+                allm.pop(tab, None)
+            else:  # cannot tell this time: keep when each pid was first busy, so a read failing now and then
+                allm[tab] = {'first': last.get('first') or {}}  # never restarts the cap (R2); drop the baseline
+            return None
+        fresh = isinstance(last.get('at'), (int, float)) and 0 <= at - last['at'] <= 600
+        prev = last.get('cpu') if fresh else None
+        cmds = proctree.commands(rows, roots)
+        cpu = {str(r['pid']): r['cpu'] for r in cmds}
+        gain = lambda r: r['cpu'] - (prev or {}).get(str(r['pid']), 0.0)
+        gained = [r for r in cmds if prev is not None and gain(r) >= proctree.MIN_GAIN]  # as proctree.busy counts
+        slotted = slot_rows(cmds)  # a release waiting for (or holding) a test slot gains no CPU but is busy (R3)
+        gained += [r for r in cmds if str(r['pid']) in slotted and r not in gained]
+        alive = {str(r['pid']) for r in rows}
+        first = {p: t for p, t in (last.get('first') or {}).items() if p in alive}  # tool shells still alive
+        top = lambda r: str(proctree.tool_shell(rows, r['pid']))  # a respawned child keeps its command's cap (R6)
+        for r in gained:
+            first.setdefault(top(r), at)
+        # the busiest one under the cap: a forgotten dev server past it must not hide a suite started since (R1)
+        under = [r for r in gained if at - first[top(r)] < MGR_CMD_CAP]
+        row = max(under or gained, key=gain, default=None)
+        pid = top(row) if row else None
+        name = (slotted.get(str(row['pid'])) or proctree.short_name(row['cmd'])) if row else None
+        last = allm[tab] = {'at': at, 'cpu': cpu, 'cmd': name,
+                            'pid': pid, 'first': first}
+    if not last.get('cmd'):
+        return None
+    return last['cmd'], at - (last.get('first') or {}).get(last.get('pid'), at) >= MGR_CMD_CAP
+
+
+def slot_rows(cmds):
+    """{pid (str): name} of the command rows that wait for or hold a machine-wide test slot (a release's
+    `python3 -m nightlane.slots`, a hand-run `nightlane verify --suite`): 'release 3.7.0 (waiting for a test slot)'
+    or 'release 3.7.0'. An unreadable slot folder → {}."""
+    if not cmds:
+        return {}
+    from nightlane import slots
+    try:
+        held = slots.pids()
+    except (OSError, ValueError, TypeError):
+        return {}
+    out = {}
+    for r in cmds:
+        label, how = held.get(str(r['pid'])) or (None, None)
+        if how:
+            label = label or 'a test slot'
+            out[str(r['pid'])] = f'{label} (waiting for a test slot)' if how == 'waiting' else label
+    return out
 
 
 def long_turn(s, st, m, at):
@@ -2604,7 +2767,7 @@ def close_finished(s, st, m, q, at, newer=None):
         return False
     draft = backends.unsent(bk(s), s, a)
     if st.get('summary_at'):
-        said = VERDICT_RE.findall('\n'.join(a.splitlines()[-40:]))
+        said = VERDICT_RE.findall(reply_tail(a))
         if draft is True or (said and said[-1] == 'NOT safe'):
             nsafe = 'its summary says "NOT safe to /clear"'  # a landed lane's leftovers are history: no "needs you"
             _kept(s, st, m, 'draft in the prompt' if draft is True else nsafe if decide.landed(st) else f'needs you: {nsafe}')

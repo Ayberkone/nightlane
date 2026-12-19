@@ -141,6 +141,21 @@ def commands(rows, roots):
     return out
 
 
+def tool_shell(rows, pid):
+    """The pid of the shell an agent started that `pid` runs under (the Bash tool's `zsh -c …`): the top of the
+    command, which outlives the children it restarts. `pid` itself when no agent is above it."""
+    by_pid = {r['pid']: r for r in rows}
+    top = pid
+    for _ in range(len(by_pid)):  # bounded: a ppid loop in a bad table cannot spin
+        up = by_pid.get(by_pid[top]['ppid']) if top in by_pid else None
+        if up is None:
+            return pid
+        if _is_agent(up['cmd']):
+            return top
+        top = up['pid']
+    return pid
+
+
 def busy(rows, roots, prev):
     """(the busiest command row below `roots` that gained CPU since `prev` ({pid: cpu}), or None; {pid: cpu} now).
     Only commands() count (a tool shell's children, never an MCP server). A pid not in `prev` counts with all its
