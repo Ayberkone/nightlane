@@ -217,16 +217,22 @@ def _touches_tools(rows):
     return out
 
 
-def check_verify(where, unit, sha, timeout=VERIFY_TIMEOUT, repo=None, sub=None):
+def check_verify(where, unit, sha, timeout=VERIFY_TIMEOUT, repo=None, sub=None, red=None):
     """(ok, 'verify', detail): the unit's `verify:` command run in `where` (a checkout at `sha`). When it could not
     run at all (no such command, a missing module) and runs into the same wall on the commit before (`repo`
     given), that is the baseline's business, not this tick's: ok, `skipped (…)`. `sub`: `where` is a checkout of
-    that nested repo (verify.sub_cwd picks where the command runs)."""
+    that nested repo (verify.sub_cwd picks where the command runs). A `(fail today)` unit ticked with its own
+    commit passes when its tests run and fail there (their failing test ids are added to the list `red`), see
+    _fail_today_verify."""
     name = _key(unit)
     cmd = unit.get('verify')
     if not cmd:
         return True, 'verify', f'{name} has no verify command'
     res = verify.run_verify(cmd, verify.sub_cwd(cmd, where, sub), timeout)
+    if verify.fail_today(unit) and verify.own_commit(unit, (verify.commit_info(where, sha) or {}).get('subject')):
+        if red is not None and res.get('tests') == 'failed':
+            red.extend(res.get('failed_ids') or [])
+        return _fail_today_verify(name, res, sha, timeout)
     if res['ok']:
         return True, 'verify', f'{name}\'s verify command passes at {sha[:7]}'
     why = f'timed out after {timeout} s' if res['timeout'] else f'exit {res["rc"]}'
@@ -243,6 +249,27 @@ def check_verify(where, unit, sha, timeout=VERIFY_TIMEOUT, repo=None, sub=None):
                                                 f'the same at the base commit, so not this commit\'s doing)')
         last = cant
     return False, 'verify', f'{name}\'s verify command fails at {sha[:7]} ({why})' + (f': {last}' if last else '')
+
+
+def _fail_today_verify(name, res, sha, timeout):
+    """(ok, 'verify', detail) for a `(fail today)` unit at its own commit: its tests must run and fail there (the
+    red-first proof). Tests that could not run, or that already pass before any fix, prove nothing."""
+    at = sha[:7]
+    if res['timeout']:
+        return False, 'verify', (f'{name}\'s verify command fails at {at} (timed out after {timeout} s): a '
+                                 f'(fail today) unit needs tests that run and fail')
+    tests = res.get('tests')
+    if tests == 'failed':
+        return True, 'verify', (f'{name}\'s tests fail at {at} as the unit says (fail today); they must pass once '
+                                f'the fix is ticked')
+    if tests == 'passed':
+        return False, 'verify', (f'{name}\'s verify command passes at {at} before any fix: the tests do not catch '
+                                 f'the bug')
+    if tests == 'not run':
+        return False, 'verify', (f'{name}\'s tests could not run at {at} ({res.get("not_run")}): a (fail today) '
+                                 f'unit needs tests that run and fail')
+    return False, 'verify', (f'{name}\'s verify command fails at {at} (exit {res["rc"]}) without naming a failing '
+                             f'test: a (fail today) unit needs tests that run and fail')
 
 
 GATE_OUTPUT = ' (output: {})'
@@ -352,6 +379,13 @@ def _judge(rc, output, sha, base, timeout):
     before = [str(x) for x in base.get('failed') or []]
     now = _baseline.parse_failures(output)
     new = [x for x in now if not any(_baseline._same(x, y) for y in before)]
+    expected = [str(x) for x in base.get('fail_today') or []]
+    red = [x for x in new if any(_baseline._same(x, y) for y in expected)]
+    new = [x for x in new if x not in red]
+    if red and not new:
+        who = base.get('fail_today_unit') or 'the unit'
+        return (True, 'verify-all', (f'Verify-all at {sha[:7]} fails only in {who}\'s (fail today) tests: '
+                                     f'{_baseline._ids_text(red, 5)}')), []
     if new:
         word = 'failure' if len(new) == 1 else 'failures'
         return (False, 'verify-all', f'Verify-all has a new {word}: {_baseline._ids_text(new, 5)}'), new
@@ -470,6 +504,65 @@ def check_tests(repo, sha, rows=None):
         return True, 'tests', f'no test change, the commit says why: {_one_line(m.group(1), 120)}'
     return False, 'tests', (f'commit {sha[:7]} changes code ({_files_text(code)}) but adds or changes no test; add '
                             f'a test, or say why in the commit message with `no-test: <reason>`')
+
+
+RED_IDS_MAX = 20  # at most this many tests red in the last check are run again at a code-only fix
+_RAN_NONE = re.compile(r'(?m)^Ran 0 tests\b|\bno tests ran\b')
+_RUN_MARK = re.compile(r'(?m)^--- run \d+ of \d+ ---$')  # _gate_log's line before each run of a rerun
+
+
+def last_red(log_path):
+    """(sha, failing test ids) of the gate's last Verify-all check, as _gate_log keeps it; (None, []) without one.
+    After a rerun only the last run counts: its verdict stood, and a test red in the first run only was flaky."""
+    try:
+        with open(log_path, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+    except (OSError, TypeError, ValueError):
+        return None, []
+    m = re.match(r'command: [^\n]*\nsha: (\S+)\n', text)
+    return (m.group(1), _baseline.parse_failures(_RUN_MARK.split(text[m.end():])[-1])) if m else (None, [])
+
+
+def red_cmd(cmd, tids):
+    """Verify-all narrowed to the tests `tids` (failing ids as parse_failures reads them: a str or a list), or None
+    when testpick cannot narrow this Verify-all (or a pytest id is no node id)."""
+    tids = [tids] if isinstance(tids, str) else list(tids)
+    runner = testpick.parse_cmd(cmd)
+    if not tids or not isinstance(runner, dict):
+        return None
+    if runner['kind'] == 'unittest':  # `*<id>`: the loader matches the pattern against the whole test name
+        return cmd + ''.join(f" -k {shlex.quote('*' + t)}" for t in tids)
+    if not all('::' in t for t in tids):
+        return None
+    toks, at = list(runner['toks']), runner['path_at']
+    toks = (toks[:at[0]] + tids + [t for k, t in enumerate(toks) if k > at[0] and k not in at]) if at else toks + tids
+    return ' '.join(shlex.quote(t) for t in toks)
+
+
+def check_fixed_red(where, cmd, sha, log_path, timeout=VERIFY_TIMEOUT):
+    """(True, 'tests', `fixes <id>, red in the last check at <sha>`) for a commit that changes code but no test,
+    when a test that failed in the gate's last Verify-all check (at another commit) passes at `sha`; `where` is the
+    checkout's Verify-all folder. None when none does, or when that cannot be told (no gate log, no failing test
+    named there, a Verify-all testpick cannot narrow, a run that did not finish or ran no test, or failures other
+    than those tests)."""
+    at, ids = last_red(log_path)
+    one = red_cmd(cmd, ids[:RED_IDS_MAX]) if at and at != sha and ids else None
+    if not one:
+        return None
+    try:
+        rc, out = _baseline._run_cmd(one, where, timeout)
+    except OSError:
+        return None
+    if rc is None or _RAN_NONE.search(out or ''):
+        return None
+    now = _baseline.parse_failures(out) if rc else []
+    if rc and (not now or not all(any(_baseline._same(x, t) for t in ids) for x in now)):
+        return None  # it crashed, or something else fails: no proof any red test is fixed
+    fixed = [t for t in ids[:RED_IDS_MAX] if not any(_baseline._same(t, x) for x in now)]
+    if not fixed:
+        return None
+    more = f' and {len(fixed) - 1} more' if len(fixed) > 1 else ''
+    return True, 'tests', f'fixes {fixed[0]}{more}, red in the last check at {at[:7]}'
 
 
 def check_kept_tests(repo, sha, rows=None, parent=None, base=None, tip=None):
@@ -757,11 +850,13 @@ def check_practice(repo, where, sha, timeout=VERIFY_TIMEOUT, base=None):
 
 
 def check_tick(repo, goal, unit, since=None, base=None, cwd_rel='.', timeout=VERIFY_TIMEOUT, all_timeout=None,
-               log_path=None, since_ts=None):
+               log_path=None, since_ts=None, red=None, red_of=None, allow_red=True):
     """[(ok, rule, detail)] for one ticked unit: commit first; the best-practice, verify and Verify-all checks share
     one checkout at that commit and run only when the commit check passed. A commit of a repo nested in `repo`
     (backend/ inside ~/app) is checked in that repo, its checkout placed at <tmp>/root/<sub> with the
-    root's other nested repos beside it, so commands written from the root still find their folders."""
+    root's other nested repos beside it, so commands written from the root still find their folders. `red`: test ids
+    of `red_of`'s (fail today) tests still red at this commit while units are open, no new failure of Verify-all;
+    allow_red=False (a last tick whose fail-today tests stay red) gives no such allowance."""
     goal_rel = os.path.relpath(os.path.realpath(goal), os.path.realpath(repo))
     first = check_commit(repo, unit, goal_rel, since, since_ts)
     if not first[0]:
@@ -778,20 +873,33 @@ def check_tick(repo, goal, unit, since=None, base=None, cwd_rel='.', timeout=VER
         if sub:
             _beside(repo, co.path, sub)
         va = _baseline.verify_all(goal)
+        red = list(red or [])
+        n_red = len(red)
         if sub:
             where = verify.sub_cwd(va, co.path, sub)
         else:
             where = os.path.join(co.path, cwd_rel) if cwd_rel and not cwd_rel.startswith('..') else co.path
         if va and (unit.get('verify') or '').strip() == va.strip():
-            # `verify: run Verify-all`: one run, with Verify-all's (long) timeout, never the 300 s unit timeout
-            if isinstance(base, dict) and base.get('status') == 'done':
+            # `verify: run Verify-all`: one run, with Verify-all's (long) timeout, never the 300 s unit timeout. A
+            # (fail today) unit at its own commit still runs it here: its red tests must be read (and go to `red`)
+            if isinstance(base, dict) and base.get('status') == 'done' and not (
+                    verify.fail_today(unit) and verify.own_commit(unit, (verify.commit_info(co.path, sha) or {})
+                                                                  .get('subject'))):
                 vcheck = (True, 'verify', f'{_key(unit)}\'s verify is Verify-all: checked by the Verify-all check')
             else:
-                vcheck = check_verify(co.path, unit, sha, all_timeout or _baseline.timeout_secs(), at, sub)
+                vcheck = check_verify(co.path, unit, sha, all_timeout or _baseline.timeout_secs(), at, sub, red)
         else:
-            vcheck = check_verify(co.path, unit, sha, timeout, at, sub)
+            vcheck = check_verify(co.path, unit, sha, timeout, at, sub, red)
+        if red and allow_red and isinstance(base, dict):  # the unit's own red tests are no new failure of this tick
+            names = [n for n in (red_of or '').split(', ') if n]
+            if len(red) > n_red and _key(unit) not in names:  # check_verify added this unit's own red tests
+                names.append(_key(unit))
+            base = dict(base, fail_today=red, fail_today_unit=', '.join(names) or _key(unit))
         judge = check_judge(at, unit, sha, goal_rel, since, va, cwd_rel)
-        out = [first, judge] + check_practice(at, co.path, sha, timeout, since) + [vcheck]
+        practice = check_practice(at, co.path, sha, timeout, since)
+        if log_path and not practice[0][0]:  # U7: a code-only fix of a test red in the last check needs no test
+            practice[0] = check_fixed_red(where, va, sha, log_path, timeout) or practice[0]
+        out = [first, judge] + practice + [vcheck]
         out.append(gate_verify_all(goal, co.path, where, va, sha, base, all_timeout, log_path, since, sub, cwd_rel,
                                    goal_rel))
     return out
@@ -1144,18 +1252,91 @@ def check_cycle(goal, repo, before, since=None, baseline=None, cwd_rel='.', time
     if text is None or not repo:
         return []
     out = []
-    units = goalfile.parse_goal_text(text)['units']
+    g = goalfile.parse_goal_text(text)
+    units = g['units']
     goal_rel = os.path.relpath(os.path.realpath(goal), os.path.realpath(repo))
-    for u in units:
-        if not u['done'] or _key(u) in (before or ()):
-            continue
-        checks = check_tick(repo, goal, u, since, baseline, cwd_rel, timeout, all_timeout, log_path, since_ts)
+    fresh = [u for u in units if u['done'] and _key(u) not in (before or ())]
+    reds = red_units(repo, units, since, since_ts) if fresh else []
+    blocked = [_key(x) for x in units if not x['done'] and x.get('stuck')]
+    left = (f'no workable unit is left open ({", ".join(blocked)} {"is" if len(blocked) == 1 else "are"} blocked)'
+            if blocked else 'no unit is left open')
+    for u in fresh:
+        later, red, red_of = [], [], None
+        last = not g['actionable'] and u is fresh[-1]
+        ci, _ = resolve(repo, u, since, since_ts)
+        if ci and reds:
+            later, red, names = check_fail_today(u, ci, reds, timeout, last=last, left=left)
+            red_of = ', '.join(names) if red else None
+        checks = check_tick(repo, goal, u, since, baseline, cwd_rel, timeout, all_timeout, log_path, since_ts,
+                            red, red_of, allow_red=not last or all(c[0] for c in later))
+        if checks[0][0]:  # a tick whose commit check failed runs nothing else
+            checks += later
         row = {'unit': _key(u), 'ok': all(c[0] for c in checks), 'checks': checks, 'drift': []}
         if row['ok']:  # drift of a passed tick only (a rejected one is unticked); a flag, never part of 'ok'
             ci, _ = resolve(repo, u, since, since_ts)
             row['drift'] = drift(repo, u, ci['sha'], goal_rel, units, since, since_ts) if ci else []
         out.append(row)
     return out
+
+
+# --- A "(fail today)" unit's tests must pass once the fix is ticked ---
+
+def red_units(repo, units, since=None, since_ts=None):
+    """[(unit, commit)] for the ticked `(fail today)` units with a `verify:` ticked with their own commit (red there
+    by design: check_verify)."""
+    out = []
+    for u in units:
+        if u['done'] and u.get('verify') and verify.fail_today(u):
+            ci, _ = resolve(repo, u, since, since_ts)
+            if ci and verify.own_commit(u, ci.get('subject')):
+                out.append((u, ci))
+    return out
+
+
+def check_fail_today(unit, ci, reds, timeout=VERIFY_TIMEOUT, last=False, left='no unit is left open'):
+    """([(ok, 'fail-today', detail)], red test ids, names of the units they belong to) for the tick of `unit` at
+    commit `ci`: each fail-today unit in `reds` ticked with an earlier commit runs its `verify:` at this one. Green
+    passes. Still red passes while units are open (its failing ids and name return, for Verify-all) and fails on the
+    `last` tick, when no unit is left open. On the last tick, a fail-today unit ticked at its own commit, or one
+    whose red commit this tick's commit does not come strictly after (an `already done` sha), is run at its repo's
+    HEAD instead; when its red commit is HEAD, no later commit can show it green and the last tick fails. `left`
+    says why the tick is the last in the rejection ('no unit is left open', or which open units are blocked)."""
+    rows, red, names = [], [], []
+    for f, fci in reds:
+        if fci['repo'] != ci['repo']:
+            continue
+        own = _key(f) == _key(unit)
+        if own and not last:
+            continue
+        target = ci['sha']
+        if last and (own or target == fci['sha'] or not verify._is_ancestor(ci['repo'], fci['sha'], target)):
+            target = verify._git(ci['repo'], 'rev-parse', '--verify', '-q', 'HEAD')
+        name, at = _key(f), (target or '')[:7]
+        if target and target == fci['sha']:
+            if last:
+                rows.append((False, 'fail-today', (f'{name} is ticked last at its own commit {at}, and {left}: '
+                                                   f'its tests fail there by design and must pass at a later '
+                                                   f'commit, once the fix is ticked') if own else
+                             (f'{name}\'s tests fail at its own commit {at}, the repo\'s HEAD, and {left}: they '
+                              f'must pass at a later commit, once the fix is ticked')))
+            continue
+        if not target or not verify._is_ancestor(ci['repo'], fci['sha'], target):
+            continue
+        res = verify.run_verify_at(f['verify'], ci['repo'], target, timeout, ci['sub'])
+        if res['ok']:
+            rows.append((True, 'fail-today', f'{name}\'s tests pass at {at}'))
+            continue
+        # red by its tests, or a run that proved nothing (timeout, would not load, checkout failed): say which
+        state = (f'{name}\'s tests still fail at {at}' if res.get('tests') == 'failed' else
+                 f'{name}\'s tests could not run at {at} ({verify.why_not_run(res)})')
+        if last:
+            rows.append((False, 'fail-today', f'{state}, and {left}: they must pass once the fix is ticked'))
+        else:
+            rows.append((True, 'fail-today', f'{state} (fail today); they must pass before the last unit is ticked'))
+            if res.get('failed_ids'):
+                red += res['failed_ids']
+                names.append(name)
+    return rows, red, names
 
 
 # --- A locked judge (the tick may not edit what judges it) ---
@@ -1488,7 +1669,21 @@ def _check_word(ok, rule, detail):
     if ok and rule == 'verify-all' and str(detail).startswith(SKIP_NO_BASELINE + ' ('):
         why = str(detail)[len(SKIP_NO_BASELINE) + 2:].split(':', 1)[0].rstrip(')')
         return f"verify-all skipped ({why[4:] if why.startswith('the ') else why})"
+    if ok and FAIL_TODAY_WORDS.get(rule):  # a (fail today) pass is red by design: say so, never a bare `ok`
+        for mark, word in FAIL_TODAY_WORDS[rule]:
+            if mark in str(detail):
+                return word
     return f"{rule} {'ok' if ok else 'failed'}"
+
+
+# The check word of a passed check whose detail says a (fail today) unit's tests are red (or green again)
+FAIL_TODAY_WORDS = {
+    'verify': [('as the unit says (fail today)', 'verify red (fail today)')],
+    'verify-all': [("'s (fail today) tests: ", 'verify-all ok (only fail-today tests red)')],
+    'fail-today': [('tests still fail at', 'fail-today still red'),
+                   ('tests could not run at', 'fail-today could not run yet'),
+                   ('tests pass at', 'fail-today green')],
+}
 
 
 def event_text(result, action=None):

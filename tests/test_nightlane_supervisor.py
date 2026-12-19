@@ -203,7 +203,7 @@ class Supervisor(unittest.TestCase):
         self.start(self.mkgoal('NIGHTLANE-full.md', '- [x] a\n')); self.finish(); self.sup('manager', 'MGR')
         self.sup('tick'); self.sup('tick')
         self.assertEqual(self.calls().count('NIGHTLANE-full.md finished'), 1)
-        self.assertNotIn('/clear', self.calls())
+        self.assertNotIn('send --surface MGR /clear', self.calls())  # the prompt itself asks for a `Safe to /clear` line
 
     def test_lane_stopped_by_command_never_wakes_the_manager(self):
         # 27 Nov 23:5x: manager stopped a dead lane tab by hand, v2 then woke the manager about its own stop

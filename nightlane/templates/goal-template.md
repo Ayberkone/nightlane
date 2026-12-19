@@ -47,6 +47,7 @@ with --multi; they drop it otherwise) -->
   traffic, a deploy window), not on the owner. A unit that comes after it gets `BLOCKED(dep:U<m>)`. When only waiting
   units are left, `NIGHTLANE: DONE` ends the lane as `parked: waiting on …`; never say DONE with a workable unit open.
 - Tick with the commit: `- [x] U<n> Title. done: <sha>`. Always write `done: <sha>`, also for a unit that changes no code (cite that cycle's commit). A tick without it is flagged *unverified*.
+- A unit titled `(fail today)` (its regression tests) is ticked with its own commit while its tests fail there (failing, not unable to run); they must pass once the fix is ticked.
 
 ## Units
 

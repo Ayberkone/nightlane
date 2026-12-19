@@ -121,7 +121,7 @@ class HandoffBlock(unittest.TestCase):
         self.assertEqual(r['outcome'], 'r_needs_review')
         self.assertTrue(report.needs_you(r))
         text = report.render([r], lang='en', width=200)
-        self.assertIn('needs you: 2 review must-fix left open (app/core.py:12 — final_marker lets DONE through)', text)
+        self.assertIn('needs you: review findings left open: 2 (app/core.py:12 — final_marker lets DONE through)', text)
         self.assertIn('⚠ Open review findings (2):', text)
         self.assertIn('app/core.py:12 — final_marker lets DONE through', text)
         self.assertNotIn('Land it', text)

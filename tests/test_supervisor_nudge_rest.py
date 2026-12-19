@@ -283,10 +283,6 @@ class StatusSaysWhyItRests(Base):
         self.assertNotIn('resting', self.lines()[0])
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class OneGitCallPerCheck(Base):
     """U5 review: U2 allows one git call per check. The tick that judges the second fruitless nudge asked
     `git log <head>..HEAD` twice: once to judge the nudge, once more to look for a lift."""
@@ -303,3 +299,7 @@ class OneGitCallPerCheck(Base):
         self.assertEqual(self.mem['~nudge']['MGR'].get('rest'), 'fruitless')
         per_tick = {t: calls.count(t) for t in calls}
         self.assertLessEqual(max(per_tick.values()), 1, per_tick)
+
+
+if __name__ == '__main__':
+    unittest.main()

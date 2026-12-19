@@ -77,15 +77,17 @@ class GoalEdits(unittest.TestCase):
 
     def test_must_fix_becomes_r_units_after_the_last_unit(self):
         found, _ = review.parse(f'{MUST}\nFINDING: must-fix | - | docs missing | users cannot start\n{NIT}')
-        self.assertEqual(review.add_units(self.goal, found, 1, TODAY), ['R1', 'R2'])
+        self.assertEqual(review.add_units(self.goal, found, 1, TODAY), ['R1', 'R2', 'R3'])  # the nit is a unit too
         text = read(self.goal)
         self.assertIn('  - verify: `true`\n- [ ] R1 Review finding: x is never checked (app.py:1)\n'
                       '  - AC: fixed, with a test that shows it — a wrong x ships unnoticed (review round 1, '
                       '2026-11-30)\n- [ ] R2 Review finding: docs missing (-)\n', text)
-        self.assertTrue(text.index('R2') < text.index('<!-- PROGRESS'))
+        self.assertIn('- [ ] R3 Review nit: name x is vague (app.py:1)\n'
+                      '  - AC: fixed, with a test that shows it — readers guess (review round 1, 2026-11-30)\n', text)
+        self.assertTrue(text.index('R3') < text.index('<!-- PROGRESS'))
         g = goalfile.parse_goal(self.goal)
-        self.assertEqual([u['id'] for u in g['units'] if u['id']], ['U1', 'U2', 'R1', 'R2'])
-        self.assertEqual(review.add_units(self.goal, review.parse(MUST)[0], 2, TODAY), ['R3'])  # numbering goes on
+        self.assertEqual([u['id'] for u in g['units'] if u['id']], ['U1', 'U2', 'R1', 'R2', 'R3'])
+        self.assertEqual(review.add_units(self.goal, review.parse(MUST)[0], 2, TODAY), ['R4'])  # numbering goes on
 
     def test_due_waits_for_every_unit_but_the_review_one(self):
         st = {'goal': self.goal, 'repo': '/r'}
@@ -223,7 +225,7 @@ class Lane(unittest.TestCase):
         return [e['detail'] for e in self.events if e['kind'] == 'review']
 
     def test_clean_review_ends_the_lane_done_and_counts_for_the_review_unit(self):
-        st = self.run_lane([f'REVIEW: CLEAN\n{NIT}'])
+        st = self.run_lane(['Read it all.\nREVIEW: CLEAN'])
         self.assertEqual(st['finished_reason'], 'model reported DONE', self.text)
         self.assertEqual(self.kinds(), ['work', 'work', 'review', 'work'])  # the last one is the summary
         self.assertIn('git diff ', self.calls[2]['prompt'])
@@ -231,9 +233,9 @@ class Lane(unittest.TestCase):
         self.assertRegex(read(self.goal), r'(?m)^- \[x\] U3 Review: .* done: [0-9a-f]{7}\n'
                                           r'  - reviewed by nightlane: round 1, clean — \d{4}-\d{2}-\d{2}$')
         self.assertTrue(st['review']['done'])
-        self.assertEqual([n['what'] for n in st['review']['nits']], ['name x is vague'])
-        self.assertEqual(self.review_events()[-1], 'round 1: clean, 1 nit recorded; U3 done')
-        self.assertIn('review round 1: clean, 1 nit recorded', self.text)
+        self.assertEqual(st['review']['nits'], [])
+        self.assertEqual(self.review_events()[-1], 'round 1: clean; U3 done')
+        self.assertIn('review round 1: clean', self.text)
         self.assertNotIn('U3', [e['detail'][:2] for e in self.events if e['kind'] == 'rules'])  # not a lane tick
 
     def test_one_must_fix_adds_r1_which_is_worked_then_a_clean_second_review(self):
@@ -249,6 +251,21 @@ class Lane(unittest.TestCase):
         self.assertIn('R1 passed', [e['detail'].split(' — ')[0] for e in self.events if e['kind'] == 'rules'])
         self.assertEqual(st['review']['rounds'][0]['units'], ['R1'])
         self.assertEqual(st['review']['open'], [])
+
+    def test_a_nit_with_review_clean_adds_r1_which_is_worked_before_the_lane_ends(self):
+        # 17 Dec: five nits and `REVIEW: CLEAN` ended a lane DONE with all five open; two were real bugs
+        st = self.run_lane([f'{NIT}\nREVIEW: CLEAN', 'REVIEW: CLEAN'])
+        self.assertEqual(st['finished_reason'], 'model reported DONE', self.text)
+        self.assertEqual(self.kinds(), ['work', 'work', 'review', 'work', 'review', 'work'])
+        self.assertIn('- [ ] R1 Review nit: name x is vague (app.py:1)', self.calls[3]['goal'])
+        self.assertIn('- [ ] U3 Review:', self.calls[3]['goal'])  # not ticked by a round that found something
+        goal = read(self.goal)
+        self.assertRegex(goal, r'(?m)^- \[x\] R1 Review nit: name x is vague \(app.py:1\) done: [0-9a-f]{7}$')
+        self.assertEqual([d.split(' — ')[0] for d in self.review_events()][1::2],
+                         ['round 1: 1 nit → R1 added', 'round 2: clean; U3 done'])
+        self.assertIn('review round 1: 1 nit → R1 added to the goal', self.text)
+        self.assertEqual(st['review']['rounds'][0]['units'], ['R1'])
+        self.assertNotRegex(goal, r'(?m)^- \[ \]')
 
     def test_two_rounds_with_must_fix_end_the_lane_with_the_findings_recorded(self):
         # 11 Dec: a last-round must-fix ended the lane DONE with a known bug in it (s38, done-needs-full-run). Now it

@@ -188,6 +188,46 @@ class Waiting(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.d, 'never')))
 
 
+class LandInASlot(unittest.TestCase):
+    """land-keeps-going U2: a held slot file says whose run holds it, as a waiter ticket does, so `lane_land` can tell
+    a lane's land checking from one queued, and a dead land from both."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix='nl-slots-')
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.st = {'branch': 'nightlane/a', 'status': 'landed'}
+
+    def held(self, **kv):
+        s = slots.Slot('land nightlane/a: tests', say=lambda m: None, n=1, where=self.d, cwd=self.d, **kv).__enter__()
+        self.addCleanup(s.__exit__, None, None, None)
+        return s
+
+    def test_the_held_slot_file_names_lane_branch_kind_and_folder(self):
+        self.held(lane='lane-a', branch='nightlane/a', kind='land')
+        rec = slots._read(os.path.join(self.d, 'slot-0.lock'))
+        self.assertEqual((rec['pid'], rec['lane'], rec['branch'], rec['kind'], rec['cwd']),
+                         (os.getpid(), 'lane-a', 'nightlane/a', 'land', os.path.abspath(self.d)))
+        self.assertEqual(rec['label'], 'land nightlane/a: tests')
+
+    def test_a_land_holding_the_slot_is_checking_and_one_queued_is_waiting(self):
+        self.assertIsNone(slots.lane_land('lane-a', self.st, d=self.d))
+        self.held(branch='nightlane/a', kind='land')
+        self.assertEqual(slots.lane_land('lane-a', self.st, d=self.d), ('checking', 'nightlane/a'))
+        ws = [('wait-1.json', {'pid': os.getpid(), 'lane': 'lane-a', 'branch': 'nightlane/a', 'kind': 'land'})]
+        self.assertEqual(slots.lane_land('lane-a', self.st, d=tempfile.mkdtemp(dir=self.d), ws=ws),
+                         ('waiting for a test slot', 'nightlane/a'))
+
+    def test_another_lanes_land_or_a_dead_one_is_no_land_of_this_lane(self):
+        self.held(lane='lane-b', branch='nightlane/b', kind='land')
+        self.assertIsNone(slots.lane_land('lane-a', self.st, d=self.d))
+        _fsutil._wj(os.path.join(self.d, 'slot-1.lock'), {'pid': dead_pid(), 'branch': 'nightlane/a', 'lane': ''})
+        self.assertIsNone(slots.lane_land('lane-a', self.st, d=self.d))
+
+    def test_a_plain_suite_in_the_slot_is_no_land(self):
+        self.held(lane='lane-a')
+        self.assertIsNone(slots.lane_land('lane-a', dict(self.st, status='running'), d=self.d))
+
+
 class Recorder:
     """Stands in for slots.Slot: notes each slot taken."""
     taken = []

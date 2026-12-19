@@ -149,6 +149,26 @@ def owns(s, st, rec):
     return cwd == root or cwd.startswith(root.rstrip(os.sep) + os.sep)
 
 
+def lane_land(s, st, d=None, ws=None):
+    """`nightlane land`'s check of lane `s` (state `st`) running now: ('checking', branch) while a live process holds a
+    test slot for it, ('waiting for a test slot', branch) while its ticket queues, else None. A land names the landed
+    branch (owns); a slot file or ticket left by a dead pid is no land. 18 Dec: a manager was nudged "nothing has run
+    for 376 min" while two lands of its lanes were checking."""
+    d = d or slot_dir()
+    try:
+        names = sorted(n for n in os.listdir(d) if n.startswith('slot-') and n.endswith('.lock'))
+    except OSError:
+        return None
+    for n in names:
+        rec = _read(os.path.join(d, n))
+        if isinstance(rec, dict) and rec.get('branch') and _alive(rec.get('pid')) and owns(s, st, rec):
+            return 'checking', str(rec['branch'])
+    for _, rec in (waiters(d) if ws is None else ws):
+        if rec.get('branch') and owns(s, st, rec):
+            return 'waiting for a test slot', str(rec['branch'])
+    return None
+
+
 def lane_wait(s, st, at=None, ws=None, d=None, reply=False):
     """{ahead, running, n, since, min, label, kind, pid} for lane `s`'s run that waits for a test slot now, or None: its
     oldest run that is part of the agent's reply, else (unless reply=True, the watchers' case) its oldest DETACHED
@@ -193,6 +213,20 @@ class Slot:
         self.fh = None
         self.waited = 0.0
 
+    def _rec(self):
+        """What a waiter ticket and a held slot file say: pid, label, since, lane, cwd, and branch / kind when set."""
+        try:
+            here = os.path.abspath(self.cwd or os.getcwd())
+        except OSError:  # the folder is gone: the run still queues, it just shows on no lane by folder
+            here = ''
+        rec = {'pid': os.getpid(), 'label': self.label, 'since': int(time.time()), 'lane': self.lane or '',
+               'cwd': here}
+        if self.branch:
+            rec['branch'] = self.branch
+        if self.kind:
+            rec['kind'] = self.kind
+        return rec
+
     def _take(self):
         for i in range(self.n):
             path = os.path.join(self.dir, f'slot-{i}.lock')
@@ -207,7 +241,7 @@ class Slot:
                 continue
             fh.seek(0)
             fh.truncate()
-            json.dump({'pid': os.getpid(), 'label': self.label, 'since': int(time.time())}, fh)
+            json.dump(self._rec(), fh)  # whose run holds it: a land's slot keeps its lane's repo busy (lane_land)
             fh.flush()
             return fh
         return None
@@ -222,16 +256,7 @@ class Slot:
             return self
         ticket = os.path.join(self.dir, f'wait-{time.time_ns():020d}-{os.getpid()}.json')
         tmp = ticket[:-5] + '.tmp'
-        try:
-            here = os.path.abspath(self.cwd or os.getcwd())
-        except OSError:  # the folder is gone: the run still queues, it just shows on no lane by folder
-            here = ''
-        rec = {'pid': os.getpid(), 'label': self.label, 'since': int(time.time()), 'lane': self.lane or '',
-               'cwd': here}
-        if self.branch:
-            rec['branch'] = self.branch
-        if self.kind:
-            rec['kind'] = self.kind
+        rec = self._rec()
         try:
             with open(tmp, 'w') as f:
                 json.dump(rec, f)

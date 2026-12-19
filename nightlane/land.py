@@ -285,6 +285,34 @@ def overlap(home, old, new):
     return sorted(dirty & set(out.splitlines()))
 
 
+def merge_moved(repo, base, old, moved, new):
+    """The base moved old → moved while the merge `new` was checked: (sha, line) for the checked merge rebuilt on
+    `moved` (same message, parents moved and the lane tip) when no commit of the move touches a file the merge
+    changes and the two merge cleanly, else (None, why). The rebuilt tree is moved's plus the checked changes, so
+    the check still covers every file the lane touched."""
+    if not moved or not _git(repo, 'merge-base', '--is-ancestor', old, moved)[0]:
+        return None, f'{base} was rewound or replaced'
+    ok1, theirs = _git(repo, 'diff', '--name-only', '--no-renames', old, moved)
+    ok2, ours = _git(repo, 'diff', '--name-only', '--no-renames', old, new)
+    if not (ok1 and ok2):
+        return None, 'git could not list the changed files'
+    theirs, shared = theirs.splitlines(), sorted(set(theirs.splitlines()) & set(ours.splitlines()))
+    if shared:
+        return None, f'it touches {", ".join(shared[:5])}{" …" if len(shared) > 5 else ""}, which this merge changes'
+    ok, tree = _git(repo, 'merge-tree', '--write-tree', moved, new)
+    tip, msg = _sha(repo, f'{new}^2'), _git(repo, 'log', '-1', '--format=%B', new)[1]
+    if not ok or not tree or not tip:
+        return None, 'it does not merge cleanly with this merge'
+    ok, sha = _git(repo, 'commit-tree', tree.splitlines()[0], '-p', moved, '-p', tip, '-m', msg)
+    if not ok or not _sha(repo, sha):
+        return None, f'git could not rebuild the merge: {sha.splitlines()[-1] if sha else "?"}'
+    _, n = _git(repo, 'rev-list', '--count', f'{old}..{moved}')
+    n = int(n) if n.strip().isdigit() else 0
+    names = ', '.join(theirs[:4]) + (f' and {len(theirs) - 4} more' if len(theirs) > 4 else '')
+    return sha, (f'{base} moved by {n} commit{"s" if n != 1 else ""} touching only {names}; merged '
+                 f'{"them" if n != 1 else "it"} in without a new check')
+
+
 def _remove_temp(repo, wt, tmp_branch, tmp_dir):
     _git(repo, 'worktree', 'remove', '--force', wt)
     shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -653,13 +681,19 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
     else:
         say(f'no Verify-all: line in the goal file, so nothing was checked; only merged')
 
-    if home:
-        moved = _sha(repo, f'refs/heads/{base}')
-        if moved != old:
-            say(f'✗ {base} moved during the check ({old[:7]} → {(moved or "?")[:7]}); {base} did not move to the '
-                f'merge. Run the land again: nightlane land {arg}')
+    moved = _sha(repo, f'refs/heads/{base}')
+    if moved != old:
+        # 18 Dec: a manager's plan note committed on the base mid-check failed a 20 min land; a move that shares
+        # no file with the merge is merged in, anything else still asks for a new land (and a new check)
+        rebuilt, why = merge_moved(repo, base, old, moved, new)
+        if not rebuilt:
+            say(f'✗ {base} moved during the check ({old[:7]} → {(moved or "?")[:7]}; {why}); {base} did not move '
+                f'to the merge. Run the land again: nightlane land {arg}')
             say(f'  the merge is kept in {wt} (branch {tmp_branch})')
             return 1
+        say(why)
+        old, new = moved, rebuilt
+    if home:
         clash = overlap(home, old, new)
         if clash:
             say(f'✗ {base} is checked out in {home} and has uncommitted changes in files this merge changes '

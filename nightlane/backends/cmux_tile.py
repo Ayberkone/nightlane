@@ -283,6 +283,20 @@ def _finished(ids):
     return False
 
 
+def _checking(ids):
+    """True while nightlane itself checks this lane (core.checking_short of its state file)."""
+    from nightlane import core
+    for i in ids:
+        try:
+            with open(os.path.join(core.STATE_DIR, f'{i}.json')) as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(st, dict) and st.get('status'):
+            return core.sidebar_state(st) == 'checking'
+    return False
+
+
 def note_units(target, units):
     """Keep this tiled lane's (done, total) — None drops it — and return the bar of its workspace:
     (fraction, label) summed over the workspace's running tiled lanes, or None when none has units."""
@@ -367,8 +381,12 @@ def _titles(tree):
     return out
 
 
+CHECKING_MARK = ' · checking'
+
+
 def keep_titles(b, tree=None):
     """Rename every running tiled lane tab whose title does not start with its `name · d/t` → [renamed surface].
+    While nightlane itself checks the lane the title is `name · d/t · checking`, and goes back afterwards.
     One tree read; tabs nightlane did not open (not in cmux_split.json as a tiled lane) are never renamed."""
     lanes = cmux_split.load()['lanes']
     recs, seen = [], set()
@@ -389,6 +407,11 @@ def keep_titles(b, tree=None):
         if not want or not hit or _finished(r.get('ids') or ()):
             continue
         ws, surf, title = hit
+        mark = want + CHECKING_MARK
+        if _checking(r.get('ids') or ()):
+            want = mark  # `name · d/t · checking`: the tab sits at an empty prompt while nightlane checks it
+        elif title == mark or title.startswith(mark + ' '):
+            title = ''  # the checks are over: the mark goes
         if title == want or title.startswith(want + ' '):
             continue
         if b.run('rename-tab', '--workspace', ws, '--surface', surf, '--', want).returncode == 0:

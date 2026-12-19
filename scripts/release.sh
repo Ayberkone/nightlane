@@ -11,7 +11,8 @@
 #          2. X.Y.Z in nightlane/__init__.py and the three manifests; `## Unreleased` → `## vX.Y.Z — <today>`.
 #          3. Private words ($NIGHTLANE_PRIVATE_WORDS, default ~/.nightlane/private-words.txt, one per line) must not
 #             appear in anything the release adds.
-#          4. scripts/release_check.sh (build, twine, clean venv, demo, init/verify, doctor, dry-run) and the full suite.
+#          4. The tests that read the CHANGELOG, on the cut (seconds); scripts/release_check.sh (build, twine, clean venv,
+#             demo, init/verify, doctor, dry-run) and the full suite.
 #          5. The follow-up commit: X.Y.(Z+1).dev0 and an empty `## Unreleased`.
 #          Worktrees: ../nightlane-release-X.Y.Z (branch release/vX.Y.Z), ../nightlane-bump-X.Y.Z (chore/…dev0).
 # publish  6. Build, twine check, twine upload — and only once PyPI took it: tag vX.Y.Z, push main + tag, move the
@@ -95,6 +96,12 @@ PYEOF
     fi
     git commit -q -m "release: v$ver"
   )
+
+  # seconds, not the 15-min suite: a test that wants `## Unreleased` on top fails here on the cut (3.5.0, 3.7.0)
+  say "tests that read the CHANGELOG, on the cut"
+  ( cd "$RC/tests" && python3 -m unittest $(grep -l 'CHANGELOG.md' test_*.py | sed 's/\.py$//') >"$RC.cl.log" 2>&1 ) \
+    || { grep -A12 '^FAIL:\|^ERROR:' "$RC.cl.log" | head -40; die "a CHANGELOG test fails on the cut: $RC.cl.log"; }
+  rm -f "$RC.cl.log"
 
   say "release_check.sh"
   ( cd "$RC" && bash scripts/release_check.sh --python "$PY" ) || die "release_check failed"

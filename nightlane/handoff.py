@@ -109,7 +109,7 @@ def block(s, st):
     if r.get('manager_questions'):  # another lane's files or work: the manager answers these
         lines.append('- Questions for the manager:')
         lines += [f'  - {q}' for q in r['manager_questions']]
-    if r.get('open_findings'):  # the review ended after its last round with must-fix left: a known problem
+    if r.get('open_findings'):  # a review finding (must-fix or nit) whose unit is still open: a known problem
         lines.append('- Open review findings:')
         lines += [f'  - {x}' for x in r['open_findings']]
     lines.append(f"- Next: {r.get('next_text') or '-'}")
@@ -141,7 +141,8 @@ PLAN_GLOB = ':(glob).claude/plans/active/NIGHTLANE-*.md'
 def plans_in_branch(r):
     """True when the lane's commits change its goal/progress files (nightlane's own repo commits them)."""
     from nightlane import core
-    repo, start, branch = r.get('worktree') or r.get('repo'), r.get('start_sha'), r.get('branch')
+    repo, branch = r.get('worktree') or r.get('repo'), r.get('branch')
+    start = r.get('own_from') or r.get('start_sha')  # own_from: a plan file a merge of the base brought is not its
     if not (repo and start and branch and os.path.isdir(str(repo))):
         return False
     return bool(core.git_out(['diff', '--name-only', f'{start}..{branch}', '--', PLAN_GLOB], repo))

@@ -97,7 +97,7 @@ class Walk(unittest.TestCase):
         self.assertEqual(st['finished_reason'], 'model reported DONE', self.text)
         self.assertEqual(self.open, [])
         self.assertIn('reviewed by nightlane: round 1, clean', read(self.goal))
-        self.assertEqual(self.review_line(), 'round 1: clean, 1 nit recorded; U6 done')
+        self.assertEqual(self.review_line(), 'round 1: clean; U6 done')
         self.assertTrue(st['review']['done'])
 
     def test_must_fix_adds_r1_the_lane_fixes_it_and_round_2_is_clean(self):
@@ -107,7 +107,7 @@ class Walk(unittest.TestCase):
         self.assertRegex(read(self.goal), r'(?m)^- \[x\] R1 Review finding: greet\(\) has no usage example '
                                           r'\(README.md:1\) done: [0-9a-f]{7}$')
         self.assertTrue(self.reviews[0].startswith('round 1: 1 must-fix → R1 added'), self.reviews)
-        self.assertEqual(self.review_line(), 'round 2: clean, 1 nit recorded; U6 done')
+        self.assertEqual(self.review_line(), 'round 2: clean; U6 done')
         self.assertEqual(st['review']['open'], [])
 
 

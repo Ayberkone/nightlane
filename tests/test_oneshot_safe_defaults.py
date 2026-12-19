@@ -221,7 +221,8 @@ class EndToEnd(Base):
         import signal, time
         st, lane = None, None
         for _ in range(300):  # the detached runner writes its lane file right after it starts (bounded wait)
-            lanes = [f[:-5] for f in os.listdir(self.state) if f.startswith(headless.PREFIX) and f.endswith('.json')]
+            lanes = [f[:-5] for f in os.listdir(self.state) if f.startswith(headless.PREFIX) and f.endswith('.json')
+                     and '.' not in f[:-5]]  # the lane's state, not its .checks.json / .baseline.json
             st = core.load(lanes[0]) if lanes else None
             if st and st.get('runner_pid'):
                 lane = lanes[0]

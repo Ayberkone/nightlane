@@ -8,10 +8,11 @@ and answers in a fixed format, one line per finding:
 
     FINDING: must-fix | path/to/file.py:12 | what is wrong | why it matters
     FINDING: nit | path/to/file.py:40 | what | why
-    REVIEW: CLEAN                                   (no must-fix finding)
+    REVIEW: CLEAN                                   (no finding at all)
 
-Must-fix findings become new units `R<n>` (the finding is their AC) the lane works like any other; nits are kept for
-the report. At most MAX_ROUNDS rounds: must-fix findings in the last round become R units too, with no further round.
+Every finding becomes a new unit `R<n>` (the finding is its AC) the lane works like any other, nits too
+(`Review nit: …`; a must-fix is `Review finding: …`): a lane never ends with a known problem left, so a round with
+only nits is not clean. At most MAX_ROUNDS rounds: findings of the last round become R units too, with no further round.
 An answer with neither a FINDING line nor `REVIEW: CLEAN` gets the prompt once more with a one-line format
 reminder (a round of its own); still off-format after MAX_ROUNDS, the plan's own "Review: …" unit stays open and the
 lane works it as a normal unit (`review.fallback`) — it never finishes DONE with that unit open. A "Review: …"
@@ -192,8 +193,9 @@ def prompt(st):
         f"Answer with one line per finding, exactly:\n"
         f"FINDING: must-fix | <file>:<line> | <what is wrong> | <why it matters>\n"
         f"FINDING: nit | <file>:<line> | <what> | <why>\n"
-        f"must-fix = the lane is not done until it is fixed; nit = worth noting, not blocking. When there is no "
-        f"must-fix finding, add the line `REVIEW: CLEAN`. End with `NIGHTLANE: DONE`.\n\n"
+        f"must-fix = a unit's AC is not met, or a bug; nit = small. Both are fixed: every finding is fixed before the "
+        f"lane ends (each one becomes a unit of work), so write a finding only for what should change. When there is "
+        f"no finding at all, add the line `REVIEW: CLEAN`. End with `NIGHTLANE: DONE`.\n\n"
         f"## Goal ({st.get('goal')})\n\n{goal.strip()}\n\n"
         f"## Tick checks by nightlane\n\n" + '\n'.join(rules) + "\n\n"
         + (f"## Docs that may be out of step (nightlane's hint: code changed, a doc that names it did not)\n\n"
@@ -232,9 +234,10 @@ def _body_end(lines, start):
 
 
 def add_units(goal, findings, n_round, today):
-    """Write each must-fix finding as a new unit `- [ ] R<n> …` after the goal's last unit. Returns the new ids."""
+    """Write each finding as a new unit `- [ ] R<n> …` after the goal's last unit, in the order given: `Review
+    finding: …` for a must-fix, `Review nit: …` for a nit. Returns the new ids, one per finding."""
     text = goalfile.read_text(goal)
-    must = [f for f in findings if f['kind'] == 'must-fix']
+    must = list(findings)
     if text is None or not must:
         return []
     lines = text.split('\n')
@@ -250,7 +253,8 @@ def add_units(goal, findings, n_round, today):
         ids.append(rid)
         where = f" ({f['where']})" if f['where'] else ''
         # the finding's own words may quote `done: <sha>`; written as is, it would read as this unit's tick
-        new.append(f"- [ ] {rid} Review finding: {goalfile.quote_done(_one_line(f['what'], 160) + where)}")
+        label = 'Review nit' if f['kind'] == 'nit' else 'Review finding'
+        new.append(f"- [ ] {rid} {label}: {goalfile.quote_done(_one_line(f['what'], 160) + where)}")
         new.append(f"  - AC: fixed, with a test that shows it — "
                    f"{goalfile.quote_done(_one_line(f['why'] or f['what'], 240))} (review round {n_round}, {today})")
     lines[at:at] = new
@@ -284,7 +288,8 @@ def tick_review_units(goal, sha, n_round, today):
 
 
 def note_open(goal, findings, today):
-    """Must-fix findings left after the last round: one line under each open "Review: …" unit (the morning reads it)."""
+    """Findings left after the last round that could not become units: one line under each open "Review: …" unit
+    (the morning reads it)."""
     text = goalfile.read_text(goal)
     if text is None:
         return
@@ -294,7 +299,7 @@ def note_open(goal, findings, today):
         m = goalfile.CHECK_RE.match(lines[i])
         if m and m.group(2) == ' ' and REVIEW_UNIT_RE.match(m.group(3).strip()) \
                 and (goalfile.unit_id(m.group(3).strip()) or verify._short(m.group(3).strip())) in mine:
-            lines.insert(_body_end(lines, i), f"{m.group(1)}  - review: {len(findings)} must-fix finding"
+            lines.insert(_body_end(lines, i), f"{m.group(1)}  - review: {len(findings)} finding"
                                               f"{'s' if len(findings) != 1 else ''} still open after "
                                               f"{MAX_ROUNDS} rounds — {today}")
     with open(goal, 'w', encoding='utf-8') as fh:
@@ -302,7 +307,7 @@ def note_open(goal, findings, today):
 
 
 def open_lines(st):
-    """The review's must-fix findings still open when the lane ends (their R unit unticked, or one that could not
+    """The review's findings still open when the lane ends, nits too (their R unit unticked, or one that could not
     become a unit), one line each:
     '<file>:<line> — <what>'. [] when the review ended clean or never ran."""
     r = (st or {}).get('review') or {}
@@ -312,9 +317,18 @@ def open_lines(st):
         g = goalfile.parse_goal((st or {}).get('goal'))
         still = {u.get('id') for u in (g or {}).get('units') or [] if not u['done']}
         for row in rows:
-            musts = [f for f in row.get('must_fix') or [] if isinstance(f, dict)]
+            # 'findings' lines up with 'units'; a round recorded before nits became units only has its must-fix
+            musts = [f for f in row.get('findings') or row.get('must_fix') or [] if isinstance(f, dict)]
             found += [f for f, uid in zip(musts, row['units']) if uid in still]
     return [f"{f.get('where') or '-'} — {_one_line(f.get('what') or '?', 160)}" for f in found]
+
+
+def count_text(must, nits):
+    """'1 must-fix', '2 nits', '1 must-fix, 2 nits': what a round found, for the events and the lane log."""
+    parts = [f'{len(must)} must-fix'] if must else []
+    if nits:
+        parts.append(f"{len(nits)} nit{'s' if len(nits) != 1 else ''}")
+    return ', '.join(parts)
 
 
 def finding_text(f):
@@ -322,8 +336,9 @@ def finding_text(f):
 
 
 def record(st, s, text, agent=None):
-    """After a review round answered `text`: add R units (must-fix), tick the plan's Review unit (clean), or record
-    the open findings (last round). Returns the cycle marker: 'CONTINUE' (R units to work) or 'DONE'. The caller
+    """After a review round answered `text`: add an R unit per finding (must-fix and nit alike), tick the plan's
+    Review unit (clean: no finding at all), or record the findings that could not become units (last round).
+    Returns the cycle marker: 'CONTINUE' (R units to work) or 'DONE'. The caller
     saves `st`."""
     from nightlane import core
     r = state(st)
@@ -333,12 +348,12 @@ def record(st, s, text, agent=None):
     must = [f for f in findings if f['kind'] == 'must-fix']
     nits = [f for f in findings if f['kind'] == 'nit']
     row = {'round': n, 'at': core.now().isoformat(timespec='seconds'), 'must_fix': must, 'nits': nits,
-           'readable': readable, 'units': []}
+           'findings': findings, 'readable': readable, 'units': []}
     if agent:
         row['agent'] = agent
     r['rounds'].append(row)
     r['nits'] = (r.get('nits') or []) + nits
-    nit_part = f", {len(nits)} nit{'s' if len(nits) != 1 else ''} recorded" if nits else ''
+    count = count_text(must, nits)
     if not readable:
         r['unreadable'] = True
         off_ = "the reviewer's answer had no FINDING line and no REVIEW: CLEAN"
@@ -355,30 +370,30 @@ def record(st, s, text, agent=None):
         core.event('review', st, s, f"round {n}: {off_} after {MAX_ROUNDS} rounds — recorded, every unit is ticked, "
                                     f"the lane ends without a review")
         return 'DONE'
-    if not must:
+    if not findings:
         sha = core.head_sha(st['repo']) if st.get('repo') else None
         keys = tick_review_units(st['goal'], sha, n, today)
         if keys:  # ticked by nightlane, not by the agent: the tick checks leave them alone
             st['ticked_before'] = sorted(set(st.get('ticked_before') or ()) | set(keys))
         r['done'] = True
         r['open'] = []
-        core.event('review', st, s, f"round {n}: clean{nit_part}" + (f"; {', '.join(keys)} done" if keys else ''))
+        core.event('review', st, s, f"round {n}: clean" + (f"; {', '.join(keys)} done" if keys else ''))
         return 'DONE'
-    ids = add_units(st['goal'], must, n, today)
-    if n >= MAX_ROUNDS:  # no further round, but a known must-fix is never left behind: the lane works it as a unit
+    ids = add_units(st['goal'], findings, n, today)
+    said = '; '.join(finding_text(f) for f in findings)[:300]
+    if n >= MAX_ROUNDS:  # no further round, but a known finding is never left behind: the lane works it as a unit
         r['done'] = True  # and nightlane's tick checks (tests, judge against the finding) prove it like any other
         row['units'] = ids
         if not ids:  # could not be added to the goal: recorded open, and the lane cannot end DONE (hold_done)
-            r['open'] = must
-            note_open(st['goal'], must, today)
-        core.event('review', st, s, f"round {n} (last): {len(must)} must-fix → {', '.join(ids) or 'recorded open'} — "
-                                    f"the lane fixes {'it' if len(must) == 1 else 'them'} before it can end; "
-                                    + '; '.join(finding_text(f) for f in must)[:300])
+            r['open'] = findings
+            note_open(st['goal'], findings, today)
+        core.event('review', st, s, f"round {n} (last): {count} → {', '.join(ids) or 'recorded open'} — "
+                                    f"the lane fixes {'it' if len(findings) == 1 else 'them'} before it can end; "
+                                    + said)
         return 'CONTINUE'
 
     row['units'] = ids
-    core.event('review', st, s, f"round {n}: {len(must)} must-fix → {', '.join(ids)} added{nit_part} — "
-                                + '; '.join(finding_text(f) for f in must)[:300])
+    core.event('review', st, s, f"round {n}: {count} → {', '.join(ids)} added — " + said)
     return 'CONTINUE' if ids else 'DONE'
 
 
@@ -402,8 +417,9 @@ def hold_done(st, s, marker):
         return 'CONTINUE'
     if marker != 'DONE':
         return marker
-    if r.get('open'):  # a must-fix that could not become a unit
-        core.event('review', st, s, f"the agent said DONE with {len(r['open'])} review must-fix open — the lane goes on")
+    if r.get('open'):  # a finding that could not become a unit
+        core.event('review', st, s, f"the agent said DONE with {len(r['open'])} review finding"
+                                    f"{'s' if len(r['open']) != 1 else ''} open — the lane goes on")
         return 'CONTINUE'
     stand_in = set(stand_ins(st))  # Review / Final check units nightlane's own final run and review prove
     still = [u for u in open_units(st.get('goal')) if u not in stand_in]
@@ -460,7 +476,7 @@ def refused_note(st):
 
 def stand_ins(st):
     """Open "Review: …" / "Final check: …" units without a check of their own that nightlane closes itself at DONE
-    (close_stand_ins): when the review is off, or done with no must-fix open and no fallback unit."""
+    (close_stand_ins): when the review is off, or done with no finding open and no fallback unit."""
     r = st.get('review') or {}
     if r.get('open') or r.get('fallback') or due(st):
         return []
@@ -482,7 +498,7 @@ def close_stand_ins(st, s):
     r = st.get('review') or {}
     rounds = len(r.get('rounds') or [])
     how = ('review off' if (st.get('no_review') or off() or not rounds)
-           else f"review: {rounds} round{'s' if rounds != 1 else ''}, every must-fix fixed and ticked")
+           else f"review: {rounds} round{'s' if rounds != 1 else ''}, every finding fixed and ticked")
     va = _verify_all(goal)
     proof = f"the whole Verify-all passed at {sha[:7]}" if (va and sha) else 'no Verify-all in the goal'
     lines, done = text.split('\n'), []

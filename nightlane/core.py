@@ -185,6 +185,7 @@ SIDEBAR_LOOK = {
     'stalled': ('exclamationmark.triangle.fill', '#FF9500', 'stalled'),
     'limit': ('hourglass', '#AF52DE', 'limit'),
     'attention': ('hand.raised.fill', '#FF3B30', 'needs you'),
+    'checking': ('magnifyingglass', '#0A84FF', 'checking'),  # nightlane itself works on the lane; its tab sits idle
     'quarantined': ('xmark.octagon.fill', '#FF3B30', 'quarantined'),
     'paused': ('pause.fill', '#8E8E93', 'paused'),
     'blocked': ('lock.fill', '#FF3B30', 'blocked'),
@@ -192,6 +193,15 @@ SIDEBAR_LOOK = {
 EVENT_LEVELS = {'start': 'info', 'cycle_end': 'progress', 'resume': 'info', 'recover': 'success', 'finish': 'success',
                 'stall': 'warning', 'defer_forced': 'warning', 'attention': 'warning', 'limit': 'warning', 'pause': 'info', 'quarantine': 'error'}
 UNIT_RE = re.compile(r'^\s*[-*]\s*\[[ xX]\]', re.M)
+CHECKING = ('checking ticks', 'final check', 'review round')  # doing labels of nightlane's own work, not the agent's
+
+
+def checking_short(st):
+    """What nightlane itself is checking on a running lane (`final check`, `review round 2`: set_doing), else ''.
+    The agent's tab sits at an empty prompt meanwhile (17 Dec: read as idle during a 14-min tick check)."""
+    d = (st or {}).get('doing')
+    short = str(d.get('short') or '') if isinstance(d, dict) else ''
+    return short if (st or {}).get('status') == 'running' and short.startswith(CHECKING) else ''
 
 
 def sidebar_on():
@@ -254,6 +264,8 @@ def sidebar_state(st, at=None):
                 return 'limit'
         except ValueError:
             pass
+    if checking_short(st):
+        return 'checking'
     return status
 
 
@@ -290,6 +302,9 @@ def sidebar(st, s=None, line=None, level='info'):
         icon, color, word = SIDEBAR_LOOK[state]
         done, total = units_count(st.get('goal'))
         parts = [word, name]
+        if state == 'checking':  # `checking · final check · name`, `checking · ticks · name`
+            short = checking_short(st)
+            parts.insert(1, short[len('checking '):] if short.startswith('checking ') else short)
         if total:
             parts.append(f'U {done}/{total}')
         parts.append(f"c {st.get('cycle', '?')}/{st.get('max_cycles', '?')}")
@@ -1662,6 +1677,7 @@ def final_marker(st, s, marker):
     from nightlane import rules as _rules
     set_final_doing(st, sha)
     save(st, s)
+    sidebar(st, s)  # the pill says `checking` at once; the tab title follows at the next supervisor tick
     log(f"cycle {st['cycle']}: DONE — the whole Verify-all at {sha[:7]} first (the last full run is older)", s)
     try:
         check, actions = _rules.final_gate(st, s, STATE_DIR, head=sha)
@@ -2009,6 +2025,55 @@ OWNER_TOOK_CTX = (
     "with /clear, so this chat ends then) or `nightlane stop` to end it.'")
 
 
+OWNER_NUDGED_CTX = (
+    "NIGHTLANE: the owner typed a nudge into this lane's tab: they want the lane to carry on, so it is NOT paused. "
+    "Carry on with the lane's current cycle: re-read the goal and progress files if this context lost them, do the "
+    "next unit (or finish the one in hand), append to the progress file, and end your reply with its NIGHTLANE "
+    "marker as usual: `NIGHTLANE: CONTINUE` or `NIGHTLANE: DONE`. If the owner's words name something to do first "
+    "(for example to retry what failed while offline), do that within this cycle.")
+OWNER_NUDGED_REVIEW_CTX = (
+    "NIGHTLANE: the owner typed a nudge into this lane's tab: they want the lane to carry on, so it is NOT paused. "
+    "This cycle is the lane's fresh review round: carry on with the review as its prompt says (do not edit files or "
+    "commit), answer with its `FINDING:` lines (and `REVIEW: CLEAN` when there is no must-fix finding), and end with "
+    "`NIGHTLANE: DONE`.")
+
+
+def nudge_takes_cycle(st, s, was_stalled):
+    """The turn answering the owner's nudge is the lane's cycle; returns the context that tells the agent so. Between
+    cycles (the last one already ended, or a stalled lane whose resume prompt never acked) it starts a new cycle as a
+    resume prompt would: a fresh cycle_started and a cleared ended_session, so the Stop hook counts this same
+    session's ending, and no in-flight /clear + resume script types into the tab (spawn None). Mid-cycle the cycle
+    goes on as it was. Either way the ack stands, so a waiting spawn script is done."""
+    if was_stalled or st.get('ended_cycle_started') == st.get('cycle_started'):
+        if st.get('review_pending'):
+            # the nudge came before the review prompt (which spawn None stands down): as with a RESUME, this cycle is
+            # a work cycle whose ending is not the review answer; end_cycle asks for the review again after it
+            event('review', st, s, f"round {st.pop('review_pending')}: the owner's nudge came instead of the review "
+                                   f"prompt — this cycle is a work cycle, the review runs after it")
+        st['spawn'] = None
+        st['ended_session'] = None
+        st['cycle_started'] = time.time()
+    st['ack'] = f"{s}:{st['cycle']}:{st['status']}"
+    if st.get('review_pending'):
+        return OWNER_NUDGED_REVIEW_CTX  # mid-review: the review prompt is in this context; its answer is the cycle's
+    ctx = OWNER_NUDGED_CTX + f" Goal: {st.get('goal')} — progress: {st.get('progress')}."
+    try:
+        ctx += ' ' + rules(st, s)
+    except Exception:
+        pass  # a record without limits: the paths are enough to go on
+    return ctx
+
+
+def owner_nudged(prompt):
+    """The owner's prompt only asks the lane to go on ("continue", "internet is back, continue"): selfcheck's nudge
+    rule, one rule for both."""
+    try:
+        from nightlane import selfcheck
+        return selfcheck.is_nudge(prompt)
+    except Exception:  # noqa: BLE001 — no nudge reading: the prompt is a takeover, as before
+        return False
+
+
 def prompt_kind(prompt):
     """RESUME_PREFIX / SUMMARY_PREFIX / REVIEW_PREFIX when the prompt is one of nightlane's own, else None. Claude Code may wrap
     a paste as `\\n\\n<pasted_content id="…">\\nNIGHTLANE SUMMARY …`; leading whitespace and ONE such tag are skipped."""
@@ -2205,6 +2270,53 @@ def _reply_in(path):
     return '\n'.join(texts) if texts and not open_call else None
 
 
+CTX_TAIL = 2 * 1024 * 1024  # the end of the transcript searched for the last turn's usage (a tool result can be big)
+_CTX_SEEN = {}  # transcript path → ((size, mtime_ns), its context): the supervisor looks every tick
+
+
+def transcript_context(path):
+    """The context size of the session at `path`: the last main-thread (not side-chain) assistant turn's
+    input + cache-creation + cache-read tokens, or None (no file, no such turn in its last CTX_TAIL bytes)."""
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError, ValueError):
+        return None
+    key = (st.st_size, st.st_mtime_ns)
+    seen = _CTX_SEEN.get(path)
+    if seen and seen[0] == key:
+        return seen[1]
+    n = None
+    try:
+        with open(path, 'rb') as f:
+            cut = st.st_size > CTX_TAIL
+            f.seek(-CTX_TAIL if cut else 0, os.SEEK_END if cut else os.SEEK_SET)
+            lines = f.read(CTX_TAIL).decode('utf-8', 'replace').splitlines()
+    except OSError:
+        return None
+    for ln in reversed(lines[1:] if cut else lines):  # a tail starts inside a line
+        if '"usage"' not in ln:
+            continue
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(d, dict) or d.get('isSidechain') or d.get('type') != 'assistant':
+            continue
+        u = (d.get('message') or {}).get('usage') if isinstance(d.get('message'), dict) else None
+        if not isinstance(u, dict):
+            continue
+        total = sum(u.get(k) or 0 for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')
+                    if isinstance(u.get(k) or 0, int))
+        if total:  # a failed reply carries all-zero usage: not the context
+            n = total
+            break
+    _CTX_SEEN.pop(path, None)
+    _CTX_SEEN[path] = (key, n)
+    while len(_CTX_SEEN) > REPLY_SEEN_MAX:
+        _CTX_SEEN.pop(next(iter(_CTX_SEEN)))
+    return n
+
+
 def in_reply(draft, reply):
     """True when `draft` (the prompt as the screen shows it) stands word for word in `reply`: the same letters in
     the same case, whole words at both ends, REPLY_MIN_WORDS words or more. Whitespace is dropped on both sides (a
@@ -2239,6 +2351,23 @@ def hook_prompt(payload):
     st = load()
     if not kind and any(k in prompt for k in SYSTEM_TURN_MARKERS):
         return 0  # a system / self-started turn, not the owner talking
+    if st and st.get('status') in ('running', 'stalled') and st.get('backend') != 'headless' and owner_typed(prompt) \
+            and owner_nudged(prompt):
+        # 17 Dec: the Mac woke mid-cycle and the owner typed "internet is back, continue" into a lane's tab; the branch
+        # below took it as the owner taking the tab and paused the lane. A nudge only asks the lane to go on: it stays
+        # running, past the deadline it gets a fresh window like a typed CONTINUE, and this turn is its cycle.
+        head = ' '.join(prompt.split())[:80]
+        log(f'owner nudged the lane ("{head}") — not paused', surface())
+        was_stalled = st.get('status') == 'stalled'
+        if was_stalled:
+            recover(st, surface(), 'the owner nudged the tab')
+        if fresh_window(st, surface(), 'by the owner\'s nudge'):
+            awake_again(st)
+        ctx = nudge_takes_cycle(st, surface(), was_stalled)
+        save(st)
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit',
+                                                 'additionalContext': ctx}}))
+        return 0
     if st and st.get('status') in ('running', 'stalled') and st.get('backend') != 'headless' and owner_typed(prompt):
         # 9 Dec: a lane tab sat /cleared between cycles, looking like a fresh empty tab. The owner chatted in it; the
         # chat's ending was taken as the lane's cycle 3 and 48 s later nightlane /cleared it away for the review round.
@@ -2246,11 +2375,34 @@ def hook_prompt(payload):
         head = ' '.join(prompt.split())[:80]  # logged, so a false "owner typed" can be traced to its prompt
         pause_lane(st, surface(), f'the owner typed in the tab ("{head}")')
         st['owner_took'] = time.time()
+        st['owner_turns'] = 1  # the owner's turns since the takeover: a second one is a conversation
         save(st)
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit',
                                                  'additionalContext': OWNER_TOOK_CTX}}))
         return 0
     if st and st.get('status') == 'paused' and st.get('owner_took') and owner_typed(prompt):
+        if st.get('owner_turns', 1) <= 1 and st.get('backend') != 'headless' and owner_nudged(prompt):
+            # a lane the owner's nudge paused before the 17 Dec fix, or one a takeover paused with no conversation
+            # since: the nudge means `nightlane unpause`, and this turn is the cycle the takeover cut into (no /clear:
+            # the agent is already answering in the tab). A lane paused by `nightlane pause` has no owner_took.
+            head = ' '.join(prompt.split())[:80]
+            was_stalled = st.get('paused_from') == 'stalled'
+            st.pop('owner_took', None)
+            st.pop('owner_turns', None)
+            st.pop('paused_end', None)
+            st.pop('paused_from', None)
+            st['status'] = 'running'  # as `nightlane unpause`: the session answering this nudge is alive
+            log(f'UNPAUSED at cycle {st["cycle"]}: the owner nudged the tab ("{head}")', surface())
+            event('pause', st, surface(), 'unpaused by the owner\'s nudge')
+            fresh_window(st, surface(), 'by the owner\'s nudge')
+            keep_awake(st)
+            ctx = nudge_takes_cycle(st, surface(), was_stalled)
+            save(st)
+            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit',
+                                                     'additionalContext': ctx}}))
+            return 0
+        st['owner_turns'] = st.get('owner_turns', 1) + 1
+        save(st)
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit',
                                                  'additionalContext': OWNER_TOOK_CTX}}))
         return 0
@@ -2942,6 +3094,7 @@ def cli(argv):
             return 0
         set_ticks_doing(st, sid)  # minutes to hours of Verify-all must not look like a stuck lane (10 Dec: 5 h blank)
         save(st, sid)  # claimed: a second rules-end for the same cycle finds nothing pending
+        sidebar(st, sid)  # the pill says `checking` at once, while the tab sits at an empty prompt
         try:
             actions = [] if pend.get('final_only') else check_ticks(st, sid)
         finally:
@@ -2956,6 +3109,7 @@ def cli(argv):
         if st['status'] not in ('running', 'stalled', 'paused'):
             return 0  # stopped meanwhile: its own state stays as the stop wrote it
         st['heartbeat'] = int(time.time())
+        sidebar(st, sid)  # the checks are over: the pill leaves `checking` now, not at the next supervisor tick
         return end_cycle(st, sid, marker, pend.get('streak') or 0)
     if cmd == 'status':  # unknown flags are refused; outside a tab there is no "this tab"
         bad = [x for x in argv[1:] if x not in STATUS_FLAGS]
@@ -3243,6 +3397,7 @@ def cli(argv):
             return 1
         end = st.pop('paused_end', None)
         took = st.pop('owner_took', None)
+        st.pop('owner_turns', None)
         st.pop('paused_from', None)
         st['status'] = 'running'
         log(f"UNPAUSED at cycle {st['cycle']}" + (f' (cycle ended {end} while paused)' if end else ''), s)

@@ -282,17 +282,45 @@ def run_unit_rows(st, pf, rows, proven, in_repo):
     return run_units
 
 
+def own_commits(st, rows):
+    """(rows, from): the lane's own commits among `rows` (start..HEAD), and the commit its own diff starts at.
+    A lane that merged its base mid-run has the other lanes' commits in start..HEAD (82 listed for one lane,
+    17 Dec): own = not reachable from the base branch's tip as it is now, and no merge commit. (rows, None), the
+    range as it was, when the base is unknown or gone, or HEAD is already in the base (merged, or run on it).
+    `from` is None too when the base was not merged since the start: the diff then starts at start_sha, not at
+    the fork point, which for a lane started a second time on its branch lies before the first run's commits."""
+    repo = st.get('repo')
+    base = st.get('base') or goalfile.goal_base(st.get('goal'))
+    if rows is None or not base:
+        return rows, None
+    tip = ap.git_out(['rev-parse', '--verify', '-q', f'{base}^{{commit}}'], repo)
+    head = ap.head_sha(repo)
+    if not tip or not head or ap.git_out(['merge-base', '--is-ancestor', head, tip], repo) is not None:
+        return rows, None
+    mine = ap.git_out(['rev-list', '--no-merges', f'{tip}..{head}'], repo)
+    if mine is None:
+        return rows, None
+    mine = set(mine.split())
+    own_from = ap.git_out(['merge-base', tip, head], repo) or None
+    start = st.get('start_sha')
+    if own_from and start and ap.git_out(['merge-base', '--is-ancestor', own_from, start], repo) is not None:
+        own_from = None  # no merge of the base since the start (a second run on the branch): the diff starts at start
+    return [r for r in rows if r['sha'] in mine], own_from
+
+
 def lane_report(s, st, state_dir=None):
     st = with_landed_copies(st, state_dir)  # a landed lane whose goal left with its worktree
     g = goalfile.parse_goal(st.get('goal')) or goalfile.parse_goal_text('')
     p = goalfile.parse_progress(st.get('progress')) or goalfile.parse_progress_text('')
     repo, start = st.get('repo'), st.get('start_sha')
-    rows = diff = None
+    rows = diff = own = own_from = None
     if repo and start and os.path.isdir(repo):
         try:
-            rows, diff = ap.commits_since(repo, start), ap.diff_shortstat(repo, start)
+            rows = ap.commits_since(repo, start)
+            own, own_from = own_commits(st, rows)  # without what a merge of the base brought in
+            diff = ap.diff_shortstat(repo, own_from or start)
         except Exception:
-            rows = diff = None
+            rows = diff = own = own_from = None
     pf = proof(st, g, rows)
     ticked, proven, n_ticked, run_ticked, unproven = pf['ticked'], pf['proven'], pf['n_ticked'], pf['run_ticked'], pf['unproven']
     in_repo = repo_proven(st, unproven)  # a tick git proves in the lane's own repo is not "claimed"
@@ -323,7 +351,7 @@ def lane_report(s, st, state_dir=None):
         'goal_missing': goal_missing, 'goal_copy': st.get('goal_copy'),
         'status': st.get('status'),
         'verdict': key, 'verdict_args': args, 'cycle': st.get('cycle'), 'finished_at': st.get('finished_at'),
-        'verified': {'git': rows is not None or bool(in_repo), 'commits': len(rows) if rows is not None else None,
+        'verified': {'git': rows is not None or bool(in_repo), 'commits': len(own) if own is not None else None,
                      'diffstat': {k: v for k, v in diff.items() if k != 'raw'} if diff else None,
                      'units': proven, 'tokens': tok_sum(st.get('tokens'))},
         'spend': ap.spend(st),
@@ -332,8 +360,8 @@ def lane_report(s, st, state_dir=None):
                     'unproven': unproven, 'units': run_units, 'settled': settled,
                     'result': full_result or last.get('result') or ''},
         'branch': st.get('branch'), 'worktree': st.get('worktree'), 'landed': st.get('landed'),
-        'repo': repo, 'start_sha': start,
-        'commits': [{'sha': r['sha'], 'subject': r['subject']} for r in rows] if rows is not None else None,
+        'repo': repo, 'start_sha': start, 'own_from': own_from,
+        'commits': [{'sha': r['sha'], 'subject': r['subject']} for r in own] if own is not None else None,
         'questions': questions, 'next': (g['ready'][0] if g['ready'] else None), 'next_text': full_next or p['next'],
         'tests': tests_of(s, st, state_dir),
         'manager_questions': manager_qs,
@@ -404,7 +432,7 @@ def outcome(r):
         return 'r_needs_held', {'v': r['verdict'], 'why': r['verdict_args'].get('why', '')}
     if c['unproven'] and not c.get('settled'):
         return 'r_needs_check', {'u': ', '.join(c['unproven'])}
-    # a must-fix left open: never "ready to merge"; once landed it is history, listed under its ⚠ block (s63)
+    # a review finding left open: never "ready to merge"; once landed it is history, listed under its ⚠ block (s63)
     if r.get('open_findings') and not decide.landed(r):
         f = r['open_findings']
         return 'r_needs_review', {'n': len(f), 'f': f[0]}
@@ -476,7 +504,7 @@ def one_result(out, s, st, state_dir, git_ok):
         out['tests'] = ('tests_unproven', {})  # the baseline never finished and no full run passed: nothing is known
     reviews = [str(e.get('detail') or '') for e in ev if e.get('kind') == 'review']
     out['review'] = reviews[-1] if reviews else None
-    out['files'] = changed_files(out['repo'], out['start_sha']) if git_ok else None
+    out['files'] = changed_files(out['repo'], out.get('own_from') or out['start_sha']) if git_ok else None
     out['doc_lag'] = _doc_lag(out['repo'], out['files'])
     out['verify_all'] = goal_verify_all(out['goal'])
     out['try_dir'] = out.get('worktree') or out['repo']

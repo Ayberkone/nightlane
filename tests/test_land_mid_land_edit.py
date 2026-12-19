@@ -78,11 +78,15 @@ class MidLandEdit(u1.LandCase):
                   f'subprocess.run(["git", "-C", {self.repo!r}, "commit", "-qam", "plan"], check=True)\n'
                   'sys.exit(0)\n')
         write(os.path.join(wt, 'check.py'), script)
+        # the lane changes the plan file too: a move sharing a file with the merge still refuses (a move touching
+        # only other files is merged in, tests/test_land_keeps_going.py)
+        write(os.path.join(wt, 'docs', 'PLAN.md'), '# plan\n- lane edit\n')
         git(wt, 'commit', '-qam', 'feat: U2 commit in base mid-land')
         old = self.sha('base')
         rc, out = self.land('nightlane/demo')
         self.assertEqual(rc, 1, out)
         self.assertIn('base moved during the check', out)
+        self.assertIn('it touches docs/PLAN.md, which this merge changes', out)
         self.assertIn('nightlane land nightlane/demo', out)
         self.assertNotEqual(self.sha('base'), old)  # only the manager's own commit
         self.assertEqual(git(self.repo, 'log', '-1', '--format=%s', 'base'), 'plan')

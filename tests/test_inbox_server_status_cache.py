@@ -186,10 +186,6 @@ class Server(u6.State):
         self.assertIsNot(other.cache, self.srv.cache)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 import test_supervisor_version as sv  # noqa: E402
 from nightlane import supervisor  # noqa: E402
 
@@ -208,3 +204,7 @@ class EnsureLogHandle(sv.Base):
         log = popen.call_args[1]['stdout']
         self.assertEqual(log.name, supervisor.LOG)
         self.assertTrue(log.closed)
+
+
+if __name__ == '__main__':
+    unittest.main()

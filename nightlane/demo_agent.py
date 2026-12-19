@@ -286,10 +286,7 @@ def main(argv=None):
         if how == 'must-fix' and (not rnd or rnd.group(1) == '1'):  # one must-fix in round 1, clean after
             return reply('FINDING: must-fix | README.md:1 | greet() has no usage example | a first-time reader '
                          'cannot tell how to call it\nNIGHTLANE: DONE', turns=1)
-        if night_goal(repo):
-            return reply('REVIEW: CLEAN\nNIGHTLANE: DONE', turns=1)
-        return reply('FINDING: nit | README.md:1 | greet() has no usage example | a first-time reader guesses\n'
-                     'REVIEW: CLEAN\nNIGHTLANE: DONE', turns=1)
+        return reply('REVIEW: CLEAN\nNIGHTLANE: DONE', turns=1)  # a nit would be a unit to fix, so clean has none
     m = re.search(r'goal: (.+?) — progress: (.+?)\. Read both', prompt)
     cyc = re.search(r'cycle (\d+)/', prompt)
     if not m:  # a follow-up turn ("the progress file was not updated"): nothing to add, the entry is there

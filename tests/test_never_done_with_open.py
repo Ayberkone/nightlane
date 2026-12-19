@@ -56,7 +56,7 @@ class NeverDoneWithOpen(unittest.TestCase):
         self.assertIn(f'- [x] U2 Final check: Verify-all passes, the diff self-reviewed done: {self.head[:7]}\n'
                       f'  - verify: `{VA}`\n'
                       f'  - closed by nightlane: the whole Verify-all passed at {self.head[:7]}; review: 1 round, '
-                      'every must-fix fixed and ticked', text)
+                      'every finding fixed and ticked', text)
         self.assertNotIn('- [ ]', text)
         self.assertIn('U2', st['ticked_before'])
 

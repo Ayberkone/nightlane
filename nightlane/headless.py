@@ -595,14 +595,13 @@ class Runner:
             if left:
                 self.say(f"review round {n}: still no FINDING line and no REVIEW: CLEAN — {', '.join(left)} is worked "
                          f"as a normal unit")
-        if row['units']:
-            self.say(f"review round {n}: {len(row['must_fix'])} must-fix → {', '.join(row['units'])} added to the goal")
-        elif row['must_fix']:
-            self.say(f"review round {n}: {len(row['must_fix'])} must-fix still open after {review.MAX_ROUNDS} rounds "
-                     f"— recorded for the morning")
+        count = review.count_text(row['must_fix'], row['nits'])
+        if row['units']:  # every finding is a unit now, nits too
+            self.say(f"review round {n}: {count} → {', '.join(row['units'])} added to the goal")
+        elif count:
+            self.say(f"review round {n}: {count} still open after {review.MAX_ROUNDS} rounds — recorded for the morning")
         elif row['readable']:
-            nits = len(row['nits'])
-            self.say(f"review round {n}: clean" + (f", {nits} nit{'s' if nits != 1 else ''} recorded" if nits else ''))
+            self.say(f"review round {n}: clean")
         return marker
 
     # ------------------------------------------------------------ waits

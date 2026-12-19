@@ -398,6 +398,18 @@ def timed_out(vr):
     return f'timed out after {vr["limit"]} s' if vr.get('limit') else 'timed out'
 
 
+def why_not_run(vr):
+    """Why a verify run that named no failing test proved nothing: its time limit, why the tests could not load, the
+    error when it never started (no exit code: a checkout that failed), else its exit code."""
+    if vr.get('timeout'):
+        return timed_out(vr)
+    if vr.get('not_run'):
+        return vr['not_run']
+    if vr.get('rc') is None:
+        return ((vr.get('tail') or '').strip().splitlines() or ['it did not start'])[-1]
+    return f'exit {vr["rc"]}, no failing test named'
+
+
 def run_verify(cmd, repo, timeout):
     """Run one `verify:` line with the shell in `repo`. On a timeout the whole process group is killed, so a
     child the command started can't outlive it (and keep a temp worktree busy)."""
@@ -423,11 +435,76 @@ def run_verify(cmd, repo, timeout):
         except (subprocess.SubprocessError, OSError):
             pass
         return {'cmd': cmd, 'ok': False, 'rc': None, 'timeout': True, 'tail': '', 'limit': timeout}
-    lines = ((out or '') + (err or '')).strip().splitlines()
+    text = ((out or '') + (err or '')).strip()
+    lines = text.splitlines()
     tail = '\n'.join(lines[-3:])
+    tests, not_run = tests_outcome(text, p.returncode)
     # `head` keeps the first lines too: a tool that can't start says why there, before its stack trace
     return {'cmd': cmd, 'ok': p.returncode == 0, 'rc': p.returncode, 'timeout': False, 'tail': tail[-400:],
-            'head': '\n'.join(lines[:30])[:3000]}
+            'head': '\n'.join(lines[:30])[:3000], 'tests': tests, 'not_run': not_run,
+            'failed_ids': _failed_ids(text) if p.returncode else []}
+
+
+# --- A "(fail today)" unit: tests that fail by design until a later unit's fix lands --------------------------
+
+FAIL_TODAY_RE = re.compile(r'\((?:fails?\s+today|red[\s-]+first)\)', re.I)
+_LEAD_ID_RE = re.compile(r'^\s*(?:[A-Za-z]+(?:\([^)]*\))?!?:\s*)?([UR]\d+(?:[a-z]\d*)*)(?![0-9A-Za-z])')
+# The tests could not load or none ran (a red run that proves nothing), most telling first
+_NOT_RUN = [re.compile(p, re.M) for p in (
+    r'Failed to import test module: \S+',  # unittest: a missing test module, or one with a syntax/import error
+    r'^(?:E\s+)?(?:SyntaxError|IndentationError|ModuleNotFoundError|ImportError)\b.*',
+    r'\bNo module named .*',
+    r'^ERROR collecting .*|\bInterrupted: \d+ errors? during collection\b',
+    r'\bNO TESTS RAN\b|^Ran 0 tests\b|\bno tests ran\b|\bcollected 0 items\b',
+    r'\bNo tests found\b.*|\bno test files\b|\bwarning: no tests to run\b',
+    r'\bCannot find (?:module|package)\b.*',
+    r'(?i)\bcommand not found\b.*|: not found$',
+)]
+# The run got as far as its tests and some failed (unittest, pytest, go, cargo, mocha/jest, rspec, TAP)
+_TESTS_FAILED = re.compile(
+    r'^FAILED \((?:failures|errors)=\d+|^(?:FAIL|ERROR): \S+ \(|\b[1-9]\d* (?:failed|failing)\b|^--- FAIL: '
+    r'|\btest result: FAILED\b|\b\d+ examples?, [1-9]\d* failures?\b|^not ok \d+|^# fail [1-9]', re.M)
+
+
+def fail_today(unit):
+    """The unit's title says its tests fail until a later unit's fix: `(fail today)`, `(fails today)`,
+    `(red first)`, case aside."""
+    return bool(FAIL_TODAY_RE.search((unit or {}).get('title') or ''))
+
+
+def own_commit(unit, subject):
+    """The commit subject does not start with another unit's id (`feat: U2 …` for U1 is U2's commit: the fix)."""
+    m = _LEAD_ID_RE.match(subject or '')
+    return not m or not (unit or {}).get('id') or m.group(1) == unit['id']
+
+
+def tests_outcome(text, rc):
+    """(outcome, why) of one test run: ('passed', ''), ('failed', '') when it ran tests and some failed,
+    ('not run', <line>) when the tests could not load or none ran (also with exit 0), ('unknown', '') when it
+    failed without naming a failing test. A module that cannot load beside a test that ran and failed is 'failed':
+    one broken module (often one that was broken before) must not hide the rest of a whole-suite run."""
+    for pat in _NOT_RUN:
+        m = pat.search(text or '')
+        if m:
+            if rc != 0 and _ran_and_failed(text):
+                return 'failed', ''
+            return 'not run', clip(' '.join(m.group(0).split()), 160)
+    if rc == 0:
+        return 'passed', ''
+    return ('failed' if _TESTS_FAILED.search(text or '') else 'unknown'), ''
+
+
+def _ran_and_failed(text):
+    """A failing test id in the output that is not a module that could not load (unittest's `_FailedTest`, a
+    pytest collection error on a whole file)."""
+    from nightlane import baseline
+    return any(not tid.startswith('unittest.loader.') and not tid.endswith('.py')
+               for tid in baseline.parse_failures(text))
+
+
+def _failed_ids(text, n=200):
+    from nightlane import baseline
+    return baseline.parse_failures(text)[:n]
 
 
 def _git_run(repo, *args):
@@ -725,7 +802,9 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
             res = (run_verify_at(u['verify'], ci['repo'], ci['sha'], timeout, ci['sub']) if at_commit
                    else run_verify(u['verify'], root, timeout))
             row['verify_result'] = res
-            if not res['ok'] and row['status'] == 'VERIFIED':
+            if at_commit and fail_today(u) and own_commit(u, ci.get('subject')):
+                _fail_today_audit(row, u, ci, res, timeout)
+            elif not res['ok'] and row['status'] == 'VERIFIED':
                 why = timed_out(res) if res['timeout'] else f'exit {res["rc"]}'
                 row.update(status='CLAIMED', reason=f'verify command failed ({why})')
         row['suspicious'] = bool(row['flags'])
@@ -747,6 +826,30 @@ def audit(goal, repo=None, run_verify_cmds=False, timeout=VERIFY_TIMEOUT, at_com
                     'unit_age': bool(unit_age), 'unit_dated': sum(bool(r['unit_added']) for r in rows),
                     'nested': nested, 'ok': not claimed},
     }
+
+
+def _fail_today_audit(row, u, ci, res, timeout):
+    """A `(fail today)` unit's verify run at its own commit (`res`): proven when red there by its tests and green at
+    its repo's HEAD (`verify_later`); else CLAIMED, saying which half is missing."""
+    own = ci['sha'][:7]
+    if res['ok'] or res.get('tests') == 'passed':
+        why = f'verify passes at {own} before any fix: the tests do not catch the bug'
+    elif res.get('tests') != 'failed':
+        why = f'its tests could not run at {own} ({why_not_run(res)}): no red-first proof'
+    else:
+        head = _git(ci['repo'], 'rev-parse', '--verify', '-q', 'HEAD')
+        later = run_verify_at(u['verify'], ci['repo'], head, timeout, ci['sub']) if head and head != ci['sha'] else None
+        row['verify_later'] = later
+        if later and later['ok']:
+            note = f'red at {own} as the unit says (fail today), green at {head[:7]}'
+            row['note'] = f'{row["note"]}; {note}' if row.get('note') else note
+            return
+        at = (head or ci['sha'])[:7]
+        why = (f'red at {own} as the unit says (fail today), '
+               + (f'could not run at {at} ({why_not_run(later)})' if later and later.get('tests') != 'failed'
+                  else f'still red at {at}'))
+    if row['status'] == 'VERIFIED':
+        row.update(status='CLAIMED', reason=why)
 
 
 def _short(title, n=40):

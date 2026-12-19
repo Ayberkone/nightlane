@@ -57,7 +57,7 @@ class Pieces(unittest.TestCase):
         review.note_open(self.goal, [{'kind': 'must-fix'}], TODAY)
         text = u4.read(self.goal)
         self.assertEqual(text.count('still open after'), 1)
-        self.assertIn('- [ ] U3 Review: self-review the whole diff\n  - review: 1 must-fix finding', text)
+        self.assertIn('- [ ] U3 Review: self-review the whole diff\n  - review: 1 finding still open', text)
 
 
 class Headless(unittest.TestCase):

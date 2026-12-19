@@ -440,6 +440,57 @@ class Reach(Base):
         self.assertEqual(selfcheck.load(), {'findings': {}})
 
 
+class AfterFailedReply(Base):
+    """17 Dec 18:47: a lane's reply died on "API Error: Your computer went to sleep mid-response" and the owner typed
+    "internet is back, continue" 17 s later. nightlane resumes such a reply by itself STALL_GRACE after it failed
+    (once the API answers), so a nudge typed before that resume was due is the owner being faster, not a miss; one
+    typed after it is still a miss (the resume did not come)."""
+    def failed_reply(self, where, ago, uuid='err-1'):
+        d = selfcheck.project_dir(self.wt if where == 'lane' else self.repo)
+        os.makedirs(d, exist_ok=True)
+        self.rows.setdefault(d, []).append(
+            {'type': 'assistant', 'uuid': uuid, 'timestamp': iso(self.now - ago), 'isApiErrorMessage': True,
+             'apiError': 'computer_slept', 'error': 'server_error',
+             'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': 'API Error: Your computer went '
+                                                           'to sleep mid-response.'}]}})
+
+    def nudge_after(self, where, text, ago, parent):
+        self.turn(where, text, ago=ago)
+        d = selfcheck.project_dir(self.wt if where == 'lane' else self.repo)
+        self.rows[d][-1]['parentUuid'] = parent
+        with open(os.path.join(d, 's1.jsonl'), 'w') as f:
+            f.write('\n'.join(json.dumps(r) for r in self.rows[d]) + '\n')
+
+    def test_a_nudge_before_nightlanes_own_resume_is_no_finding(self):
+        self.failed_reply('lane', ago=300)
+        self.nudge_after('lane', 'internet is back, continue', ago=283, parent='err-1')  # 17 s after the failure
+        self.assertEqual(self.nudges(), [])
+
+    def test_the_same_in_a_manager_tab(self):
+        self.failed_reply('manager', ago=300)
+        self.nudge_after('manager', 'continue', ago=250, parent='err-1')
+        self.assertEqual(self.nudges(), [])
+
+    def test_a_nudge_after_the_resume_was_due_is_still_a_finding(self):
+        self.failed_reply('lane', ago=1200)
+        self.nudge_after('lane', 'continue', ago=600, parent='err-1')  # 10 min later: the resume never came
+        found = self.nudges()
+        self.assertEqual(len(found), 1)
+        self.assertIn('failed reply', found[0]['view'])
+
+    def test_the_window_follows_stall_grace(self):
+        self.failed_reply('lane', ago=1200)
+        self.nudge_after('lane', 'continue', ago=900, parent='err-1')  # 5 min after the failure
+        with mock.patch.dict(os.environ, {'NIGHTLANE_SUP_STALL_GRACE': '600'}):
+            self.assertEqual(self.nudges(), [])
+        self.assertEqual(len(self.nudges()), 1)  # default 120 s + one 60 s tick: 5 min is past it
+
+    def test_a_nudge_not_answering_a_failed_reply_is_unchanged(self):
+        self.failed_reply('lane', ago=300)
+        self.turn('lane', 'continue', ago=283)  # its parent is another turn, not the failed reply
+        self.assertEqual(len(self.nudges()), 1)
+
+
 class Docs(unittest.TestCase):
     def test_changelog_and_help_name_the_nudge_check(self):
         with open(os.path.join(ROOT, 'CHANGELOG.md'), encoding='utf-8') as f:

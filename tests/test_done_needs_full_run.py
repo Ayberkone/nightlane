@@ -216,8 +216,12 @@ class OpenReviewFindings(Base):
             self.assertEqual(review.record(st, 'lane', text), 'CONTINUE')  # the lane fixes it before it can end
         self.assertTrue(st['review']['done'])  # but no third round
         self.assertIn('- [ ] R1 Review finding: DONE passes with no full run (nightlane/core.py:40)', u2.read(self.goal))
-        self.assertEqual(review.open_lines(st), ['nightlane/core.py:40 — DONE passes with no full run'])
+        self.assertIn('- [ ] R2 Review nit: typo (README.md:1)', u2.read(self.goal))  # a nit is fixed too
+        self.assertEqual(review.open_lines(st), ['nightlane/core.py:40 — DONE passes with no full run',
+                                                 'README.md:1 — typo'])
         u2.write(self.goal, u2.read(self.goal).replace('- [ ] R1 ', '- [x] R1 '))
+        self.assertEqual(review.open_lines(st), ['README.md:1 — typo'])
+        u2.write(self.goal, u2.read(self.goal).replace('- [ ] R2 ', '- [x] R2 '))
         self.assertEqual(review.open_lines(st), [])  # fixed and ticked: nothing open
 
     def test_a_clean_review_leaves_nothing_open(self):

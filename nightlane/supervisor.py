@@ -90,6 +90,15 @@ MGR_NUDGE = _num('NIGHTLANE_SUP_MGR_NUDGE', 900)  # no lane of a manager's repo 
 MGR_NUDGE_CAP = _num('NIGHTLANE_SUP_MGR_NUDGE_CAP', 7200)  # re-nudge gaps double from MGR_NUDGE up to this
 MGR_REST = _num('NIGHTLANE_SUP_MGR_REST', 4 * 3600)  # a resting manager ("nothing can start", or nudges that changed nothing) is asked again after this
 MGR_IDLE = _num('NIGHTLANE_SUP_MGR_IDLE', 900)    # manager tab unchanged this long + its last verdict "Safe to /clear" → clear it    # an unchained finish older than this is history, not news
+def _off_or_num(name, default):
+    """A knob that also takes `off` (= 0, disabled)."""
+    raw = ap.config.get(name, default) if ap.config else (os.environ.get(name) or default)
+    return 0 if str(raw).strip().lower() in ('off', 'no', 'false', 'none') else _num(name, default)
+
+
+MGR_CTX = _off_or_num('NIGHTLANE_SUP_MGR_CTX', 150000)  # an idle manager tab at this context (tokens) is asked ONCE to write its chat-only items down and end "Safe to /clear" (0 = off)
+MGR_CTX_STEP = _num('NIGHTLANE_SUP_MGR_CTX_STEP', 50000)  # after a "NOT safe" answer it is asked again only once its context grew this much more
+MGR_CTX_GRACE = 60  # after that prompt, a "Safe" answer unchanged this long is cleared (not another MGR_IDLE)
 JITTER_LO = _num('NIGHTLANE_SUP_JITTER_LO', 60)    # after a usage-limit reset: wait a random 60–180 s more
 JITTER_HI = _num('NIGHTLANE_SUP_JITTER_HI', 180)
 KICK_GAP = _num('NIGHTLANE_SUP_KICK_GAP', 5)       # an early (kicked / herdr event) tick waits this long after the last
@@ -490,6 +499,7 @@ def wake_manager(mgr, text, q):
               f"(start what the plan allows without an owner decision; before you start anything from an open item, "
               f"check it is not already done on the base or taken by a running lane, and if it is done, write CLOSED: "
               f"<item> — <sha> where it was left open instead of starting it), reply in a few plain lines. "
+              + t('sup.verdict_ask', lang_='en') + ' '  # before the suggest lines: their sentence stays the last, short one
               f"Close a suggestion whose work is done or out of date: `nightlane suggest done <id> <sha|reason>`. "
               f"Propose follow-up work to the owner with `nightlane suggest \"<what>\"`, not only in your reply.")
     if not bk(mgr).paste(mgr, prompt):
@@ -870,7 +880,23 @@ def draft_lines(at=None):
 
 
 def tidy_manager(q, mem, at):
-    """Clear the manager tab once it has sat unchanged MGR_IDLE s after a reply that ended "Safe to /clear"."""
+    """Clear the manager tab once it has sat unchanged MGR_IDLE s after a reply that ended "Safe to /clear"; then the
+    context backstop for every registered manager (context_backstop)."""
+    _idle_clear(q, mem, at)
+    regs = managers(q)
+    book = mem.get('~mctx')
+    for tab in list(book) if isinstance(book, dict) else []:  # a tab that is no manager any more
+        if not any(m['surface'] == tab for m in regs.values()):
+            book.pop(tab)
+    for repo, m in sorted(regs.items()):
+        try:  # the legacy manager's own "Safe" verdict is _idle_clear's to clear, not a second /clear here
+            context_backstop(m['surface'], manager_plan(repo, m, q), mem, at,
+                             clear_safe=m['surface'] != q.get('manager_surface'))
+        except Exception as e:
+            report_error(f"manager context {m['surface']}", repr(e), at)
+
+
+def _idle_clear(q, mem, at):
     mgr = q.get('manager_surface')
     if not mgr:
         return
@@ -886,7 +912,103 @@ def tidy_manager(q, mem, at):
         t.clear()
 
 
-CHECKING = ('checking ticks', 'final check', 'review round')  # doing labels of nightlane's own work, not the agent's
+# 19 Dec: a manager tab sat at ~300K tokens. Every reply ended "NOT safe to /clear — <lane> in flight", so it was
+# never cleared, and every lane event added more. Now a manager idle MGR_IDLE s at a context of MGR_CTX or more gets
+# ONE prompt (per session: a /clear starts a new one) to write what is only in its chat to its plan and end
+# "Safe to /clear"; that answer is cleared after MGR_CTX_GRACE s. A "NOT safe" answer is the manager's call: one log
+# line with its reason, and it is asked again only once its context grew MGR_CTX_STEP more. The episode lives in
+# mem['~mctx'][tab] (saved with the supervisor memory), so a restart does not ask again.
+NOT_SAFE_RE = re.compile(r'NOT safe to /clear\s*[—–:-]+\s*(.+)')
+
+
+def last_verdict(a):
+    """('Safe' | 'NOT safe' | None, the NOT-safe reason or None) of the last verdict line on screen `a`."""
+    tail = '\n'.join((a or '').splitlines()[-40:])
+    found = VERDICT_RE.findall(tail)
+    if not found:
+        return None, None
+    why = NOT_SAFE_RE.findall(tail) if found[-1] == 'NOT safe' else []
+    return found[-1], (why[-1].strip() if why else None)
+
+
+def manager_context(tab):
+    """(session id, context tokens or None) of manager tab `tab`, from the transcript its hooks recorded."""
+    rec = ap.tab_session(tab)
+    return rec.get('session'), (ap.transcript_context(rec['transcript']) if rec.get('transcript') else None)
+
+
+def context_backstop(tab, plan, mem, at, clear_safe=True):
+    """See above. `plan` is the manager's own plan file (manager_plan), or None. `clear_safe`: a big manager whose
+    last verdict already says "Safe" is cleared here after MGR_IDLE (False: another step clears it)."""
+    if not MGR_CTX or not tab:
+        return
+    a = bk(tab).read_screen(tab)
+    if a is None or draft_watch(tab, at):  # never typed over or cleared over the owner's unsent text
+        return
+    book = mem.setdefault('~mctx', {})
+    st = book.setdefault(tab, {})
+    h = screen_hash(a)
+    if st.get('h') != h:
+        st.update(h=h, since=at)
+        return
+    sid, ctx = manager_context(tab)
+    ep = st.get('ep') if isinstance(st.get('ep'), dict) else {}
+    if not sid or ep.get('session') != sid:
+        ep = {'session': sid} if sid else {}
+    st['ep'] = ep
+    if ep.get('cleared') or ctx is None or agent_state(tab) == 'shell':
+        return
+    verdict, why = last_verdict(a)
+    still = at - st['since']
+    if ep.get('asked'):
+        if h != ep.get('h') and verdict == 'Safe':
+            if still >= MGR_CTX_GRACE and idle(tab) and clear_tab(tab, at):
+                ep['cleared'] = at
+                slog(f'manager {tab} cleared after its context prompt ({ctx // 1000}K)')
+            return
+        if h != ep.get('h') and verdict == 'NOT safe' and not ep.get('said'):
+            ep['said'] = why or '-'
+            slog(f'manager {tab} keeps its chat ({ctx // 1000}K): NOT safe to /clear — {why or "(no reason given)"}')
+        if ctx < ep['asked'] + MGR_CTX_STEP:
+            return
+    elif ctx < MGR_CTX:
+        return
+    if still < MGR_IDLE or not idle(tab):
+        return
+    if verdict == 'Safe':  # its own verdict already allows it
+        if clear_safe and clear_tab(tab, at):
+            ep['cleared'] = at
+            slog(f'manager {tab} cleared at {ctx // 1000}K (Safe to /clear)')
+        return
+    where = plan or f'your plan file (none is registered: {no_plan_hint(tab)})'
+    prompt = t('sup.ctx_prompt', lang_='en', k=ctx // 1000, plan=where) + ' ' + t('sup.verdict_ask', lang_='en')
+    if not bk(tab).paste(tab, prompt):
+        _draft_seen(tab, None, at, refused=True, join=True)
+        return
+    _draft_seen(tab, False, at, refused=False)
+    with contextlib.suppress(OSError):  # its text, so a lost Enter is not taken for the owner's draft (_lost_enter)
+        jsave(_typed_path(), {**jload(_typed_path(), {}), tab: {'text': prompt, 'at': at}})
+    ep.update(asked=ctx, at=at, h=h)
+    ep.pop('said', None)
+    slog(f'manager {tab} asked to write its chat down and end "Safe to /clear" ({ctx // 1000}K context)')
+
+
+def context_lines(q):
+    """`supervisor status`: each manager's context and its last verdict (nothing for an unreadable transcript)."""
+    out = []
+    for _repo, m in sorted(managers(q).items()):
+        tab = m['surface']
+        ctx = manager_context(tab)[1]
+        if ctx is None:
+            continue
+        verdict, why = last_verdict(bk(tab).read_screen(tab))
+        tail = (t('sup.ctx_safe') if verdict == 'Safe' else t('sup.ctx_not_safe', why=why or '-')
+                if verdict == 'NOT safe' else t('sup.ctx_no_verdict'))
+        out.append(t('sup.ctx_now', tab=tab, k=ctx // 1000) + ' · ' + tail)
+    return out
+
+
+CHECKING = ap.CHECKING  # doing labels of nightlane's own work, not the agent's
 
 
 def nightlane_checking(st, at):
@@ -908,12 +1030,21 @@ def lane_sign(s, st, mem, at):
     running/stalled lane is working — a reply running (working footer, background wait, the API retry loop, a
     command gaining CPU), a sign of life within MGR_NUDGE, a resume sent within MGR_NUDGE, or a tab that cannot be
     read (never guessed idle). A running/stalled lane quiet at an idle prompt returns its last sign of life (a
-    timestamp: when its quiet spell began); any other lane None. `supervisor status` shows the sign's name. A turn killed by an API error
+    timestamp: when its quiet spell began); any other lane None. A `nightlane land` of the lane holding or waiting
+    for a test slot counts whatever its status ('land <branch> (checking)'; 18 Dec: a manager was nudged "nothing has
+    run for 376 min" during two lands). `supervisor status` shows the sign's name. A turn killed by an API error
     (failed_turn) is no sign of life.
     12 Dec: a lane whose turn had died sat idle 30+ min while "running", and its manager was never nudged."""
     m = mem.get(s) if isinstance(mem.get(s), dict) else {}
     if m.get('pending'):
         return 'start pending'
+    from nightlane import slots
+    try:  # `nightlane land` checking (or queued for) this lane's merge counts whatever the lane's status
+        land = slots.lane_land(s, st)
+    except (OSError, ValueError, TypeError):  # an unreadable slot folder: the other signs as before
+        land = None
+    if land:
+        return f'land {land[1]} ({land[0]})'
     if st.get('status') not in ('running', 'stalled'):
         return None
     if isinstance(m.get('last_resume'), (int, float)) and at - m['last_resume'] < MGR_NUDGE:
@@ -1279,7 +1410,8 @@ def nudge_lines(mem=None, at=None):
                        f"{mgrfail_line(f, (mem.get('~mgrfail') or {}).get(tab), hm)}")
             continue
         if r.get('busy'):
-            now = f"busy: lane {r['busy'][0]} ({r['busy'][1]})"
+            sign = str(r['busy'][1])
+            now = f'busy: {sign}' if sign.startswith('land ') else f"busy: lane {r['busy'][0]} ({sign})"
             nxt = 'none while busy'
         else:
             now = f"nothing working for {max(int((at - r.get('since', at)) // 60), 0)} min"
@@ -4493,6 +4625,8 @@ def cli(argv):
         print(line)
     if running_pid() and old_code():
         print(old_code())
+    for line in context_lines(q):  # each manager's context size and why it was not cleared
+        print(line)
     for line in failing() + draft_lines() + (reach_lines() if running_pid() else []):
         print(line)
     for s, chain in (q.get('chains') or {}).items():

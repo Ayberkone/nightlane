@@ -77,6 +77,17 @@ STRINGS = {
         'sup.err_repeat': "the supervisor's {where} keeps failing: {err} — first seen {at}; run `nightlane doctor`.",
         'sup.err_ok': "the supervisor's {where} works again.",
         'sup.err_now': "the supervisor's {where} keeps failing: {err} ({n} times since {at})",
+        'sup.verdict_ask': ('End your reply with one line: `Safe to /clear`, or `NOT safe to /clear — <what exists only '
+                            'in this chat>`. A running lane, a finish/land note still to come or a pending land is no '
+                            'reason to keep this chat: lane state lives on disk and every SUPERVISOR EVENT is '
+                            'self-contained (it names the plan to read).'),
+        'sup.ctx_prompt': ('SUPERVISOR CONTEXT — this chat is at {k}K tokens of context. Write what exists only in this '
+                           'chat (owner decisions, numbers, open items not yet on disk) to {plan}, then end your reply '
+                           'with `Safe to /clear`: nightlane then clears this tab.'),
+        'sup.ctx_now': 'manager {tab}: context {k}K',
+        'sup.ctx_safe': 'Safe to /clear',
+        'sup.ctx_not_safe': 'NOT safe: {why}',
+        'sup.ctx_no_verdict': 'no verdict line',
         'sup.draft_now': 'manager tab {tab}: unsent text in its prompt since {at}, {n} wakes waiting ({waits})',
         'sup.draft_now_one': 'manager tab {tab}: unsent text in its prompt since {at}, 1 wake waiting ({waits})',
         'sup.draft_alert': 'manager tab {tab} has unsent text in its prompt since {at}; {waits} wait for it. Nothing is '
@@ -418,7 +429,7 @@ STRINGS = {
         'report.r_needs_tests': 'needs you: new test failures ({ids})',
         'report.r_needs_goal': 'needs you: the goal file is gone',
         'report.r_landed': 'landed, nothing waits on you',
-        'report.r_needs_review': 'needs you: {n} review must-fix left open ({f})',
+        'report.r_needs_review': 'needs you: review findings left open: {n} ({f})',
         'report.open_findings': 'Open review findings ({n})',
         'report.r_files': 'files: {f}',
         'report.r_rules': 'rules: {d}',
@@ -621,6 +632,17 @@ STRINGS = {
         'sup.err_repeat': 'gözetmenin {where} adımı sürekli hata veriyor: {err} — ilk {at}; `nightlane doctor` çalıştır.',
         'sup.err_ok': 'gözetmenin {where} adımı yeniden çalışıyor.',
         'sup.err_now': 'gözetmenin {where} adımı sürekli hata veriyor: {err} ({at} itibarıyla {n} kez)',
+        'sup.verdict_ask': ('Yanıtını tek bir satırla bitir: `Safe to /clear` ya da `NOT safe to /clear — <yalnızca bu '
+                            'sohbette olan şey>`. Çalışan bir lane, gelecek bir bitiş/birleştirme notu ya da bekleyen '
+                            'bir birleştirme bu sohbeti tutmak için neden değildir: lane durumu diskte durur ve her '
+                            'SUPERVISOR EVENT kendi başına yeterlidir (okunacak planı söyler).'),
+        'sup.ctx_prompt': ('SUPERVISOR CONTEXT — bu sohbetin bağlamı {k}K token. Yalnızca bu sohbette olanları (sahibin '
+                           'kararları, sayılar, henüz diskte olmayan açık işler) {plan} dosyasına yaz, sonra yanıtını '
+                           '`Safe to /clear` ile bitir: nightlane bu sekmeyi o zaman temizler.'),
+        'sup.ctx_now': 'yönetici {tab}: bağlam {k}K',
+        'sup.ctx_safe': 'Safe to /clear',
+        'sup.ctx_not_safe': 'NOT safe: {why}',
+        'sup.ctx_no_verdict': 'karar satırı yok',
         'sup.draft_now': 'yönetici sekmesi {tab}: istem kutusunda {at} itibarıyla gönderilmemiş metin var, {n} uyandırma bekliyor ({waits})',
         'sup.draft_now_one': 'yönetici sekmesi {tab}: istem kutusunda {at} itibarıyla gönderilmemiş metin var, 1 uyandırma bekliyor ({waits})',
         'sup.draft_alert': 'yönetici sekmesi {tab} istem kutusunda {at} itibarıyla gönderilmemiş metin var; {waits} onu bekliyor. '
@@ -959,7 +981,7 @@ STRINGS = {
         'report.r_needs_tests': 'sana ihtiyaç var: yeni test hataları ({ids})',
         'report.r_needs_goal': 'sana ihtiyaç var: hedef dosyası yok',
         'report.r_landed': 'alındı, seni bekleyen bir şey yok',
-        'report.r_needs_review': 'sana ihtiyaç var: incelemede {n} düzeltilmesi gereken bulgu açık kaldı ({f})',
+        'report.r_needs_review': 'sana ihtiyaç var: incelemede {n} bulgu açık kaldı ({f})',
         'report.open_findings': 'Açık inceleme bulguları ({n})',
         'report.r_files': 'dosyalar: {f}',
         'report.r_rules': 'kurallar: {d}',

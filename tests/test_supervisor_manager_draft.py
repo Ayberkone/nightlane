@@ -172,10 +172,6 @@ class OwnerTold(Base):
         self.assertIn('2 wakes waiting', lines[0])
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 # ---- U2: one question before typing — backends.prompt_state(b, tab) → drafted / idle / busy / unknown
 PASTED = f'the reply\n{RULE}\n> [Pasted text #1 +12 lines]\n{RULE}\n  ? for shortcuts\n'
 MULTI_BLANK_FIRST = f'the reply\n{RULE}\n> \n  second line the owner typed\n{RULE}\n  ? for shortcuts\n'
@@ -415,3 +411,7 @@ class HiddenDraft(Base):
         mem = {'A': {'wake': 'lane A finished'}}
         self.lane_wakes(mem, T0)
         self.assertEqual(supervisor.jload(supervisor._drafts_path(), {}), {})
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -58,10 +58,12 @@ def _origin(d, a=None):
 
 
 def turns(files, since):
-    """Every prompt-like turn in these transcripts after `since`: {at, text, origin, file}. A turn with no recorded
-    origin is skipped (no ground truth to check against)."""
+    """Every prompt-like turn in these transcripts after `since`: {at, text, origin, file}, plus `after_error` (when
+    the reply it answers ended on an API error: that error's time). A turn with no recorded origin is skipped (no
+    ground truth to check against)."""
     out = []
     for f in files:
+        errs = {}  # uuid of a reply that ended on an API error -> its time
         try:
             if os.path.getmtime(f) < since:
                 continue
@@ -70,7 +72,7 @@ def turns(files, since):
             continue
         with fh:
             for line in fh:
-                if '"origin"' not in line:
+                if '"origin"' not in line and '"isApiErrorMessage"' not in line:
                     continue
                 try:
                     d = json.loads(line)
@@ -81,6 +83,8 @@ def turns(files, since):
                 at = ap.iso_epoch(d.get('timestamp'))
                 if at is None or at < since:
                     continue
+                if d.get('isApiErrorMessage') is True and d.get('uuid'):
+                    errs[d['uuid']] = at
                 text = origin = None
                 if d.get('type') == 'user' and isinstance((d.get('message') or {}).get('content'), str):
                     text, origin = d['message']['content'], _origin(d)
@@ -88,7 +92,8 @@ def turns(files, since):
                     a = d['attachment']
                     text, origin = a.get('prompt'), _origin(d, a)
                 if isinstance(text, str) and origin:
-                    out.append({'at': at, 'text': text, 'origin': origin, 'file': f})
+                    out.append({'at': at, 'text': text, 'origin': origin, 'file': f,
+                                'after_error': errs.get(d.get('parentUuid'))})
     return out
 
 
@@ -180,18 +185,39 @@ _NUDGE_FILLER = set('please pls plz ok okay now then so and hey hi yes yeah agai
                     'tabs pane panes lane lane\'s managing manager looks look idle lütfen tamam şimdi hadi evet ya '
                     'bak da de her şey herşey'.split())
 NUDGE_MAX_WORDS = 12
+NUDGE_REASON_WORDS = 4  # a short reason before the nudge: "internet is back, continue", "wifi was down, devam et"
+# Words left over (outside the nudge phrases) that turn a "continue" into its opposite: a negation, a stop, a later.
+# "don't stop" / "durma" are no such words: "don't stop, keep going" and "durma, devam et" are nudges.
+_NUDGE_NOT = set('don\'t dont not never stop stopping pause wait hold halt later tomorrow tonight dur durun bekle '
+                 'yarın sonra'.split())
+_NUDGE_NOT_RE = re.compile(r"\b(no (more|longer)|etme\w*|etmey\w*)\b")
+# A nudge phrase that tells the lane to go (not one that asks whether it moves): asked as a question it is a decision
+# for the agent ("continue?", "should I continue?"), not a nudge; "are you there?" and "stuck?" stay nudges.
+_NUDGE_GO_RE = re.compile(r'(continue|resume|proceed|pick up|carry on|go on|go ahead|keep|move|push|hadi'
+                          r'|devam( et(in)?| edin)?$)')
 
 
 def is_nudge(text):
-    """The owner typed this only to make a tab move: short, made of nudge phrases and filler, no task in it."""
+    """The owner typed this only to make a tab move: short, made of nudge phrases and filler, no task in it. A short
+    reason may come before the nudge (≤ 4 other words); after it at most 1 other word is left, so "continue with the
+    CSV export, but use semicolons" stays work. A negation, a stop or a later ("don't continue", "pause, continue
+    later", "devam etme") is never a nudge, nor a question whose only nudge is a go-word ("should I continue?").
+    One rule for selfcheck's owner-nudge count and for core.hook_prompt, which keeps a lane running on a nudge instead of pausing it (17 Dec: "internet is back, continue" paused a lane)."""
     t = (text or '').strip()
     if not t or ap.prompt_kind(t) or len(t.split()) > NUDGE_MAX_WORDS:
         return False
-    low = re.sub(r'[^\w\s\']', ' ', t.lower())
-    if not _NUDGE_RE.search(low):
+    low = re.sub(r'[^\w\s\']', ' ', t.lower().replace('\u2019', "'"))  # a typed "don’t" is "don't"
+    m = _NUDGE_RE.search(low)
+    if not m:
         return False
-    left = [w for w in _NUDGE_RE.sub(' ', low).split() if w not in _NUDGE_FILLER]
-    return len(left) <= 1
+    def other(part):
+        return [w for w in _NUDGE_RE.sub(' ', part).split() if w not in _NUDGE_FILLER]
+    rest = re.sub(r"\b(don't|dont|do not|never) stop\b", ' ', _NUDGE_RE.sub(' ', low))  # "don't stop, keep going"
+    if _NUDGE_NOT.intersection(rest.split()) or _NUDGE_NOT_RE.search(rest):
+        return False  # "don't continue", "stop, don't continue", "devam etme", "continue tomorrow"
+    if t.endswith('?') and all(_NUDGE_GO_RE.match(g.group(0)) for g in _NUDGE_RE.finditer(low)):
+        return False  # "continue?", "should I continue?": a question for the agent, not a push
+    return len(other(low[:m.start()])) <= NUDGE_REASON_WORDS and len(other(low[m.start():])) <= 1
 
 
 def _queue(state_dir):
@@ -233,13 +259,31 @@ OWNER_LINE = re.compile(r'(UN)?PAUSED at cycle|cycle \d+ scheduled .*after the o
 LOG_TS = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] (.*)')
 
 
-def _silent():
-    """The supervisor's SILENT (a running lane this quiet → it looks at the tab), read the way supervisor.py does."""
+def _sup_num(name, default):
+    """A supervisor setting, read the way supervisor.py does."""
     try:
-        return ap.config.get_float('NIGHTLANE_SUP_SILENT', 3000) if ap.config else \
-            float(os.environ.get('NIGHTLANE_SUP_SILENT') or 3000)
+        return ap.config.get_float(name, default) if ap.config else float(os.environ.get(name) or default)
     except (TypeError, ValueError):
-        return 3000.0
+        return float(default)
+
+
+def _silent():
+    """The supervisor's SILENT (a running lane this quiet → it looks at the tab)."""
+    return _sup_num('NIGHTLANE_SUP_SILENT', 3000)
+
+
+def resume_due():
+    """Seconds after a reply ends on an API error by which nightlane's own resume of it is due: the supervisor's
+    STALL_GRACE (lane and manager tabs alike, once the API answers) plus one tick (INTERVAL)."""
+    return _sup_num('NIGHTLANE_SUP_STALL_GRACE', 120) + _sup_num('NIGHTLANE_SUP_INTERVAL', 60)
+
+
+def beat_the_resume(t):
+    """The owner typed this turn in answer to a reply that ended on an API error, before nightlane's own resume of
+    it was due: they were faster than nightlane, which is no miss. 17 Dec 18:47: a reply died on "Your computer went
+    to sleep mid-response" and the owner typed "internet is back, continue" 17 s later."""
+    e = t.get('after_error')
+    return isinstance(e, (int, float)) and t['at'] - e < resume_due()
 
 
 _LOG_CACHE = {}
@@ -403,11 +447,15 @@ def manager_view(repo, at, sup):
     return parts
 
 
-def supervisor_view(state_dir, where, label, st, at):
-    """One line: why the supervisor did not move the tab itself when the owner nudged it at `at`."""
+def supervisor_view(state_dir, where, label, st, at, failed=None):
+    """One line: why the supervisor did not move the tab itself when the owner nudged it at `at` (`failed`: when the
+    reply the nudge answers ended on an API error)."""
     sup = log_lines(os.path.join(state_dir, 'supervisor', 'log'))
     parts = lane_view(state_dir, label, st or {}, at, sup) if where == 'lane' else \
         manager_view(label['repo'], at, manager_lines(state_dir, label['repo'], sup))
+    if isinstance(failed, (int, float)):
+        parts.insert(0, f'failed reply at {_hhmm(failed)}: nightlane\'s own resume was due by '
+                        f'{_hhmm(failed + resume_due())} and none came first')
     down = supervisor_down(sup, at)
     return '; '.join(([down] if down else []) + parts)
 
@@ -442,7 +490,7 @@ def _claims(state_dir, since, owner):
     states = tab_states(state_dir)
     for where, label, files in tabs(state_dir):
         for t in turns(files, since):
-            if t['origin'] != 'human' or not is_nudge(t['text']):
+            if t['origin'] != 'human' or not is_nudge(t['text']) or beat_the_resume(t):
                 continue
             if where == 'lane' and not _alive(state_dir, label['lane'], states.get(label['lane']), t['at']):
                 continue
@@ -480,7 +528,8 @@ def check_owner_nudge(state_dir, since):
             out.append(dict(label, id=fid, kind='owner-nudge', where=where, at=first['at'], last_at=ep[-1]['at'],
                             count=len(ep), text=' '.join(first['text'].split())[:160],
                             texts=[' '.join(t['text'].split())[:80] for t in ep[:3]], file=first['file'],
-                            view=supervisor_view(sd, where, label, states[sd].get(label.get('lane')), first['at'])))
+                            view=supervisor_view(sd, where, label, states[sd].get(label.get('lane')), first['at'],
+                                                 first.get('after_error'))))
     return sorted(out, key=lambda x: x['at'])
 
 

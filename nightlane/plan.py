@@ -517,6 +517,13 @@ OUTSIDE_WAIT = ('Never wait on a deploy, CI run or other slow outside job inside
                 '`NIGHTLANE: CONTINUE`, and check it ONCE next cycle.')
 
 
+# A `U1 Regression tests (fail today)` unit fails by design at its own commit; the tick checks accept that
+# (rules._fail_today_verify) and make the tests pass by the last tick (rules.check_fail_today). One line in render's
+# HARD RULES and the goal templates (tests/test_fail_today_tick.py TheRuleIsWritten keeps them in step).
+FAIL_TODAY = ('A unit titled `(fail today)` (its regression tests) is ticked with its own commit while its tests fail '
+              'there (failing, not unable to run); they must pass once the fix is ticked.')
+
+
 # A goal is for one lane by default. The rules that only matter when several lanes of one repo run
 # at once (other lanes' progress files and the handoff file, the manager, `nightlane-test-` tab names) live in an
 # opt-in block: render(multi=True), and in the goal template between the LANES_START/LANES_END comment lines, which
@@ -580,6 +587,7 @@ def render(idea, verify, branch=None, repo_name='this repo', issue=None, milesto
               '. Commit once per unit: `feat: U<n> <summary>`. Never push.',
               '- Do ONE unit per cycle, then append a block to the PROGRESS file (format at the end).',
               '- Tick a unit only with its commit: `- [x] U<n> Title. done: <sha>`, after its `verify:` passes.',
+              '- ' + FAIL_TODAY,
               '- ' + decide.RULE,
               '- ' + decide.ALREADY_DONE_SOLO,
               '- ' + OUTSIDE_WAIT,

@@ -301,9 +301,14 @@ def git_facts(st, at):
         return None, None
     if rows is None:
         return None, stat
-    last = rows[0]['ts'] if rows and rows[0].get('ts') else None
-    return {'count': len(rows), 'last_ts': last, 'last_age': int(at - last) if last else None,
-            'recent': [{'sha': r['sha'][:7], 'ts': r['ts'], 'subject': r['subject'][:200]} for r in rows[:5]],
+    own = rows
+    try:  # the count and the recent list: the lane's own commits, not what a merge of its base brought in
+        own = report.own_commits(st, rows)[0] if report else rows
+    except Exception:
+        own = rows
+    last = own[0]['ts'] if own and own[0].get('ts') else None
+    return {'count': len(own), 'last_ts': last, 'last_age': int(at - last) if last else None,
+            'recent': [{'sha': r['sha'][:7], 'ts': r['ts'], 'subject': r['subject'][:200]} for r in own[:5]],
             'rows': rows}, stat
 
 
