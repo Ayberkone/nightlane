@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.7.0 — 2026-12-19
 
 - **A fix whose test already exists passes the `tests` rule.** A commit that changes code but no test was rejected unless it said `no-test: <reason>`, even when it made a test that failed in the lane's last Verify-all check pass (on 19 Dec a lane's fix was "rejected twice" that way and the manager had to `nightlane accept` it). Now the tick check runs the tests that failed in its last Verify-all check (its gate log) again at such a commit; when one passes, the rule says `tests ok` with `fixes <test id>, red in the last check at <sha>`. A code change that turns nothing green still needs a test or `no-test:`.
