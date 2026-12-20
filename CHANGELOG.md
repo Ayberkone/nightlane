@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.7.2 — 2026-12-21
 
 - **A long reply whose suite just ended gets a few minutes to write up the result.** On 20 Dec a lane's Verify-all ran to about 31 minutes of one reply. The supervisor saw it running tests and held its alert, as it should. Two minutes later the suite was gone and the lane was ticking its goal file and committing, and the supervisor alerted "inside one reply for 32 min … press Esc there" 3 seconds before the lane said DONE. Now a long reply whose busy command (tests, a build) was last seen less than 5 minutes ago is not alerted yet. A reply still idle 5 minutes after its command ended is alerted as before, and the hard cap still alerts at once.
