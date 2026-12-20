@@ -394,11 +394,13 @@ def manager_lines(state_dir, repo, sup):
     (...)` do not name the tab, so with several managers registered each line is matched to one: a wake by the repo
     or a lane goal of that repo its text names; a /clear by the wake logged right after it (wake_manager clears
     first), else to the queue's `manager_surface` (tidy_manager clears only that tab). A line that names no manager
-    is nobody's. With one manager (or none) every line is its own."""
+    is nobody's. A line about unsent text in a manager tab's prompt is the manager's whose tab it names; a line that
+    the Mac slept is every manager's. With one manager (or none) every line is its own."""
     q = _queue(state_dir)
     regs = _managers(q)
     if len(regs) <= 1:
-        return [(ts, m) for ts, m in sup if m.startswith('manager woken') or m.startswith('manager tab /clear')]
+        return [(ts, m) for ts, m in sup if m.startswith('manager woken') or m.startswith('manager tab /clear')
+                or DRAFT_LINE.match(m) or SLEPT_LINE.match(m)]
     goals = {}
     for _s, st, _log in lane_logs(state_dir):
         g, r = os.path.basename(st.get('goal') or ''), _lane_repo(st)
@@ -417,7 +419,12 @@ def manager_lines(state_dir, repo, sup):
     tidy = next((r for r, tab in regs.items() if tab == q.get('manager_surface')), None)
     out = []
     for i, (ts, m) in enumerate(sup):
-        if m.startswith('manager woken'):
+        d = DRAFT_LINE.match(m)
+        if SLEPT_LINE.match(m):
+            who = repo  # the Mac slept for every tab
+        elif d:
+            who = next((r for r, tab in regs.items() if tab == d.group(1)), None)
+        elif m.startswith('manager woken'):
             who = wake_owner(m)
         elif m.startswith('manager tab /clear'):
             nxt = next(((t2, m2) for t2, m2 in sup[i + 1:] if t2 - ts <= CLEAR_THEN_WAKE
@@ -430,11 +437,52 @@ def manager_lines(state_dir, repo, sup):
     return out
 
 
+DRAFT_LINE = re.compile(r'manager tab (\S+): (?:unsent text in its prompt(?: \((.*?)\))? —|the unsent text is gone)')
+SLEPT_LINE = re.compile(r'slept (\d+) s — ')
+
+
+def draft_hold(at, sup):
+    """(since, excerpt) when unsent text in the manager's prompt held its wakes at `at`: the run of "unsent text in
+    its prompt" lines before `at` with no "the unsent text is gone" after them (a hold the supervisor did not look
+    at for a while is logged again, so the run's first line is when it began). None when nothing held it."""
+    since = text = None
+    for ts, m in sup:
+        d = DRAFT_LINE.match(m)
+        if ts > at or not d:
+            continue
+        if 'unsent text is gone' in m:
+            since = text = None
+        else:
+            since = since or ts
+            text = d.group(2) or text
+    return (since, text) if since else None
+
+
+def slept_before(at, sup):
+    """(seconds asleep in the hour before `at`, when the Mac last woke) from the supervisor's "slept N s" lines,
+    or None when it did not sleep then. 17 Dec: the owner typed "internet is back, continue" 14 s after the Mac
+    woke from a 38-min sleep, and the view said only "manager not woken in the hour before"."""
+    naps = [(ts, int(SLEPT_LINE.match(m).group(1))) for ts, m in sup
+            if SLEPT_LINE.match(m) and at - VIEW_BACK <= ts <= at]
+    if not naps:
+        return None
+    asleep = sum(min(n, ts - (at - VIEW_BACK)) for ts, n in naps)
+    return min(asleep, VIEW_BACK), naps[-1][0]
+
+
 def manager_view(repo, at, sup):
-    """What the supervisor saw of a manager tab when the owner nudged it: a draft blocking it, its last wake.
-    `sup` holds only this manager's lines (manager_lines)."""
+    """What the supervisor saw of a manager tab when the owner nudged it: a draft blocking it, the Mac asleep, its
+    last wake. `sup` holds only this manager's lines (manager_lines)."""
     back = [(ts, m) for ts, m in sup if at - VIEW_BACK <= ts <= at]
     parts = []
+    hold = draft_hold(at, sup)
+    if hold:
+        parts.append(f'manager wakes held since {_hhmm(hold[0])} by unsent text in its prompt'
+                     + (f' ({hold[1]})' if hold[1] else ''))
+    nap = slept_before(at, sup)
+    if nap:
+        parts.append(f'the Mac slept {_mins(nap[0])} of the hour before, woke {_hhmm(nap[1])}, '
+                     f'the nudge came {max(0, int(at - nap[1]))} s after')
     refused = [ts for ts, m in back if m.startswith('manager tab /clear (refused')]
     if refused:
         parts.append(f'manager tab had a draft ({len(refused)} /clear refused in the hour before, '

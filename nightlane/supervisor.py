@@ -55,6 +55,7 @@ from nightlane import turnlog  # noqa: E402  (what the lane's transcript says wh
 from nightlane import netcheck  # noqa: E402  (which link is down while a lane cannot reach the API)
 from nightlane import config  # noqa: E402  (close_finished_tabs)
 from nightlane import decide  # noqa: E402  (a landed lane stops asking)
+from nightlane import statusline  # noqa: E402  (the 7-day window: the weekly hold)
 from nightlane import __version__ as VERSION  # noqa: E402  (the package version, not a hand-kept tag)
 
 SUP_DIR = os.path.join(ap.STATE_DIR, 'supervisor')
@@ -90,6 +91,7 @@ FRESH = _num('NIGHTLANE_SUP_FRESH', 2 * 3600)      # an end first seen older tha
 MGR_NUDGE = _num('NIGHTLANE_SUP_MGR_NUDGE', 900)  # no lane of a manager's repo working this long → that manager is told
 MGR_NUDGE_CAP = _num('NIGHTLANE_SUP_MGR_NUDGE_CAP', 7200)  # re-nudge gaps double from MGR_NUDGE up to this
 MGR_REST = _num('NIGHTLANE_SUP_MGR_REST', 4 * 3600)  # a resting manager ("nothing can start", or nudges that changed nothing) is asked again after this
+WEEKLY_HOLD = _num('NIGHTLANE_SUP_WEEKLY_HOLD', 90)  # the 7-day window at this % with its reset ahead → no idle nudge, wakes name the week (0 = off)
 MGR_IDLE = _num('NIGHTLANE_SUP_MGR_IDLE', 900)    # manager tab unchanged this long + its last verdict "Safe to /clear" → clear it    # an unchained finish older than this is history, not news
 def _off_or_num(name, default):
     """A knob that also takes `off` (= 0, disabled)."""
@@ -154,7 +156,7 @@ BUSY_RE = backends.BUSY_RE
 
 
 def slog(msg):
-    os.makedirs(SUP_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)  # LOG's own directory: SUP_DIR moved alone leaves LOG where it was
     with open(LOG, 'a') as f:
         f.write(f'[{dt.datetime.now():%F %T}] {msg}\n')
 
@@ -168,7 +170,7 @@ def jload(path, default):
 
 
 def jsave(path, obj):
-    os.makedirs(SUP_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
     tmp = f'{path}.{os.getpid()}.tmp'
     with open(tmp, 'w') as f:
         json.dump(obj, f, indent=1)
@@ -178,7 +180,7 @@ def jsave(path, obj):
 @contextlib.contextmanager
 def queue_locked():
     """Re-read → change → temp+rename under one lock: the CLI and the daemon both write queue.json."""
-    os.makedirs(SUP_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(QUEUE), exist_ok=True)
     with open(QUEUE + '.lock', 'w') as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         q = jload(QUEUE, {})
@@ -1191,6 +1193,27 @@ def fruitful(e, repo, ended, code):
     return bool(code())
 
 
+def week_held(at):
+    """`(used, resets_at)` while the account's 7-day window is at or over WEEKLY_HOLD % with its reset still ahead
+    (statusline.weekly_held, a snapshot of any age), else None. Held: the idle nudge types nothing and the end and
+    dated-wait wakes say a restart now uses up the rest of the week. Running lanes are not touched (--max-weekly).
+    20 Dec: the week sat at 95–99 % from 01:38 to its 16:00 reset and every nudge reply spent more of it."""
+    return statusline.weekly_held(WEEKLY_HOLD, ap.STATE_DIR, at)
+
+
+def week_when(until, at):
+    """The reset as HH:MM, with the day in front when it is not today."""
+    d = dt.datetime.fromtimestamp(until)
+    return f'{d:%H:%M}' if d.date() == dt.datetime.fromtimestamp(at).date() else f'{d:%a %d %b %H:%M}'
+
+
+def week_note(at):
+    """One sentence for a wake that asks for a restart while the week is held; '' otherwise."""
+    held = week_held(at)
+    return (f" The account's 7-day window is at {held[0]:.0f} % until {week_when(held[1], at)}: a restart now uses up "
+            f"the rest of the week, so wait for the reset unless the owner says otherwise." if held else '')
+
+
 def nudge_due(e, repo, ended, at):
     """When the next nudge of a quiet spell is due. First: MGR_NUDGE after the spell began. Then the gap doubles
     from MGR_NUDGE (15, 30, 60 min) up to MGR_NUDGE_CAP (2 h). When the next step is due and the manager sits idle,
@@ -1403,6 +1426,16 @@ def nudge_idle_managers(q, mem, at, all_lanes):
     if not regs:
         mem.pop('~mgrstat', None)
         return
+    held, was = week_held(at), mem.get('~weekhold')
+    if held and not was:
+        slog(f"weekly hold on: the week is at {held[0]:.0f} % until {week_when(held[1], at)}; "
+             f"no idle nudge until the reset (NIGHTLANE_SUP_WEEKLY_HOLD={WEEKLY_HOLD:g})")
+    elif was and not held:
+        slog('weekly hold off: the idle nudge runs on its schedule again')
+    if held:
+        mem['~weekhold'] = list(held)
+    else:
+        mem.pop('~weekhold', None)
     busy, quiet, ended, rows = {}, {}, {}, []
     for s, st in all_lanes:
         tab = (route(q, st) or {}).get('surface')
@@ -1445,6 +1478,9 @@ def nudge_idle_managers(q, mem, at, all_lanes):
         e['tab'] = tab
         if 'done' in e:  # a record from before the backoff: its one nudge counts as the first step
             e.update(last=e.pop('done'), step=1)
+        if held:  # nothing typed, no step, no nudge judged; the spell keeps its start, so the reset nudges at once
+            row.update(since=e['since'], due=held[1], rest=e.get('rest') or False, held=[*held, WEEKLY_HOLD])
+            continue
         due = nudge_due(e, repo, ended.get(tab), at)
         row.update(since=e['since'], due=due, rest=e.get('rest') or False)  # True: the phrase; 'fruitless'
         if at < due:
@@ -1493,7 +1529,12 @@ def nudge_lines(mem=None, at=None):
                 cc = r['cmd_cap'] if isinstance(r['cmd_cap'], list) else [r['cmd_cap'], MGR_CMD_CAP]  # older: a name
                 now += f" (manager command {cc[0]} busy past the {cap_text(cc[1])} cap)"
             nxt = hm(r.get('due'))
-            if r.get('rest') == 'fruitless':
+            if isinstance(r.get('held'), list) and len(r['held']) == 3:
+                u, until, level = r['held']
+                # the next nudge is the reset; say its day when it is not today, and say the time once
+                nxt = (f"{week_when(until, at)} (held: the week is at {u:.0f} % until then, "
+                       f"NIGHTLANE_SUP_WEEKLY_HOLD={level:g})")
+            elif r.get('rest') == 'fruitless':
                 nxt = (f'{nxt} (resting: {FRUITLESS_REST} nudges changed nothing; lifts on a lane, a code commit, '
                        f'an owner decision or at {nxt})')
             elif r.get('rest'):
@@ -1810,6 +1851,10 @@ def api_watch(all_lanes, mem, at):
 
 
 LONG_TURN_PRIME = 300  # the process table is first read this long before the limit
+# A long reply whose busy command (tests, a build) was last seen this recently is not alerted yet: the lane is writing
+# up what the command gave. 20 Dec: weekly-hold's Verify-all ended at ~31 min and the alert ("press Esc") fired at
+# 32 min, 3 s before the lane said DONE. The hard cap still alerts.
+LONG_TURN_TAIL = 300
 
 
 def long_turn_cap_secs(st=None):
@@ -1840,23 +1885,32 @@ def lane_roots(s, st, rows):
 def busy_command(s, st, m, at, table=None):
     """The short name of a command the lane's session runs that gained CPU time since the
     last read ('tests' for a test runner, else e.g. 'make'), or None (nothing busy, or the process table / the
-    lane's pid cannot be read: then the long-turn alert works as before). The last read is kept in
-    mem['long_turn_cpu'] = {'at', 'since', 'cpu': {pid: seconds}, 'cmd'}; reads closer than proctree.MIN_GAP reuse it."""
+    lane's pid cannot be read: then the long-turn alert works as before). A test slot the lane holds for its reply
+    counts too, wherever its holder runs (a suite started with `&` leaves the tab's tree). The last read is kept in
+    mem['long_turn_cpu'] = {'at', 'since', 'cpu': {pid: seconds}, 'cmd', 'busy_at'}; reads closer than proctree.MIN_GAP
+    reuse it. `busy_at` = the last read in this reply that saw a command busy (long_turn's LONG_TURN_TAIL)."""
     last = m.get('long_turn_cpu') if isinstance(m.get('long_turn_cpu'), dict) else {}
     if last.get('since') != st.get('cycle_started'):
         last = {}  # a read from an earlier reply says nothing about this one
     if isinstance(last.get('at'), (int, float)) and 0 <= at - last['at'] < proctree.MIN_GAP:
         return last.get('cmd')
-    if not (isinstance(st.get('runner_pid'), int) or getattr(bk(s), 'name', None) in ('cmux', 'claude-bg')):
+    from nightlane import slots
+    try:  # a suite the lane holds a test slot for counts wherever it runs (slots.lane_holders: 20 Dec, `( … ) &`)
+        held = slots.lane_holders(s, st)
+    except (OSError, ValueError, TypeError):
+        held = []
+    known = isinstance(st.get('runner_pid'), int) or getattr(bk(s), 'name', None) in ('cmux', 'claude-bg')
+    if not (known or held):
         return None  # no way to find the lane's pids: do not read the process table at all
     rows = (table or proctree.table)()
-    roots = lane_roots(s, st, rows) if rows else []
-    if not roots:
+    roots = lane_roots(s, st, rows) if rows and known else []
+    if not rows or not (roots or held):
         m.pop('long_turn_cpu', None)
         return None
-    row, now = proctree.busy(rows, roots, last.get('cpu') if last else None)
+    row, now = proctree.busy(rows, roots, last.get('cpu') if last else None, held)
     cmd = proctree.short_name(row['cmd']) if row else None
-    m['long_turn_cpu'] = {'at': at, 'since': st.get('cycle_started'), 'cpu': now, 'cmd': cmd}
+    m['long_turn_cpu'] = {'at': at, 'since': st.get('cycle_started'), 'cpu': now, 'cmd': cmd,
+                          'busy_at': at if cmd else last.get('busy_at')}
     return cmd
 
 
@@ -1998,6 +2052,10 @@ def long_turn(s, st, m, at):
             return mark  # running tests / a build: no alert until it goes idle or the hard cap passes
     else:
         mark.pop('cmd', None)
+        busy_at = (m.get('long_turn_cpu') or {}).get('busy_at')
+        if (isinstance(busy_at, (int, float)) and 0 <= at - busy_at < LONG_TURN_TAIL
+                and at - since - waited < long_turn_cap_secs(st)):
+            return mark  # a command ended moments ago: the reply is writing up its result (ticks, commit, summary)
     tell_long_turn(s, st, m, mark, at)
     return mark
 
@@ -2404,7 +2462,7 @@ def end_alert(s, st, m, q, at):
         head = t('sup.end_left', name=name, n=left) if left else t('sup.end', name=name)
         what = (f'{name} ended with work left ({left} units open): restart? It finished ({st["finished_reason"]}) '
                 f'{where} while still moving, and nothing is queued behind it; `{restart_cmd(st)}` gives it a fresh '
-                f'window.') if left else \
+                f'window.{week_note(at)}') if left else \
             f'{name} finished ({st.get("finished_reason") or "?"}) {where} and nothing is queued behind it.'
         alert(m, f'end:{name}:{st["finished_at"]}', head + (t('sup.end_qs', qs=qs) if qs else ''),
               what + (f' Owner questions: {qs}' if qs else '') + handoff.pointer(st), st=st, head=head, asks=True)
@@ -2480,7 +2538,7 @@ def waits_over(all_lanes, mem, at):
             alert(mem.setdefault(s, {}), f'wait:{tag}', t('sup.wait_over', unit=w['id'], name=name, day=said),
                   f"{w['id']} of {name} waited until {said} (BLOCKED(wait): {w.get('until')}); the date has come and "
                   f"the lane is parked (finished). Check the condition, then resume it with `{parked_cmd(st)}` or "
-                  f"re-plan the unit in its goal file." + handoff.pointer(st), st=st)
+                  f"re-plan the unit in its goal file.{week_note(at)}" + handoff.pointer(st), st=st)
 
 
 def headless_finish(s, st, m, q, at, deliver=True):

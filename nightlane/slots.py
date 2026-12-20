@@ -174,6 +174,28 @@ def owns(s, st, rec):
     return cwd == root or cwd.startswith(root.rstrip(os.sep) + os.sep)
 
 
+def lane_holders(s, st, d=None):
+    """[pid] of the live processes that hold a test slot now for a run of lane `s` (state `st`) that is part of its
+    reply (its `nightlane verify --suite`, the tick gate): not the DETACHED start baseline, not a land check. The
+    supervisor counts their CPU as the reply's wherever they sit in the process table. 20 Dec: a lane started its suite
+    as `( nightlane verify … --suite … ) &` from a tool call; the subshell outlived the call and went under launchd, out
+    of the tab's process tree, and the 30-min long-reply alert fired 28 min into a healthy run."""
+    d = d or slot_dir()
+    try:
+        names = sorted(n for n in os.listdir(d) if n.startswith('slot-') and n.endswith('.lock'))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        rec = _read(os.path.join(d, n))
+        if not isinstance(rec, dict) or rec.get('branch') or rec.get('kind') in DETACHED:
+            continue
+        pid = rec.get('pid')
+        if isinstance(pid, int) and not isinstance(pid, bool) and _alive(pid) and owns(s, st, rec):
+            out.append(pid)
+    return out
+
+
 def lane_land(s, st, d=None, ws=None):
     """`nightlane land`'s check of lane `s` (state `st`) running now: ('checking', branch) while a live process holds a
     test slot for it, ('waiting for a test slot', branch) while its ticket queues, else None. A land names the landed

@@ -12,8 +12,10 @@ someone reads it (`read`):
 `duration` is monotonic (it stops while the Mac sleeps); `slept` (seconds) is added when the wall clock ran more than
 2 min past it, i.e. the machine slept during the run.
 
-Failing test ids are read from unittest (`FAIL: test_x (mod.Class)` / `ERROR: …`) and pytest (`FAILED path::test`,
-`ERROR path::test`) output. Settings: `baseline = off` (NIGHTLANE_BASELINE) or `--no-baseline` skip it;
+Failing test ids are read from unittest (`FAIL: test_x (mod.Class)` / `ERROR: …`), pytest (`FAILED path::test`,
+`ERROR path::test`), vitest (` FAIL  file > test`: id `file > test`) and jest (`FAIL file`, then `  ● describe › test`:
+id `file > describe › test`) output; a pnpm workspace line prefix (`<package dir> <script>: `) puts the package dir in
+front of the file. Settings: `baseline = off` (NIGHTLANE_BASELINE) or `--no-baseline` skip it;
 `baseline_timeout` (NIGHTLANE_BASELINE_TIMEOUT: minutes, or a duration like 30m / 1h). Without it the timeout
 follows the repo: twice the longest full Verify-all run measured in the repo (its main checkout, so every lane worktree
 counts) in the last 14 days, never under 20 min, at most 2 h. The measured runs are finished baselines (`home` names
@@ -44,6 +46,8 @@ RUNS_FILE = 'suite-runs.jsonl'  # final runs and land checks: {"home", "secs", "
 RUNS_KEEP = 200  # rows kept in RUNS_FILE
 OFF_WORDS = ('off', '0', 'false', 'no', 'none')
 TAIL_LINES = 20
+IDS = 2  # a baseline record's `ids`: the reader that also reads vitest and jest ids recorded it (absent: only
+         # unittest and pytest ids could be recorded, so a JavaScript id the gate reads now is not "new")
 GIT_TIMEOUT = 120
 
 # unittest: "FAIL: test_x (tests.test_a.T)" (3.9/3.10) or "FAIL: test_x (tests.test_a.T.test_x)" (3.11+),
@@ -51,15 +55,34 @@ GIT_TIMEOUT = 120
 UNITTEST_RE = re.compile(r'^(FAIL|ERROR): (\S+) \(([^)\s]+)\)')
 # pytest's short summary: "FAILED tests/test_a.py::test_x - AssertionError" / "ERROR tests/test_b.py - ImportError"
 PYTEST_RE = re.compile(r'^(FAILED|ERROR) (\S+?)(?: - .*)?$')
+# vitest's "Failed Tests" block: " FAIL  test/a.test.ts > suite > test" (maybe " |project| " before the file), or a
+# file that could not run: " FAIL  test/a.test.ts [ test/a.test.ts ]"
+VITEST_RE = re.compile(r'^\s*FAIL\s+(?:\|[^|]+\|\s+)?(\S+) (?:> (.+?)|\[ \S+ \])\s*$')
+# jest: "FAIL src/a.test.js" or "FAIL src/a.test.js (5.1 s)" per file, "PASS …" per passing file, then
+# "  ● describe › test" per failing test of the last FAIL file ("  ● Console" is logged output, not a test)
+JEST_FILE_RE = re.compile(r'^\s*(FAIL|PASS) (\S+)(?: \([^)]*\))?\s*$')
+JEST_TEST_RE = re.compile(r'^\s+● (.+?)\s*$')
+# pnpm's workspace prefix on every line of `pnpm -r <script>`: "packages/server test: …"
+WORKSPACE_RE = re.compile(r'^(\S+) (\S+?): (.*)$')
 
 
 SLEPT_NOTE_SECS = 120  # as core.SLEPT_NOTE_SECS: wall past monotonic by more than this = the machine slept
 
 
-def parse_failures(output):
-    """The failing test ids in a test run's output, in order, without duplicates ([] when none can be read)."""
+def parse_failures(output, js=True):
+    """The failing test ids in a test run's output, in order, without duplicates ([] when none can be read).
+    js=False reads only unittest and pytest ids (what a baseline recorded before vitest and jest ids were read)."""
     ids = []
-    for line in (output or '').splitlines():
+    for _, tid in id_lines(output, js):
+        if tid not in ids:
+            ids.append(tid)
+    return ids
+
+
+def id_lines(output, js=True):
+    """(line index, test id) for every line of `output` that names a failing test, repeats included."""
+    jest_file = {}
+    for i, line in enumerate((output or '').splitlines()):
         line = line.rstrip()
         m = UNITTEST_RE.match(line)
         if m:
@@ -67,12 +90,40 @@ def parse_failures(output):
             tid = where if where.endswith('.' + name) else f'{where}.{name}'
         else:
             m = PYTEST_RE.match(line)
-            if not m or ('::' not in m.group(2) and not m.group(2).endswith('.py')):
-                continue
-            tid = m.group(2)
-        if tid not in ids:
-            ids.append(tid)
-    return ids
+            if m and ('::' in m.group(2) or m.group(2).endswith('.py')):
+                tid = m.group(2)
+            else:
+                tid = _js_id(line, jest_file) if js else None
+                if not tid:
+                    continue
+        yield i, tid
+
+
+def _js_id(line, jest_file):
+    """The vitest or jest test id `line` names, or None; `jest_file` keeps the last jest FAIL file per package."""
+    for pkg, rest in ((None, line), *_workspace(line)):
+        m = VITEST_RE.match(rest)
+        if m:
+            where = _in_pkg(pkg, m.group(1))
+            return f'{where} > {m.group(2)}' if m.group(2) else where
+        m = JEST_FILE_RE.match(rest)
+        if m:
+            jest_file[pkg] = _in_pkg(pkg, m.group(2)) if m.group(1) == 'FAIL' else None
+            return None
+        m = JEST_TEST_RE.match(rest)
+        if m and jest_file.get(pkg) and m.group(1) != 'Console':
+            return f'{jest_file[pkg]} > {m.group(1)}'
+    return None
+
+
+def _workspace(line):
+    """[(package dir, the rest of the line)] for a line with pnpm's workspace prefix, else []."""
+    m = WORKSPACE_RE.match(line)
+    return [(m.group(1), m.group(3))] if m else []
+
+
+def _in_pkg(pkg, path):
+    return f"{pkg.rstrip('/')}/{path}" if pkg and pkg not in ('.', './') else path
 
 
 def summarize(output, rc):
@@ -331,7 +382,7 @@ def run(out_path, cmd, repo, sha, cwd, timeout, lane=None):
     if rc is None:
         res.update(status='timeout', exit=None, failed=[], tail=output.rstrip().splitlines()[-TAIL_LINES:])
     else:
-        res.update(status='done', exit=rc, **summarize(output, rc))
+        res.update(status='done', exit=rc, ids=IDS, **summarize(output, rc))
     res['finished'] = int(time.time())
     if wt:
         _git(repo, 'worktree', 'remove', '--force', wt)

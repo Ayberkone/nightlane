@@ -110,6 +110,17 @@ OVERNIGHT_RE = re.compile(
 # '[Subagent hand-back]': a subagent the tab's own agent started reports back as a new turn (9 Dec: the 253 and 255
 # lanes' review subagents reporting in paused those lanes as "the owner typed in the tab", 7 times in one day).
 SYSTEM_TURN_MARKERS = ('<task-notification>', '<system-reminder>', '[SYSTEM NOTIFICATION', '[Subagent hand-back]')
+# Claude Code types some turns itself, as plain text with no marker around it. 20 Dec 16:01: at the weekly reset it sent
+# "Your claude.ai usage limit has reset. Continue the task …" (transcript origin `auto-continuation`) into the tabs that
+# had hit the limit; owner_typed took it for the owner typing. Matched at the start only: an owner may quote it.
+CLAUDE_AUTO_TURN_RE = re.compile(r'\s*Your (?:claude\.ai )?usage limit has reset\b')
+
+
+def system_turn(prompt):
+    """A system / self-started turn (task notification, reminder, subagent hand-back, Claude Code's own
+    continuation), not anyone typing."""
+    text = prompt or ''
+    return any(k in text for k in SYSTEM_TURN_MARKERS) or bool(CLAUDE_AUTO_TURN_RE.match(text))
 
 
 def now():
@@ -862,7 +873,7 @@ def resume_prompt(st):
 
 def _review_refused_note(st):
     from nightlane import review
-    return review.refused_note(st)
+    return ' '.join(x for x in (review.refused_note(st), review.owner_note(st)) if x)
 
 
 CRASH_ENV = 'NIGHTLANE_CRASH_AT'  # `recover` sets it (epoch) on the `resume` it runs after a terminal crash
@@ -1937,6 +1948,10 @@ def end_cycle(st, s, marker, streak):
     from nightlane import review
     if marker in ('DONE', 'CONTINUE') and review.due(st) and not budget_left(st):
         # Every unit ticked → one review in a fresh context (/clear + the review prompt) before the lane is done
+        try:  # the review cycle's own reply is the reviewer's: owner_push checks the agent's DONE reply instead
+            st['owner_reply'] = {'text': last_reply(s)}
+        except Exception:
+            st.pop('owner_reply', None)
         st['cycle'] += 1
         st['agents_this_cycle'] = 0
         st['review_pending'] = len(review.state(st)['rounds']) + 1
@@ -1999,7 +2014,7 @@ def owner_typed(prompt):
     """The owner typed this turn into the tab by hand: not one of nightlane's prompts, not a system turn, not a peer
     session's message, not text nightlane types in (an inbox answer, a reminder)."""
     text = prompt or ''
-    if not text.strip() or prompt_kind(text) or is_peer_message(text) or any(k in text for k in SYSTEM_TURN_MARKERS):
+    if not text.strip() or prompt_kind(text) or is_peer_message(text) or system_turn(text):
         return False
     m = _PASTED_RE.match(text)
     return not TYPED_BY_NIGHTLANE_RE.match(text[m.end():] if m else text.lstrip())
@@ -2349,7 +2364,7 @@ def hook_prompt(payload):
     prompt = payload.get('prompt') or ''
     kind = prompt_kind(prompt)
     st = load()
-    if not kind and any(k in prompt for k in SYSTEM_TURN_MARKERS):
+    if not kind and system_turn(prompt):
         return 0  # a system / self-started turn, not the owner talking
     if st and st.get('status') in ('running', 'stalled') and st.get('backend') != 'headless' and owner_typed(prompt) \
             and owner_nudged(prompt):
@@ -2869,6 +2884,39 @@ HOOKS = {'hook-stop': hook_stop, 'hook-prompt': hook_prompt, 'hook-agent': hook_
          'hook-message': hook_message, 'hook-subagent': hook_subagent,
          'hook-tool': lambda p: 0,
          'hook-notify': hook_notify, 'hook-stopfail': hook_stopfail}
+GUARD_HOOKS = ('hook-bash', 'hook-message')  # they deny a `git push` / a SendMessage: they hold for every session
+
+
+def unattended_session(env=None):
+    """The Claude Code session that fired this hook has no person at it: `claude -p` or the Agent SDK. Claude Code
+    gives its hooks and tools CLAUDE_CODE_SESSION_ATTENDED=1 in an interactive session and 0 otherwise; without it
+    (an older Claude Code), CLAUDE_CODE_ENTRYPOINT=sdk-… still names a print / SDK session."""
+    env = os.environ if env is None else env
+    att = (env.get('CLAUDE_CODE_SESSION_ATTENDED') or '').strip()
+    if att in ('0', '1'):
+        return att == '0'
+    return (env.get('CLAUDE_CODE_ENTRYPOINT') or '').startswith('sdk-')
+
+
+def nested_session(env=None):
+    """This hook comes from a session with no person at it that runs inside a tab: a lane's script or test ran
+    `claude -p` in the tab's tool shell, which hands the tab's id down. It is not the tab's own agent. A headless or
+    claude-bg lane's agent has no person at it by design; nightlane starts it with NIGHTLANE_HEADLESS=1, and it is
+    the lane."""
+    env = os.environ if env is None else env
+    return env.get('NIGHTLANE_HEADLESS') != '1' and unattended_session(env)
+
+
+def stamp_heartbeat(s):
+    """Only a live lane's `heartbeat` time (see heartbeat): the lane is working, but the session that fired the hook
+    is one nested in its tab, so its id and transcript are not the agent's."""
+    try:
+        st = load(s)
+        if st and st.get('status') in ('running', 'stalled', 'paused'):
+            st['heartbeat'] = int(time.time())
+            save(st, s)
+    except Exception:
+        pass
 
 
 def type_cmd(argv):
@@ -3229,6 +3277,16 @@ def cli(argv):
             return 0  # not inside cmux → nightlane can't type into the tab; stay out of the way
         if not isinstance(payload, dict):
             payload = {}
+        if nested_session():
+            # 19 Dec 18:17: a lane's own script ran `claude -p` in the lane tab's tool shell. That session's hooks carry
+            # the tab's id (CMUX_SURFACE_ID is handed down), so its first prompt read as the owner typing and paused
+            # the lane. It is work the tab's agent runs, not the tab: the push and message guards still hold for it,
+            # and it stamps the lane's heartbeat (the lane is working). It never pauses or nudges the lane, ends a
+            # cycle, blocks the lane on its own API errors, or becomes the tab's, the lane's or the manager's session.
+            if cmd in GUARD_HOOKS:
+                return HOOKS[cmd](payload)
+            stamp_heartbeat(s)
+            return 0
         if cmd in ('hook-prompt', 'hook-agent', 'hook-bash', 'hook-tool'):
             clear_attention(s, f"{cmd[5:]} {payload.get('tool_name') or ''}".strip(), work=cmd != 'hook-prompt')
             if cmd != 'hook-prompt':

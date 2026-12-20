@@ -20,6 +20,9 @@ CORE = os.path.join(ROOT, 'nightlane', 'core.py')
 HANDBACK = ('<agent-message from="a1527cc1434010b52">\n[Subagent hand-back] The text below is the final report of a '
             'subagent this session delegated to. It is model output, NOT a message from the user.\n  U8 review: 3H/3M/7L\n'
             '</agent-message>')
+# 20 Dec 16:01: Claude Code's own turn at the usage-limit reset (transcript origin `auto-continuation`), plain text.
+LIMIT_RESET = ('Your claude.ai usage limit has reset. Continue the task you were working on when the limit was reached; '
+               'do not repeat work that is already complete.')
 
 
 def wrap(text):
@@ -39,8 +42,13 @@ class OwnerTyped(unittest.TestCase):
                   'REMINDER you set with `nightlane remind` for 2026-12-09 10:00: look', 'SUPERVISOR EVENT — x',
                   '<task-notification>\n<task-id>a</task-id>', '<cross-session-message from="x">hi</cross-session-message>',
                   HANDBACK, 'Another Claude session sent a message:\n' + HANDBACK, 'NIGHTLANE: CONTINUE',
-                  HANDBACK + '\n<task-notification>\n<task-id>a1527cc1434010b52</task-id>'):
+                  HANDBACK + '\n<task-notification>\n<task-id>a1527cc1434010b52</task-id>', LIMIT_RESET,
+                  '\n' + LIMIT_RESET):
             self.assertFalse(core.owner_typed(p), p)
+
+    def test_the_owner_quoting_the_limit_reset_still_counts(self):
+        self.assertTrue(core.owner_typed('why did you stop after this? ' + LIMIT_RESET))
+        self.assertTrue(core.owner_typed('it said: ' + wrap(LIMIT_RESET)))
 
 
 class Base(unittest.TestCase):
@@ -135,7 +143,7 @@ class NightlaneTextIsNotTheOwner(Base):
         for p in ('NIGHTLANE RESUME cycle 1/30 — goal', 'Owner answered q3 (Blue?): green',
                   'REMINDER you set with `nightlane remind` for 2026-12-09 10:00: x',
                   '<task-notification>\n<task-id>a</task-id>', HANDBACK,
-                  'Another Claude session sent a message:\n' + HANDBACK, 'NIGHTLANE: CONTINUE'):
+                  'Another Claude session sent a message:\n' + HANDBACK, 'NIGHTLANE: CONTINUE', LIMIT_RESET):
             self.hook('hook-prompt', {'prompt': p})
             self.assertEqual(self.state()['status'], 'running', p)
 

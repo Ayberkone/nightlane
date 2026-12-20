@@ -344,6 +344,8 @@ def record(st, s, text, agent=None):
     r = state(st)
     n = len(r['rounds']) + 1
     today = core.now().date().isoformat()
+    if isinstance(st.get('owner_reply'), dict):
+        st['owner_reply']['cycle'] = st.get('cycle')  # this cycle's reply is the reviewer's (owner_push)
     findings, readable = parse(text)
     must = [f for f in findings if f['kind'] == 'must-fix']
     nits = [f for f in findings if f['kind'] == 'nit']
@@ -397,11 +399,15 @@ def record(st, s, text, agent=None):
     return 'CONTINUE' if ids else 'DONE'
 
 
-def hold_done(st, s, marker):
+def hold_done(st, s, marker, reply=None):
     """A DONE while the fallback Review unit is open becomes CONTINUE (with an event): the lane only finishes
-    DONE with every unit ticked. Returns the marker to use."""
+    DONE with every unit ticked. A DONE whose reply (`reply`, else the tab's last reply) or newest progress block
+    names owner questions that were never asked becomes CONTINUE once per lane (owner_push).
+    Returns the marker to use."""
     left = fallback_open(st) if marker == 'DONE' else []
     from nightlane import core
+    if isinstance(st.get('owner_push'), dict):
+        st['owner_push'].pop('note', None)  # the push's prompt line is shown for one cycle only
     if marker != 'DONE':
         st.pop('done_refused', None)  # a CONTINUE breaks a run of refused DONEs
     r = st.get('review') or {}
@@ -431,7 +437,52 @@ def hold_done(st, s, marker):
         refused(st, still)
         return 'CONTINUE'
     st.pop('done_refused', None)
-    return marker
+    return owner_push(st, s, reply)
+
+
+def owner_push(st, s, reply=None):
+    """A DONE over owner questions named in prose but never asked (GitHub issue #2): the first time in a lane →
+    CONTINUE with an event, and the next prompt says to ask them (owner_note). Any later DONE goes through, however
+    the agent reworded its mentions, and the hand-off quotes them as never asked (st['owner_unasked']). At most one
+    push per lane, and it never counts as a refused DONE, so the lane still ends DONE, not stopped.
+    After a review cycle the tab's last reply is the reviewer's: the agent's reply from the DONE that scheduled the
+    review (st['owner_reply'], kept by core.end_cycle, marked by record) is checked instead."""
+    from nightlane import core, handoff
+    kept = st.get('owner_reply') if isinstance(st.get('owner_reply'), dict) else {}
+    if reply is None and kept.get('cycle') is not None and kept.get('cycle') == st.get('cycle'):
+        reply = kept.get('text')
+    if reply is None:
+        try:
+            reply = core.last_reply(s)
+        except Exception:
+            reply = None
+    said = handoff.unasked_mentions(st, reply)
+    push = st.get('owner_push') if isinstance(st.get('owner_push'), dict) else {}
+    if not said and push.get('said') and not handoff.settled(st, reply, push.get('asked', 0)):
+        said = list(push['said'])  # the reply after the push just left them out: still never asked
+    st['owner_unasked'] = said
+    if not said:
+        return 'DONE'
+    if push.get('said'):  # pushed once already: a reworded reply must not hold the lane again
+        return 'DONE'
+    st['owner_push'] = {'said': said, 'note': True, 'asked': len(st.get('questions') or [])}
+    core.event('rules', st, s, f"the agent said DONE naming owner question{'s' if len(said) != 1 else ''} it never "
+                               f"asked (\"{said[0][:120]}\") — one more cycle to ask them; a second DONE ends the "
+                               f"lane and the hand-off quotes them")
+    return 'CONTINUE'
+
+
+def owner_note(st):
+    """One line for the next prompt after owner_push, or ''."""
+    push = st.get('owner_push') if isinstance(st.get('owner_push'), dict) else {}
+    if not push.get('note') or not push.get('said'):
+        return ''
+    quoted = '; '.join(f'"{m}"' for m in push['said'][:3])
+    return (f"nightlane held your last `NIGHTLANE: DONE`: your reply or newest progress block names owner questions "
+            f"that were never asked ({quoted}). Run `nightlane ask` for each owner question you mentioned "
+            f"(`nightlane ask \"<question>\" --option <a> --option <b> --recommend 1`), or, if there are none, write "
+            f"in the progress file that there are none (\"Owner questions: none\"). Then end with `NIGHTLANE: DONE` "
+            f"again.")
 
 
 REFUSED_LIMIT = 2  # DONE refused this many cycles in a row with nothing new ticked → the lane ends (never as DONE)

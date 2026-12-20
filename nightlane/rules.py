@@ -276,10 +276,10 @@ GATE_OUTPUT = ' (output: {})'
 _OUTPUT_RE = re.compile(r' \(output: [^()]+\)$')
 
 
-def _gate_log(log_path, cmd, sha, runs):
+def _gate_log(log_path, cmd, sha, runs, notes=None):
     """Keep the gate's last Verify-all check (command, sha, then exit code and full output of each run: one, or
-    two after a U8 rerun) in `log_path`, replacing the one before. True when written. Never raises: the log is
-    evidence, not control."""
+    two after a U8 rerun) in `log_path`, replacing the one before. `notes` {run index: line} goes above that run's
+    result (the load wait before a rerun). True when written. Never raises: the log is evidence, not control."""
     if not log_path:
         return False
     try:
@@ -291,6 +291,8 @@ def _gate_log(log_path, cmd, sha, runs):
                 exit_text = 'timed out' if rc is None else f'exit {rc}'
                 if len(runs) > 1:
                     f.write(f'\n--- run {i} of {len(runs)} ---\n')
+                if (notes or {}).get(i - 1):
+                    f.write(notes[i - 1] + '\n')
                 f.write(f'result: {exit_text}\n\n{output or ""}')
         os.replace(tmp, log_path)
         return True
@@ -344,20 +346,90 @@ def _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote, slot=True
     if not isinstance(base, dict) or base.get('status') != 'done':
         return True, 'verify-all', skip_detail(base)
     timeout = timeout or _baseline.timeout_secs()
-    runs = []
+    runs, notes = [], {}
     try:
         runs.append(_baseline._run_cmd(cmd, where, timeout, slot=slot))
-        res, new = _judge(*runs[0], sha, base, timeout)
-        if new:  # a new failure may be a flaky test; it rejects only when a second run still has one
+        rc, out = runs[0]
+        res, new = _judge(rc, out, sha, base, timeout)
+        # a red run may be a flaky test or load, with any runner: it rejects only when a second run is red too. Not
+        # rerun: a run that did not finish (a second would double a long wait) or a command that could not start
+        # (a run with new failing ids is rerun anyway, as before: a test's own traceback may read like cant_run).
+        if not res[0] and rc is not None and (new or not cant_run(out, rc)):
+            load = wait_for_load()
+            if load.get('note'):
+                notes[1] = load['note']
             runs.append(_baseline._run_cmd(cmd, where, timeout, slot=slot))
-            res2, _ = _judge(*runs[1], sha, base, timeout)
+            res2, new2 = _judge(*runs[1], sha, base, timeout)
+            first = _baseline._ids_text(new, 5) if new else f'exit {rc}'
             res = res2 if not res2[0] else (True, 'verify-all', (f'Verify-all at {sha[:7]} passed on rerun '
-                                                                 f'(first run: {_baseline._ids_text(new, 5)})'))
+                                                                 f'(first run: {first})'))
+            # the refusal's own failures (new against the baseline and not "fail today") are the ones judged
+            if not res[0] and load.get('over') and all_timeouts(runs[1][1], new2):
+                res = False, 'verify-all', (f'{res[2]} (both runs at load {load["last"]:.0f} on {load["cores"]} '
+                                            f'cores; every failure was a timeout)')
     except OSError as e:
         res = False, 'verify-all', f'Verify-all could not run at {sha[:7]}: {_one_line(str(e), 120)}'
-    if runs and _gate_log(log_path, cmd, sha, runs):
+    if runs and _gate_log(log_path, cmd, sha, runs, notes):
         wrote.append(log_path)
     return res
+
+
+RERUN_STEP = 15  # seconds between two looks at the load while the rerun waits for it to fall
+TIMEOUT_RE = re.compile(r'Test timed out|timed out after|TimeoutError|Exceeded timeout of')
+_sleep = time.sleep
+
+
+def _read_load():
+    """The 1-min load average, or None. NIGHTLANE_SUP_LOAD stands in for it, as in supervisor.watch_load."""
+    try:
+        v = os.environ.get('NIGHTLANE_SUP_LOAD')
+        return float(v) if v not in (None, '') else os.getloadavg()[0]
+    except (OSError, ValueError):
+        return None
+
+
+def wait_for_load(cores=None):
+    """Before a Verify-all rerun: while the 1-min load is over NIGHTLANE_GATE_RERUN_LOAD (default 3, as the
+    supervisor's load alert) × cores, wait in RERUN_STEP steps up to NIGHTLANE_GATE_RERUN_WAIT seconds (default 600;
+    0 = no wait), then rerun anyway. {'over': still over the limit at the end, 'last': that load, 'cores',
+    'note': the gate log's line, or None when the load was under the limit}."""
+    cores = cores or os.cpu_count() or 1
+    factor = config.get_float('NIGHTLANE_GATE_RERUN_LOAD', 3)  # env, else config.toml's [gate] rerun_load
+    cap = max(0, config.get_float('NIGHTLANE_GATE_RERUN_WAIT', 600))
+    first = last = _read_load()
+    out = {'over': False, 'last': last, 'cores': cores, 'note': None}
+    if factor <= 0 or first is None or first <= factor * cores:
+        return out
+    waited = 0
+    while waited < cap and last is not None and last > factor * cores:
+        step = min(RERUN_STEP, cap - waited)
+        _sleep(step)
+        waited += step
+        last = _read_load()
+    took = f'{int(waited)} s' if waited < 60 else f'{round(waited / 60)} min'
+    note = (f'waited {took} for load {first:.0f} on {cores} cores' if waited else
+            f'load {first:.0f} on {cores} cores; no wait (NIGHTLANE_GATE_RERUN_WAIT=0)')
+    if last is not None and waited:
+        note += f' (load {last:.0f} at the rerun)'
+    out.update(over=last is not None and last > factor * cores, last=last if last is not None else first, note=note)
+    return out
+
+
+def all_timeouts(output, ids=None):
+    """True when `output` names failing tests and each one's own block (from its id line to the next; a pytest
+    summary line alone, as it carries the reason) says it timed out. `ids`: judge only these failing tests (the ones
+    that refuse the run). False when no id is judged: an unreadable failure is not known to be a timeout."""
+    lines = (output or '').splitlines()
+    marks = list(_baseline.id_lines(output))
+    timed = {}
+    for n, (i, tid) in enumerate(marks):
+        if ids is not None and not any(tid == x or _baseline._same(tid, x) for x in ids):
+            continue
+        end = marks[n + 1][0] if n + 1 < len(marks) else len(lines)
+        if _baseline.PYTEST_RE.match(lines[i].rstrip()):
+            end = i + 1
+        timed[tid] = timed.get(tid) or any(TIMEOUT_RE.search(x) for x in lines[i:end])
+    return bool(timed) and all(timed.values())
 
 
 def _judge(rc, output, sha, base, timeout):
@@ -377,7 +449,10 @@ def _judge(rc, output, sha, base, timeout):
             return (False, 'verify-all', (f'Verify-all could not run at {sha[:7]} ({cant}) and it passed before the '
                                           f'lane started')), []
     before = [str(x) for x in base.get('failed') or []]
-    now = _baseline.parse_failures(output)
+    # a red baseline recorded before the vitest and jest readers (no `ids` mark) could not have named a JavaScript
+    # test: ids only those readers read are not "new" against it
+    known = isinstance(base.get('ids'), int) and base['ids'] >= _baseline.IDS
+    now = _baseline.parse_failures(output, js=known or base.get('exit') in (0, None))
     new = [x for x in now if not any(_baseline._same(x, y) for y in before)]
     expected = [str(x) for x in base.get('fail_today') or []]
     red = [x for x in new if any(_baseline._same(x, y) for y in expected)]

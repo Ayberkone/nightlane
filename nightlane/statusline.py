@@ -7,7 +7,9 @@ settings.json:  "statusLine": {"type": "command", "command": "python3 ~/nightlan
 
 Never fails: bad stdin or an unwritable state dir still prints a line and exits 0.
 """
+import datetime
 import json
+import math
 import os
 import sys
 import tempfile
@@ -23,10 +25,13 @@ except Exception:  # pragma: no cover  never fail a status line
 FILE = 'ratelimits.json'
 FRESH_SECS = 15 * 60
 WEEKLY_FRESH_SECS = 30 * 60  # an older 7d number never blocks a lane
+WEEKLY_MAX_AHEAD = 8 * 86400  # a 7-day window resets within 7 days; a later `resets_at` (1e20, Infinity) is junk
 
 
 def num(v):
-    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    """A real number, else None. NaN and ±Infinity (json reads them) are None too: a NaN figure passed every `< level`
+    test and held the idle nudge, an Infinity one blocked lanes and printed `inf %` (review round 1)."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
 
 
 def window(rl, name):
@@ -92,6 +97,38 @@ def weekly_used(state_dir=None, at=None):
     snap = load_ratelimits(state_dir, max_age=WEEKLY_FRESH_SECS, at=at)
     w = snap.get('seven_day') if snap else None
     return num(w.get('used_percentage')) if isinstance(w, dict) else None
+
+
+def _epoch(v):
+    """`resets_at` as epoch seconds: epoch seconds, epoch milliseconds or an ISO string; None when unreadable."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v) / (1000 if v > 1e11 else 1)
+    try:
+        return datetime.datetime.fromisoformat(str(v)).timestamp()
+    except ValueError:
+        return None
+
+
+def weekly_held(level, state_dir=None, at=None):
+    """`(used, resets_at)` while the 7-day window is at or over `level` % and its reset is still ahead, else None.
+    A snapshot of ANY age counts: inside one window the used figure never goes down before `resets_at`, and the tee
+    only refreshes while some Claude session is active (at night it goes stale). A missing or unreadable file, no
+    `resets_at`, a past reset, a figure under the level or a level of 0 → None (nothing is held). So is a reset no 7-day
+    window can have: not a finite number (json reads Infinity and NaN) or more than WEEKLY_MAX_AHEAD away; such a time
+    would also break every reader that prints it (review round 1: it lost an end wake)."""
+    if not level:
+        return None
+    snap = load_ratelimits(state_dir, max_age=float('inf'), at=at)
+    w = snap.get('seven_day') if snap else None
+    if not isinstance(w, dict):
+        return None
+    used, until = num(w.get('used_percentage')), _epoch(w.get('resets_at'))
+    now = time.time() if at is None else at
+    if used is None or until is None or used < level or not now < until <= now + WEEKLY_MAX_AHEAD:
+        return None
+    return used, until
 
 
 def main():

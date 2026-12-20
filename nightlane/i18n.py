@@ -1180,9 +1180,11 @@ STRINGS['tr'].update({
 
 # `nightlane answer`
 STRINGS['en'].update({
-    'answer.no_id': 'which question? give its id (q3, or <lane>:U3 / <lane>:ask0)',
+    'answer.no_id': 'which question? give its id (q3, <lane>:U3 / <lane>:ask0, or a manager ask\'s key)',
     'answer.unknown': 'no open question {id!r}: `nightlane status` and the hand-off list the open ones',
     'answer.ambiguous': '{id!r} is open in more than one lane — name one: {keys}',
+    'answer.not_here': 'lane {lane} (the one you are in) has no open question {id!r}; its open ones: {ids} — `<lane>:<id>` answers another lane',
+    'answer.none_open': 'none',
     'answer.empty': 'the answer is empty: give the text, or an option number',
     'answer.already': '{id} is already answered (at {at}): {answer}',
     'answer.typed': 'typed into the lane ({goal})',
@@ -1194,9 +1196,11 @@ STRINGS['en'].update({
     'answer.no_worktree': 'recorded ({goal}); its worktree {path} is gone, so there is nothing to run in: nothing resumed — start a new lane for any further work',
 })
 STRINGS['tr'].update({
-    'answer.no_id': 'hangi soru? kimliğini ver (q3 ya da <şerit>:U3 / <şerit>:ask0)',
+    'answer.no_id': 'hangi soru? kimliğini ver (q3, <şerit>:U3 / <şerit>:ask0 ya da bir yönetici sorusunun anahtarı)',
     'answer.unknown': '{id!r} diye açık soru yok: açık olanları `nightlane status` ve devir notu listeler',
     'answer.ambiguous': '{id!r} birden fazla şeritte açık — birini seç: {keys}',
+    'answer.not_here': 'içinde olduğun {lane} şeridinde {id!r} diye açık soru yok; açık olanları: {ids} — başka bir şeridi `<şerit>:<kimlik>` yanıtlar',
+    'answer.none_open': 'yok',
     'answer.empty': 'yanıt boş: metni ya da bir seçenek numarasını ver',
     'answer.already': '{id} zaten {at} saatinde yanıtlandı: {answer}',
     'answer.typed': 'şeride yazıldı ({goal})',

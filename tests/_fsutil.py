@@ -28,6 +28,12 @@ def _wj(path, obj, **kw):
 # NIGHTLANE_TEST_* settings; a test that needs one sets it itself. Discovery imports every module before any test
 # runs, so this covers the whole suite, and a module run on its own is covered when it imports this file.
 import os as _os
+import sys as _sys
+# One sandbox per process: imported as `_fsutil` (tests/ on sys.path) and as `tests._fsutil`, this file would run
+# twice and make a second SANDBOX with the env pointing there, while modules holding the first copy check against
+# the other (19 Dec: `import tests._fsutil` in one module failed test_000_clean_env and test_suite_slots).
+for _name in ('_fsutil', 'tests._fsutil'):
+    _sys.modules.setdefault(_name, _sys.modules[__name__])
 
 for _k in [k for k in _os.environ if k.startswith('NIGHTLANE_') and not k.startswith('NIGHTLANE_TEST_')]:
     del _os.environ[_k]
@@ -42,6 +48,11 @@ for _k in TERMINAL_VARS:
 # W143 starts every lane tab with prompt suggestions off; the recorded launch env must not depend on the tab the
 # suite runs in (3 Dec: two test_recover_records_launch tests failed only inside a lane tab).
 _os.environ.pop('CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION', None)
+# ... nor the Claude Code session the suite runs in: run by `claude -p` (CLAUDE_CODE_SESSION_ATTENDED=0), every hook
+# a test fires would read as a session nested in the tab and do nothing (core.nested_session). A test that needs
+# one sets it itself.
+_os.environ.pop('CLAUDE_CODE_SESSION_ATTENDED', None)
+_os.environ.pop('CLAUDE_CODE_ENTRYPOINT', None)
 # ... and a fixed terminal size: the gate's Verify-all inherits a tiled lane pane's narrow COLUMNS, so the report
 # wrapped owner questions at ~25 columns and 8 report tests failed only there (1 Dec, U2 rejected). A test that needs
 # another width sets COLUMNS itself.

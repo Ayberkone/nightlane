@@ -3,10 +3,15 @@
 Your checkout is never touched: the agent commits on the lane branch in a separate directory under
 `<state>/worktrees/<repo>-<goal>`, and you review and merge it in the morning (or `git worktree remove` it).
 
-- Idempotent: a worktree that already has the branch checked out is reused; an existing branch with no worktree
-  is checked out into a new one; otherwise the branch is created from the current HEAD.
-- The goal file maps to the same relative path inside the worktree. When it is not committed (so the worktree
-  has no copy), it is copied in together with its `-PROGRESS.md`, so ticks and progress land on the lane branch.
+- Idempotent for the same goal: a worktree that already has the branch checked out is reused; an existing branch
+  with no worktree is checked out into a new one; otherwise the branch is created from the current HEAD.
+  `takeover` refuses a finished lane's worktree or kept branch (its record ended, or the base has its tip) whose
+  goal has other units than the one you ran (issue #2): reusing it would keep the old goal with its ticks.
+  The same units (resume, a restart line, a run after a crash, the goal the old lane started from) reuse it.
+- The goal file maps to the same relative path inside the worktree. It is copied in, together with its
+  `-PROGRESS.md`, when the worktree has no copy (not committed), and on a new branch also when the copy
+  committed in HEAD differs from the one you ran: the lane works the goal you ran, so ticks and progress land on
+  the lane branch. A reused worktree or a kept branch checked out again keeps its own copy.
   A goal file outside the repo is used where it is.
 - An uncommitted `.claude/settings.json` / `settings.local.json` (where `nightlane init` wires the hooks) is copied
   in the same way, so the lane's Stop hook fires in the worktree too.
@@ -17,9 +22,11 @@ Your checkout is never touched: the agent commits on the lane branch in a separa
   commit it (a `node_modules/` pattern does not match a symlink).
 - Every git call is failure-tolerant: `ensure` returns {'error': ...} instead of raising.
 """
+import filecmp
 import glob
 import os
 import re
+import shlex
 import shutil
 import subprocess
 
@@ -53,9 +60,18 @@ def state_dir():
     return core.STATE_DIR
 
 
-def default_path(repo, goal):
+def default_path(repo, goal, branch=None):
+    """The lane folder: `<repo>-<goal>`, or `<repo>-<branch>` (prefix left out) when a branch is named."""
     name = re.sub(r'[^A-Za-z0-9._-]+', '-', os.path.basename(repo.rstrip(os.sep))) or 'repo'
-    return os.path.join(state_dir(), 'worktrees', f'{name}-{slug(goal)}')
+    tail = slug(goal)
+    if branch:
+        tail = re.sub(r'[^a-z0-9._-]+', '-', branch[len(PREFIX):] if branch.startswith(PREFIX) else branch,
+                      flags=re.I).strip('-.') or tail
+    return os.path.join(state_dir(), 'worktrees', f'{name}-{tail}')
+
+
+def _taken(p):
+    return os.path.exists(p) and bool(os.listdir(p))
 
 
 def worktrees(repo):
@@ -175,7 +191,7 @@ def plan(goal, cwd, branch=None, path=None):
         return {'error': f'--worktree needs a git repo: {cwd} is not one'}
     if not _git(repo, 'rev-parse', '--verify', '-q', 'HEAD')[0]:
         return {'error': f'--worktree needs at least one commit in {repo}'}
-    branch = branch or branch_for(goal)
+    named, branch = branch, branch or branch_for(goal)
     if not _git(repo, 'check-ref-format', '--branch', branch)[0]:
         return {'error': f'not a valid branch name: {branch!r}'}
     wts = worktrees(repo)
@@ -189,7 +205,9 @@ def plan(goal, cwd, branch=None, path=None):
                                  f'branch first, or pass --branch'}
             return {'repo': repo, 'branch': branch, 'path': p, 'action': 'reuse', 'goal': map_goal(goal, repo, p)}
     p = os.path.abspath(path or default_path(repo, goal))
-    if os.path.exists(p) and os.listdir(p):
+    if not path and named and _taken(p):  # --branch alone: the goal's folder is another branch's (an old lane's)
+        p = os.path.abspath(default_path(repo, goal, named))
+    if _taken(p):
         return {'error': f'{p} exists and is not the worktree of {branch}; remove it or pass --worktree-dir'}
     exists = _git(repo, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')[0]
     return {'repo': repo, 'branch': branch, 'path': p, 'action': 'checkout' if exists else 'create',
@@ -214,10 +232,12 @@ def ensure(goal, cwd, branch=None, path=None):
     pl['copied'] = []
     g = pl['goal']
     pairs = [(goal, g), (progress_of(goal), progress_of(g))] if g else []
+    fresh = len(pairs) if pl['action'] == 'create' else 0  # a new branch: the goal you ran wins over the base's copy
     pairs += [(os.path.join(pl['repo'], '.claude', n), os.path.join(pl['path'], '.claude', n)) for n in SETTINGS]
     if pairs:
-        for src, dst in pairs:
-            if os.path.exists(src) and not os.path.exists(dst):
+        for i, (src, dst) in enumerate(pairs):
+            if os.path.exists(src) and (not os.path.exists(dst)
+                                        or (i < fresh and not filecmp.cmp(src, dst, shallow=False))):
                 try:
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.copy2(src, dst)
@@ -225,6 +245,153 @@ def ensure(goal, cwd, branch=None, path=None):
                 except OSError as e:
                     return {'error': f'could not copy {src} into the worktree: {e}'}
     return pl
+
+
+def _units(text):
+    """{id: normalised title} of a goal text's U units (ticks, `done:` notes, a trailing period and R units the
+    review added left out). A goal with no U ids gives its id-less units, keyed `#<title>` (ids are optional:
+    `verify` names such a unit by its title). None when it has neither."""
+    from nightlane import goalfile
+    got, bare = {}, {}
+    for u in goalfile.parse_goal_text(text or '').get('units', []):
+        title = ' '.join(goalfile.strip_done(u['title']).rstrip('.').split())
+        if (u.get('id') or '').startswith('U'):
+            got[u['id']] = title
+        elif not u.get('id'):
+            bare['#' + title] = title
+    return got or bare or None
+
+
+def same_units(new, old):
+    """True when two goal texts hold the same units: the same ids with the same titles, ticks and `done:` shas
+    aside (a goal without U ids: the same titles). A unit the lane split (U5 → U5a, U5b) still matches the
+    owner's U5."""
+    a, b = _units(new), _units(old)
+    if a is None or b is None:
+        return a == b
+
+    def split(uid, units):  # an id-less unit (`#<title>`) is never split
+        return uid.startswith('U') and any(re.fullmatch(re.escape(uid) + r'[a-z]\w*', k) for k in units)
+    return all(b.get(k) == t or (k not in b and split(k, b)) for k, t in a.items()) \
+        and all(k in a or any(split(p, {k: 1}) for p in a) for k in b)
+
+
+def _old_goal(pl):
+    """The goal text a reused / checked-out worktree would keep: the worktree's file, or the branch's commit."""
+    g = pl.get('goal')
+    if not g:
+        return None  # a goal outside the repo is used where it is
+    if pl['action'] == 'reuse':
+        from nightlane import goalfile
+        return goalfile.read_text(g)
+    ok, text = _git(pl['repo'], 'show', f"{pl['branch']}:{os.path.relpath(g, pl['path']).replace(os.sep, '/')}")
+    return text if ok else None
+
+
+def _start_goals(pl, st):
+    """The goal texts the old lane may have started from (lanes retitle and add units while they work, so a run of
+    the goal they started from must still count as the same goal), read at each start commit there is: the record's
+    base/start sha (a restarted lane's record starts later), the branch's start ref, the commit the branch was
+    created from. At each, the goal committed there, else its first commit on the branch after it."""
+    g = pl.get('goal')
+    if not g:
+        return
+    repo, branch = pl['repo'], pl['branch']
+    rel = os.path.relpath(g, pl['path']).replace(os.sep, '/')
+    ok, log = _git(repo, 'reflog', 'show', '--format=%H %gs', f'refs/heads/{branch}')
+    born = log.splitlines()[-1].split(' ', 1) if ok and log else []
+    starts = [born[0] if len(born) == 2 and born[1].startswith('branch: Created from') else None,
+              lane_start(repo, branch), (st or {}).get('base_sha'), (st or {}).get('start_sha')]
+    for s in dict.fromkeys(x for x in starts if x):
+        ok, text = _git(repo, 'show', f'{s}:{rel}')
+        if not ok:
+            ok, shas = _git(repo, 'log', '--reverse', '--format=%H', f'{s}..refs/heads/{branch}', '--', rel)
+            ok, text = _git(repo, 'show', f'{shas.split()[0]}:{rel}') if ok and shas.split() else (False, '')
+        if ok:
+            yield text
+
+
+def _lane_record(pl):
+    """(id, state) of the newest lane record whose worktree or goal is this plan's, or (None, None)."""
+    import json
+    real = os.path.realpath
+    path, goal = real(pl['path']), real(pl['goal']) if pl.get('goal') else None
+    best = (None, None)
+    for f in sorted(glob.glob(os.path.join(state_dir(), '*.json'))):
+        sid = os.path.basename(f)[:-5]
+        if '.' in sid:
+            continue  # a sidecar (`.checks.json`, `.baseline.json`)
+        try:
+            with open(f, encoding='utf-8') as fh:
+                st = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(st, dict):
+            continue
+        mine = (st.get('worktree') and real(str(st['worktree'])) == path) \
+            or (goal and st.get('goal') and real(str(st['goal'])) == goal)
+        if mine and (best[1] is None or str(st.get('started') or '') >= str(best[1].get('started') or '')):
+            best = (sid, st)
+    return best
+
+
+def takeover(pl, goal, worktree_dir=None):
+    """The refusal `run --worktree` prints, or None: the planned worktree or branch is a finished lane's (its record
+    ended, or the base already has the branch tip) and the new goal's units are not that lane's, so reusing it
+    would keep the old goal file with its ticks and report the old lane's work as the new goal's (issue #2).
+    A live or held lane is left to `core.lane_in_the_way`; the same units (resume, a restart line, an answered lane
+    started again) reuse as before. `worktree_dir` is the run's --worktree-dir: the way out is planned in it, or,
+    when that folder is taken (the old lane's), says to leave it out. Reads only: never deletes or overwrites the
+    old worktree, branch or goal."""
+    if pl.get('action') not in ('reuse', 'checkout'):
+        return None
+    old = _old_goal(pl)
+    from nightlane import core, goalfile
+    new = goalfile.read_text(goal)
+    if old is None or same_units(new, old):
+        return None
+    sid, st = _lane_record(pl)
+    if any(same_units(new, first) for first in _start_goals(pl, st)):
+        return None  # the goal the old lane started from: its own retitles and added units don't make it another
+    if st and st.get('status') in core.LIVE + core.HELD:
+        return None
+    branch, repo = pl['branch'], pl['repo']
+    ok, tip = _git(repo, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')
+    if not ok:
+        return None
+    base = info(repo)['branch'] or 'HEAD'
+    landed = _git(repo, 'merge-base', '--is-ancestor', tip, 'HEAD')[0]
+    ended = bool(st) and st.get('status') not in core.LIVE + core.HELD
+    if not (ended or landed):
+        return None  # no finished lane to tell of: today's reuse
+    if ended:
+        how = f"lane {sid} finished there ({st.get('finished_reason') or st.get('status')}" \
+              + (f", {st['finished_at']}" if st.get('finished_at') else '') + ')'
+    else:
+        how = 'a finished lane worked there'
+    where = 'its worktree ' + pl['path'] if pl['action'] == 'reuse' else 'its branch'
+    nxt = way = None
+    q = shlex.quote
+    keep, drop = worktree_dir, ''  # a --worktree-dir that is taken (the old lane's folder) would be a second dead end
+    if worktree_dir and _taken(os.path.abspath(worktree_dir)):
+        d = os.path.abspath(worktree_dir)
+        keep = None
+        drop = ' and leave out --worktree-dir (' + (f"{d} is the old lane's worktree" if os.path.realpath(d)
+                                                    == os.path.realpath(pl['path']) else f'{d} is not empty') \
+            + '; or give an empty folder)'
+    for n in range(2, 100):  # the way out must work as given: plan it as `run --branch` would, print its folder
+        pl_n = plan(goal, repo, f'{branch}-{n}', keep)
+        if pl_n.get('action') == 'create':
+            nxt, way = f'{branch}-{n}', pl_n
+            break
+    rm = (f"git worktree remove {q(pl['path'])} && " if pl['action'] == 'reuse' else '') + f'git branch -d {q(branch)}'
+    return (f"worktree: not started: {branch} is an old lane's, with other units than {os.path.basename(goal)}: "
+            f"{how}; branch tip {tip[:7]}" + (f', already in {base}' if landed else f', NOT in {base}') + '. '
+            f"Running here would keep {where} with the old goal and its ticks, and count the old work as this goal's. "
+            + (f"Give the new goal its own branch: --branch {nxt}{drop} (its worktree: {way.get('path') or default_path(repo, goal, nxt)}); "
+               f"or remove the old lane first (in {repo}): " if nxt else
+               f"No free --branch {branch}-<n> up to 99 (each has a branch or a folder): remove the old lane first (in {repo}): ")
+            + f"{rm}" + ('' if landed else ' (its work is not in the base, so git branch -d refuses: land or keep it first)'))
 
 
 def _bad_glob(pat):

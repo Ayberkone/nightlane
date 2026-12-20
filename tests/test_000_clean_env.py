@@ -22,6 +22,15 @@ class CleanEnv(unittest.TestCase):
             self.assertTrue(os.environ[k].startswith(_fsutil.SANDBOX), k)
             self.assertFalse(os.environ[k].startswith(real), k)
 
+    def test_the_sandbox_is_made_once_under_either_name(self):
+        """19 Dec: a module imported it as `tests._fsutil`; the file ran a second time, the env moved to a second
+        sandbox and the modules holding the first copy failed their sandbox checks."""
+        code = ('import os, sys; sys.path[:0] = [%r, %r]; import _fsutil; first = os.environ["NIGHTLANE_STATE_DIR"]; '
+                'import tests._fsutil as again; print(again is _fsutil, os.environ["NIGHTLANE_STATE_DIR"] == first)'
+                % (HERE, os.path.dirname(HERE)))
+        out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.split(), ['True', 'True'], out.stderr)
+
     def test_import_clears_all_but_the_suites_own_settings(self):
         env = dict(os.environ, NIGHTLANE_LANE='L1', NIGHTLANE_HEADLESS='1', NIGHTLANE_STATE_DIR='/nope',
                    NIGHTLANE_TEST_TIME_LIMIT='90')

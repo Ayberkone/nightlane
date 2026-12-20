@@ -12,6 +12,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 
 MARK = '<!-- nightlane:handoff {key} -->'
 SKIP_REASON = 'stopped by command'  # the manager (or owner) stopped it on purpose: nothing to hand over
@@ -39,6 +40,29 @@ def path(state_dir=None):
     d = _state_dir(state_dir)
     h = _queue(d).get('handoff')
     return h if isinstance(h, str) and h else os.path.join(d, 'handoff.md')
+
+
+def registered(state_dir=None):
+    """Every hand-off file a manager registered (queue.json `handoff` and each per-repo manager's), as given."""
+    q = _queue(_state_dir(state_dir))
+    found = [q.get('handoff')] + [m.get('handoff') for m in (q.get('managers') or {}).values() if isinstance(m, dict)]
+    return [h for h in dict.fromkeys(found) if isinstance(h, str) and h]
+
+
+def open_locked(p, mode='a+', tries=5):
+    """`p` opened (utf-8, newlines kept) and locked for writing. When the file was replaced while waiting for the
+    lock (`land` fast-forwards the checkout holding it), the new file is opened instead, so no line goes to a file
+    that is no longer there. Raises OSError."""
+    for _ in range(tries):
+        f = open(p, mode, encoding='utf-8', newline='')
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            if os.fstat(f.fileno()).st_ino == os.stat(p).st_ino:
+                return f
+        except OSError:
+            pass
+        f.close()
+    raise OSError(f'{p} kept changing while waiting for its lock')
 
 
 def target(st, state_dir=None):
@@ -101,6 +125,9 @@ def block(s, st):
         lines += report.commit_rows(r, w)
         lines += squash_offer(r)
     asked = owner_questions(st, r['questions'])  # `nightlane ask` questions first, with their options
+    if not asked and not r['questions']:  # named in prose at DONE but never asked: never `none` over them
+        from nightlane import decide
+        asked = [] if decide.questions_history(st) else unasked_lines(st)
     if asked:
         lines.append('- Questions for the owner:')
         lines += [f'  - {q}' for q in asked]
@@ -192,8 +219,7 @@ def write(s, st, state_dir=None):
     mark = MARK.format(key=key(st))
     try:
         os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
-        with open(p, 'a+') as f:
-            fcntl.flock(f, fcntl.LOCK_EX)  # the hook and the supervisor may both try at once
+        with open_locked(p) as f:  # the hook and the supervisor may both try at once
             f.seek(0)
             old = f.read()
             if mark in old:
@@ -240,6 +266,139 @@ def owner_questions(st, prose):
     ids = {str(q.get('id')) for q in opened}
     rest = [p for p in prose or [] if (str(p).replace(':', ' ').split() or [''])[0] not in ids]
     return [ask.handoff_line(q) for q in opened] + rest
+
+
+_OWNER_Q = r'owner[- ]questions?|questions?\s+for\s+the\s+owner|owner\s+inbox'
+OWNER_Q_RE = re.compile(_OWNER_Q, re.I)
+_OWNER_Q_NONE_RE = re.compile(  # "no owner questions", "Owner questions: none", "Owner questions — none"
+    rf'\b(?:no|zero|0|without)\s+(?:(?:open|new|more|other|unasked|further)\s+)?(?:{_OWNER_Q})'
+    rf'|(?:{_OWNER_Q})\s*\**\s*(?:[:=\u2014\u2013-]+|\(|\bleft\b|\bopen\b)?\s*\**\s*(?:none|nothing|n/a)\b', re.I)
+MENTION_MAX = 160  # characters of one quoted mention
+
+
+def _live(text):
+    """True when text names an owner question outside every "none" phrase ("no owner questions from the review;
+    the owner inbox above has two" names one; "Owner questions: none" does not)."""
+    nones = [m.span() for m in _OWNER_Q_NONE_RE.finditer(text)]
+    return any(not any(a <= m.start() and m.end() <= b for a, b in nones) for m in OWNER_Q_RE.finditer(text))
+
+
+_PLAIN = frozenset((  # words that say nothing about which question a line means
+    'the and for about was were has have had been are its our your their this that these those with from into above '
+    'below here there still now already answered asked open pending settled resolved closed waiting one two three all '
+    'both any some see via per not but who what which how why when where should would could will can does did owner '
+    'owners question questions inbox ask asks nightlane reply replied got also just then than them they out over '
+    'under left use used each only more most new other same yet too').split())
+
+
+def _words(text):
+    """The words of text that could tell one question from another ("price", "label"; plurals folded)."""
+    out = set()
+    for w in re.findall(r'[^\W\d_]{3,}', str(text).casefold()):
+        if w not in _PLAIN:
+            out.add(w[:-1] if len(w) > 3 and w.endswith('s') else w)
+    return out
+
+
+def _names_asked(line, asked):
+    """True when line names one of the asked questions by its text: the whole question (normalised like ask._norm),
+    or a line whose telling words all come from that question ("the owner question about price was answered" for
+    "Which price per seat?"; "two owner questions (price, menu label)" names more than it, so not)."""
+    norm = ' '.join(str(line).split()).casefold()
+    words = _words(line)
+    for q in asked:
+        qn = ' '.join(q.split()).casefold().rstrip('?.! ')
+        if qn and qn in norm:
+            return True
+        if words and words <= _words(q):
+            return True
+    return False
+
+
+def _mention(lines, i):
+    """Line i as a quote; a heading or a bare "Owner inbox:" line takes the rows under it. Cut to MENTION_MAX."""
+    text = lines[i].strip().strip('|').strip().lstrip('#>-*').strip()
+    if lines[i].lstrip().startswith('#') or lines[i].rstrip().endswith(':'):
+        rows = []
+        for ln in lines[i + 1:]:
+            if not ln.strip() or ln.lstrip().startswith('#'):
+                break
+            if not re.fullmatch(r'[\s|:\-]+', ln):  # not a table's |---| rule
+                rows.append(ln.strip().strip('|').strip())
+        text = ' / '.join([text.rstrip(':')] + rows)
+    text = ' '.join(text.split())
+    return text if len(text) <= MENTION_MAX else text[:MENTION_MAX - 1].rstrip() + '…'
+
+
+def newest_cycle(text):
+    """The newest cycle of a progress file: from its last `## ` heading on, `###` sections included ("## cycle 14" /
+    "### Owner inbox" / "### Evidence" is one cycle); core.last_entry's block when it has no `## ` heading."""
+    heads = [m.start() for m in re.finditer(r'^## ', text or '', re.M)]
+    if heads:
+        return text[heads[-1]:]
+    from nightlane import core
+    return core.last_entry(text)
+
+
+def unasked_mentions(st, reply):
+    """Owner questions a lane names in prose but never asked (GitHub issue #2, 14 Dec: a final reply said "two owner
+    questions above (price, menu label)" and the hand-off said `none`). Lines of the last reply and of the newest
+    progress cycle (newest_cycle) that say "owner question(s)", "question(s) for the owner" or "owner inbox", quoted;
+    none when the lane has an open `nightlane ask`, an **Ask:** or a BLOCKED(owner) (those reach the hand-off
+    already), and a line that says there are none (and names no other) or names an asked question (open or answered)
+    by its id or its text is skipped, and a newest cycle that says there are none and names no other settles them
+    all. Never raises."""
+    try:
+        from nightlane import goalfile
+        if _asked_some(st):
+            return []
+        ids = [str(q.get('id')) for q in (st.get('questions') or []) if isinstance(q, dict) and q.get('id')]
+        id_re = re.compile(r'\b(?:' + '|'.join(map(re.escape, ids)) + r')\b', re.I) if ids else None
+        asked = [str(q.get('question')) for q in (st.get('questions') or [])
+                 if isinstance(q, dict) and q.get('question')]
+        newest = newest_cycle(goalfile.read_text(st.get('progress')) or '') if st.get('progress') else ''
+        if _OWNER_Q_NONE_RE.search(newest) and not _live(newest):  # the lane wrote there are none (owner_note asks)
+            return []
+        out = []
+        for text in (reply or '', newest):
+            lines = str(text).split('\n')
+            for i, ln in enumerate(lines):
+                if not _live(ln) or (id_re and id_re.search(ln)) or _names_asked(ln, asked):
+                    continue
+                m = _mention(lines, i)
+                if m and m not in out:
+                    out.append(m)
+        return out
+    except Exception:
+        return []
+
+
+def _asked_some(st):
+    """True when the lane has an open `nightlane ask`, an **Ask:** or a BLOCKED(owner): those reach the hand-off."""
+    from nightlane import ask, goalfile
+    return bool(ask.open_questions(st) or (goalfile.parse_goal(st.get('goal')) or {}).get('owner_questions')
+                or (goalfile.parse_progress(st.get('progress')) or {}).get('asks'))
+
+
+def settled(st, reply, asked_before=0):
+    """True when the lane dealt with the owner questions it named: it has an open ask, an **Ask:** or a
+    BLOCKED(owner), asked more than `asked_before` questions (answered ones count), or its reply or newest progress
+    cycle says there are none and names no other. A DONE after owner_push whose reply just drops the mentions is not
+    settled: they were still never asked. Never raises."""
+    try:
+        from nightlane import goalfile
+        if _asked_some(st) or len(st.get('questions') or []) > asked_before:
+            return True
+        newest = newest_cycle(goalfile.read_text(st.get('progress')) or '') if st.get('progress') else ''
+        return any(_OWNER_Q_NONE_RE.search(t) and not _live(t) for t in (str(reply or ''), newest))
+    except Exception:
+        return False
+
+
+def unasked_lines(st):
+    """The hand-off lines for the unasked mentions a DONE recorded in st['owner_unasked'] (review.hold_done)."""
+    said = [m for m in st.get('owner_unasked') or [] if isinstance(m, str)]
+    return [f'never asked (no `nightlane ask`, no **Ask:**): "{m}"' for m in said[:5]]
 
 
 def facts(st):
@@ -291,6 +450,15 @@ def asked_before(text, st):
     return out
 
 
+def manager_asks(st):
+    """The lane's open questions for the manager, as write_asks keys them (`nightlane answer <key>` finds them here)."""
+    from nightlane import goalfile
+    g = goalfile.parse_goal(st.get('goal')) or goalfile.parse_goal_text('')
+    p = goalfile.parse_progress(st.get('progress')) or goalfile.parse_progress_text('')
+    owner = [f"{q['id'] or '?'}: {q['question']}" for q in g['owner_questions']] + list(p['asks'])
+    return goalfile.split_for_manager(owner, g, p, st.get('goal'))[1]
+
+
 def write_asks(s, st, state_dir=None, at=None):
     """The lane's open questions for the manager (`**Ask(manager):**`, and owner questions about another
     lane's files or work) go to the handoff file as they come, each once. Returns the file, or None."""
@@ -298,18 +466,14 @@ def write_asks(s, st, state_dir=None, at=None):
         return None
     try:
         from nightlane import goalfile, report
-        g = goalfile.parse_goal(st.get('goal')) or goalfile.parse_goal_text('')
-        p = goalfile.parse_progress(st.get('progress')) or goalfile.parse_progress_text('')
-        owner = [f"{q['id'] or '?'}: {q['question']}" for q in g['owner_questions']] + list(p['asks'])
-        _, qs = goalfile.split_for_manager(owner, g, p, st.get('goal'))
+        qs = manager_asks(st)
         if not qs:
             return None
         path_ = target(st, state_dir)
         if not path_:
             return None
         os.makedirs(os.path.dirname(os.path.abspath(path_)), exist_ok=True)
-        with open(path_, 'a+') as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        with open_locked(path_) as f:
             f.seek(0)
             old = f.read()
             asked = asked_before(old, st)

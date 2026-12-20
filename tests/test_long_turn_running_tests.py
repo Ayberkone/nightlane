@@ -1,6 +1,7 @@
 """A lane whose reply is running its tests (a child process still gaining CPU time) is not
-alerted as "inside one reply"; it is when that child goes idle or is gone, and always after the hard cap. Fake
-process tables (never the real `ps`), fake screens, injected clock."""
+alerted as "inside one reply"; it is once that child has been idle or gone for LONG_TURN_TAIL (the lane writes up
+the result first), and always after the hard cap. Fake process tables (never the real `ps`), fake screens, injected
+clock."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import json, os, shutil, sys, tempfile, unittest
@@ -126,7 +127,9 @@ class LongTurnTests(unittest.TestCase):
     def test_idle_child_alerts(self):
         self.tick(31, ps_text('2:00.00'))
         self.assertEqual(self.notified, [])
-        mark = self.tick(33, ps_text('2:00.10'))  # 0.1 s of CPU in two minutes: waiting on nothing
+        self.tick(33, ps_text('2:00.10'))  # 0.1 s of CPU in two minutes: waiting on nothing
+        self.assertEqual(self.notified, [])  # busy 2 min ago: still inside the tail
+        mark = self.tick(36.5, ps_text('2:00.20'))
         self.assertEqual(mark['kind'], 'busy')
         self.assertNotIn('cmd', mark)
         self.assertEqual(len(self.notified), 1)
@@ -134,6 +137,33 @@ class LongTurnTests(unittest.TestCase):
     def test_child_gone_alerts(self):
         self.tick(31, ps_text('2:00.00'))
         self.tick(33, ps_text(None))
+        self.assertEqual(self.notified, [])
+        self.tick(36.5, ps_text(None))
+        self.assertEqual(len(self.notified), 1)
+
+    def test_suite_just_ended_no_alert_20_dec(self):
+        """20 Dec: weekly-hold's Verify-all ran to ~31 min; at 32 min the suite was gone and the lane was ticking and
+        committing; the alert said "press Esc" 3 s before the lane said DONE."""
+        self.tick(30, ps_text('2:00.00'))
+        self.assertEqual(self.m['long_turn_cpu']['busy_at'], T0 + 30 * MIN)
+        mark = self.tick(32, ps_text(None))
+        self.assertEqual(mark['kind'], 'busy')
+        self.assertEqual(self.notified, [])
+        self.assertEqual(self.resumed, [])
+        self.assertEqual(self.m['long_turn_cpu']['busy_at'], T0 + 30 * MIN)  # an idle read keeps when it was busy
+
+    def test_tail_ends_at_the_hard_cap(self):
+        cpu = 60
+        for mins in (31, 60, 88):
+            cpu += 600
+            self.tick(mins, ps_text(f'{cpu // 60}:00.00'))
+        self.tick(91, ps_text(None))  # busy 3 min ago, but past 3 × 30 min
+        self.assertEqual(len(self.notified), 1)
+
+    def test_busy_only_before_the_prime_read_alerts_as_before(self):
+        self.tick(28, ps_text(None), prime=False)  # the suite already ended before the first read
+        self.tick(31, ps_text(None))
+        self.assertIsNone(self.m['long_turn_cpu'].get('busy_at'))
         self.assertEqual(len(self.notified), 1)
 
     def test_hard_cap_alerts_while_busy(self):
@@ -209,6 +239,12 @@ class LongTurnTests(unittest.TestCase):
         self.st.update(cycle=4, cycle_started=T0 + 40 * MIN)
         self.tick(41, ps_text('2:00.00'))
         self.assertNotIn('long_turn_cpu', self.m)
+
+    def test_busy_at_is_per_reply(self):
+        self.tick(31, ps_text('2:00.00'))
+        self.st.update(cycle_started=T0 + 32 * MIN)  # a resume prompt landed: a new reply
+        self.tick(32 + 28, ps_text(None), prime=False)
+        self.assertIsNone(self.m['long_turn_cpu'].get('busy_at'))
 
 
 if __name__ == '__main__':

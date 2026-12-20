@@ -632,7 +632,13 @@ def cli(argv, out=None):
     src_goal = goal
     if a.worktree:
         from nightlane import worktree
-        wt = (worktree.plan if a.dry_run else worktree.ensure)(goal, cwd, a.branch, a.worktree_dir)
+        wt = worktree.plan(goal, cwd, a.branch, a.worktree_dir)
+        why = None if 'error' in wt else worktree.takeover(wt, goal, a.worktree_dir)  # before anything is checked out (issue #2)
+        if why:
+            print(why, file=out)
+            return 2
+        if not a.dry_run and 'error' not in wt:
+            wt = worktree.ensure(goal, cwd, a.branch, a.worktree_dir)
         if 'error' in wt:
             print(f"worktree: {wt['error']}", file=out)
             return 2

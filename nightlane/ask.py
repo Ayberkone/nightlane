@@ -72,6 +72,21 @@ def _norm(text):
     return ' '.join(str(text).split()).casefold()
 
 
+ID_PREFIX_RE = re.compile(r'^\s*(?:[A-Z]+\d+[a-z]?|\?)\s*:\s+')  # the hand-off's "U3: <question>"
+
+
+def _same_question(a, b):
+    """One question under two ids (an owner **Ask:** about another lane is both ask<i> and a hand-off key): the same
+    text once a leading "U3: " is dropped and both are normalised (goalfile.norm_ask)."""
+    from nightlane import goalfile
+    na, nb = (goalfile.norm_ask(ID_PREFIX_RE.sub('', str(x or ''))) for x in (a, b))
+    return bool(na) and na == nb
+
+
+def _answered_prose(st):
+    return [q for q in (st or {}).get('questions') or [] if isinstance(q, dict) and q.get('prose') and q.get('answered')]
+
+
 def ask(question, options=(), recommended=None, lane=None, at=None):
     """Add one open question to the lane's state and return its id. The same open question (same text and options)
     asked again — lanes re-ask every cycle — returns the id it already has. ValueError on bad input or no lane."""
@@ -204,8 +219,11 @@ def cli(argv, at=None):
 ANSWER_USAGE = ('usage: nightlane answer <id> "<text>"   or   nightlane answer <id> <option number>\n'
                 '  answers a lane\'s question and gets it to the agent: an idle agent has it typed, a busy one gets it\n'
                 '  with its next cycle, a finished lane has it written into its progress file and is resumed.\n'
-                '  <id>: q3 (from nightlane ask), or <lane>:U3 / <lane>:ask0 for a BLOCKED(owner) unit or an **Ask:** line')
+                '  <id>: q3 (from nightlane ask), U3 / ask0 for a BLOCKED(owner) unit or an **Ask:** line, or the key of a\n'
+                '  manager ask in the hand-off (<!-- nightlane:ask <key> -->). Inside a lane (its tab or worktree) a bare\n'
+                '  id is that lane\'s; <lane>:<id> answers any lane.')
 LIVE = ('running', 'stalled', 'paused')
+KEY_RE = re.compile(r'[0-9a-fA-F]{12}')  # handoff.ask_key: a manager ask in the hand-off file
 
 
 def _lanes():
@@ -224,8 +242,13 @@ def _lanes():
 
 def _prose(st, key):
     """(question, kind) of a lane's old prose question: a unit id (U3) → its BLOCKED(owner) line in the goal, ask<i>
-    → the i-th open **Ask:** of the progress file (the page's numbering); None when there is no such question."""
+    → the i-th open **Ask:** of the progress file (the page's numbering), a 12-hex key → the manager ask the hand-off
+    file marks with it (handoff.ask_key); None when there is no such question."""
     from nightlane import goalfile
+    if KEY_RE.fullmatch(key):  # a manager ask's key in the hand-off file
+        from nightlane import handoff
+        q = next((q for q in handoff.manager_asks(st) if handoff.ask_key(st, q) == key.lower()), None)
+        return (q, 'manager') if q else None
     m = re.fullmatch(r'ask(\d+)', key, re.I)
     if m:
         p = goalfile.parse_progress(st.get('progress')) or {}
@@ -239,13 +262,66 @@ def _prose(st, key):
     return None
 
 
-def find(qid):
+def caller_lane(lanes, cwd=None):
+    """The lane `nightlane answer` runs in: this tab's lane (NIGHTLANE_LANE / surface) when it is a known lane that is
+    live or held, else the lane whose worktree holds the current folder (the deepest, then a live one, then the
+    newest); None outside. A finished lane's tab id is not trusted: tmux reuses pane ids (%3), so a lane finished long
+    ago may carry the id of the tab the caller is in now, the same wrong lane item 3 of issue #2 was about."""
+    alive = {s for s, st in lanes if st.get('status') in ap.LIVE + ap.HELD}
+    try:
+        here = ap.surface()
+    except Exception:
+        here = ''
+    if here in alive:
+        return here
+    try:
+        cwd = os.path.realpath(cwd or os.getcwd())
+    except OSError:
+        return None
+    best = None
+    for s, st in lanes:
+        wt = st.get('worktree')
+        if not wt:  # a lane run in place (no linked worktree) shares the main checkout with the manager: not "inside"
+            continue
+        wt = os.path.realpath(str(wt))
+        if cwd == wt or cwd.startswith(wt.rstrip(os.sep) + os.sep):
+            rank = (len(wt), st.get('status') in LIVE, str(st.get('started') or ''))
+            if best is None or rank > best[0]:
+                best = (rank, s)
+    return best[1] if best else None
+
+
+def open_ids(st):
+    """Every id a lane's open questions answer to: q-ids, BLOCKED(owner) units, ask<i>, manager ask keys."""
+    from nightlane import goalfile, handoff
+    ids = [str(q.get('id')) for q in open_questions(st) if not q.get('prose')]
+    said = _answered_prose(st)
+    done = {str(q.get('id')).casefold() for q in said}
+    g = goalfile.parse_goal(st.get('goal')) or {}
+    p = goalfile.parse_progress(st.get('progress')) or {}
+    prose = [(str(q.get('id')), q.get('question')) for q in g.get('owner_questions') or [] if q.get('id')]
+    prose += [(f'ask{i}', a) for i, a in enumerate(p.get('asks') or [])]
+    try:
+        prose += [(handoff.ask_key(st, q), q) for q in handoff.manager_asks(st)]
+    except Exception:
+        pass
+    open_ = [i for i, q in prose if i.casefold() not in done and not any(_same_question(q, a.get('question')) for a in said)]
+    return ids + list(dict.fromkeys(open_))
+
+
+def find(qid, scoped=True):
     """(lane, question dict) for an id; ValueError naming why not. A prose question gets a new dict (not yet saved)
-    with `prose` set; one answered before comes back as saved."""
+    with `prose` set; one answered before comes back as saved. Inside a lane (caller_lane) a bare id is looked up in
+    that lane only: on 14-15 Dec `answer ask0` from lane B went into lane A, finished days before. A manager ask's key
+    names its goal, so it is looked up everywhere. scoped=False (the page's server: its folder is not the caller's)
+    looks everywhere."""
     qid = str(qid or '').strip()
     if not qid:
         raise ValueError(t('answer.no_id'))
     lanes = _lanes()
+    mine = None if not scoped or ':' in qid or KEY_RE.fullmatch(qid) else caller_lane(lanes)
+    if mine:
+        lanes = [(s, st) for s, st in lanes if s == mine]
     for s, st in lanes:
         for q in st.get('questions') or []:
             if isinstance(q, dict) and str(q.get('id', '')).casefold() == qid.casefold() and not q.get('prose'):
@@ -260,17 +336,22 @@ def find(qid):
         key, cands = qid, lanes
     hits = []
     for s, st in cands:
-        old = next((q for q in st.get('questions') or [] if isinstance(q, dict) and q.get('prose')
-                    and str(q.get('id', '')).casefold() == key.casefold() and q.get('answered')), None)
         found = _prose(st, key)
         if found:
-            if old and _norm(old.get('question')) == _norm(found[0]):
+            said = _answered_prose(st)
+            old = (next((q for q in said if str(q.get('id', '')).casefold() == key.casefold()
+                         and _norm(q.get('question')) == _norm(found[0])), None)
+                   or next((q for q in said if _same_question(q.get('question'), found[0])), None))
+            if old:
                 hits.append((s, old))
             else:
                 hits.append((s, {'id': key, 'question': found[0], 'options': [], 'recommended': None,
                                  'since': None, 'prose': found[1]}))
     if len(hits) > 1:
         raise ValueError(t('answer.ambiguous', id=qid, keys=', '.join(f'{s}:{key}' for s, _ in hits)))
+    if not hits and mine:
+        ids = open_ids(lanes[0][1]) if lanes else []
+        raise ValueError(t('answer.not_here', lane=mine, id=qid, ids=', '.join(ids) or t('answer.none_open')))
     if not hits:
         raise ValueError(t('answer.unknown', id=qid))
     return hits[0]
@@ -360,13 +441,13 @@ def reply(s, q, how):
     return f"{q['id']}: {q.get('answer')} — {line}"
 
 
-def answer(qid, text, at=None):
+def answer(qid, text, at=None, scoped=True):
     """Record the owner's answer and get it to the agent → (lane, question, how) with how one of 'typed', 'queued',
     'resumed', 'progress' (written, the lane could not be resumed: its tab is closed or headless) or 'recorded'.
-    ValueError on a bad id or answer; LookupError when it was answered already."""
+    ValueError on a bad id or answer; LookupError when it was answered already. scoped: see find."""
     at = at or ap.now()
     with _lock():
-        s, q = find(qid)
+        s, q = find(qid, scoped)
         if q.get('answered'):
             raise LookupError(t('answer.already', id=q['id'], at=q['answered'][11:16], answer=q.get('answer')))
         ans = answer_text(q, text)

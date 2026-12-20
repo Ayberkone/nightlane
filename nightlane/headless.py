@@ -754,7 +754,8 @@ class Runner:
                 st = self.load()
                 if not st or st.get('status') not in core.LIVE:
                     continue
-            marker = review.hold_done(st, self.s, marker)  # never DONE with a unit open (stand-ins: closed below)
+            # never DONE with a unit open (stand-ins: closed below), nor over owner questions it never asked
+            marker = review.hold_done(st, self.s, marker, reply=str(res.get('result') or ''))
             core.save(st, self.s)
             if marker == 'DONE':
                 marker = self.final_check(st)

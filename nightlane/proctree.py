@@ -156,13 +156,36 @@ def tool_shell(rows, pid):
     return pid
 
 
-def busy(rows, roots, prev):
+def below(rows, pids):
+    """The rows of `pids` and of everything under them, agents and shells left out: a run known to be the reply's
+    (a test slot the lane holds) wherever it sits in the table, even orphaned under launchd."""
+    by_pid = {r['pid']: r for r in rows}
+    kids = {}
+    for r in rows:
+        kids.setdefault(r['ppid'], []).append(r)
+    out, seen, todo = [], set(), [p for p in pids if p in by_pid]
+    while todo:
+        pid = todo.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        if not is_agent_or_shell(by_pid[pid]['cmd']):
+            out.append(by_pid[pid])
+        todo.extend(k['pid'] for k in kids.get(pid, ()))
+    return out
+
+
+def busy(rows, roots, prev, extra=()):
     """(the busiest command row below `roots` that gained CPU since `prev` ({pid: cpu}), or None; {pid: cpu} now).
-    Only commands() count (a tool shell's children, never an MCP server). A pid not in `prev` counts with all its
-    CPU (it started since). No `prev` (the first read) → no row: CPU used before it proves nothing, so the caller
-    reads once more before deciding."""
+    Only commands() count (a tool shell's children, never an MCP server), plus below(extra): runs known to be the
+    reply's that left its tree. A pid not in `prev` counts with all its CPU (it started since). No `prev` (the first
+    read) → no row: CPU used before it proves nothing, so the caller reads once more before deciding."""
     now, best, gain = {}, None, MIN_GAIN
-    for r in commands(rows, roots):
+    rs = commands(rows, roots)
+    if extra:
+        have = {r['pid'] for r in rs}
+        rs += [r for r in below(rows, extra) if r['pid'] not in have]
+    for r in rs:
         now[str(r['pid'])] = r['cpu']
         g = r['cpu'] - (prev or {}).get(str(r['pid']), 0.0)
         if prev is not None and g >= gain:

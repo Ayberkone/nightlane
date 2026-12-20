@@ -80,6 +80,11 @@ class OwnerTyped(Base):
         self.turn('<task-notification>\n<task-id>b8k2</task-id>', 'task-notification')
         self.assertEqual(self.scan(), [])
 
+    def test_the_20_dec_limit_reset_is_clean_now(self):
+        self.turn('Your claude.ai usage limit has reset. Continue the task you were working on when the limit was '
+                  'reached; do not repeat work that is already complete.', 'auto-continuation')
+        self.assertEqual(self.scan(), [])
+
     def test_the_9_dec_handback_is_found_with_the_old_rule(self):
         self.turn(HANDBACK, 'peer', queued=True)
         old = lambda p: not core.prompt_kind(p) and '<task-notification>' not in p  # noqa: E731  (551b511's blind spot)

@@ -124,6 +124,37 @@ class Ensure(Base):
         self.assertEqual((r['branch'], r['path'], r['copied']), ('lane/x', d, []))
         self.assertTrue(os.path.exists(os.path.join(d, 'NIGHTLANE-demo.md')))
 
+    def test_a_new_branch_gets_the_goal_you_ran_over_a_different_committed_copy(self):
+        """On a new branch the goal and progress you ran replace a differing committed copy in the worktree (the
+        committed one stays in your branch); a kept branch checked out again keeps its own. docs/reference/safety.md
+        and the CHANGELOG say so."""
+        git(self.repo, 'add', '-A'); git(self.repo, 'commit', '-qm', 'goal')
+        committed = read(self.goal)
+        write(self.goal, '# goal\n- [ ] U1 a, edited\n- [ ] U2 b\n')  # an uncommitted edit of a committed goal
+        write(os.path.join(self.repo, 'NIGHTLANE-demo-PROGRESS.md'), '# progress\nedited\n')
+        r = worktree.ensure(self.goal, self.repo)
+        self.assertEqual(r['action'], 'create', r)
+        self.assertEqual(sorted(r['copied']), ['NIGHTLANE-demo-PROGRESS.md', 'NIGHTLANE-demo.md'])
+        self.assertEqual(read(r['goal']), read(self.goal))
+        self.assertEqual(read(os.path.join(self.wt, 'NIGHTLANE-demo-PROGRESS.md')), '# progress\nedited\n')
+        self.assertEqual(git(self.repo, 'show', 'HEAD:NIGHTLANE-demo.md') + '\n', committed)  # not changed
+        self.assertEqual(git(self.wt, 'show', 'HEAD:NIGHTLANE-demo.md') + '\n', committed)
+        # a kept branch checked out again keeps the copy committed on it
+        git(self.repo, 'worktree', 'remove', '--force', self.wt)
+        r = worktree.ensure(self.goal, self.repo)
+        self.assertEqual((r['action'], r['copied']), ('checkout', []))
+        self.assertEqual(read(r['goal']), committed)
+        for doc, marker, wants in (
+                ('docs/reference/safety.md', '- **Goal file:**',
+                 ('On a new branch', 'differs from the one committed in your `HEAD`', 'the committed copy stays',
+                  'A reused worktree, or a kept branch checked out again, keeps its own copy')),
+                ('CHANGELOG.md', 'works the goal you ran, not a different copy committed',
+                 ('replace a copy that differs', 'The committed copy in your branch is not changed',
+                  'a kept branch checked out again keep their own copy'))):
+            para = next(p for p in read(os.path.join(ROOT, doc)).split('\n') if marker in p)
+            for want in wants:
+                self.assertIn(want, para, doc)
+
     def test_goal_outside_the_repo_is_used_where_it_is(self):
         g = os.path.join(self.tmp, 'NIGHTLANE-out.md'); write(g, '- [ ] U1\n')
         r = worktree.ensure(g, self.repo)

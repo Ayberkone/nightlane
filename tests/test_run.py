@@ -35,7 +35,8 @@ class Base(unittest.TestCase):
             json.dump({'projects': {self.repo: {'hasTrustDialogAccepted': True}}}, f)
         sup = os.path.join(self.state, 'supervisor')
         for p in (mock.patch.object(core, 'STATE_DIR', self.state), mock.patch.object(supervisor, 'SUP_DIR', sup),
-                  mock.patch.object(supervisor, 'QUEUE', os.path.join(sup, 'queue.json'))):
+                  mock.patch.object(supervisor, 'QUEUE', os.path.join(sup, 'queue.json')),
+                  mock.patch.object(supervisor, 'LOG', os.path.join(sup, 'log'))):
             p.start(); self.addCleanup(p.stop)
         self.addCleanup(backends.use, None)
         self.addCleanup(backends._cache.clear)

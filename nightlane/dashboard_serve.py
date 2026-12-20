@@ -164,7 +164,7 @@ def write(path, body, at=None):
             text = body.get('text')
             if not isinstance(text, (str, int)) or isinstance(text, bool):
                 return 400, {'ok': False, 'error': 'send the answer as "text"'}
-            lane, q, how = ask.answer(sid, str(text), at=at)
+            lane, q, how = ask.answer(sid, str(text), at=at, scoped=False)  # the page names its lane, not our folder
             return 200, {'ok': True, 'id': q['id'], 'lane': lane, 'answer': q.get('answer'), 'how': how,
                          'message': ask.reply(lane, q, how)}
         item, how = ask.decide(sid, path == '/suggest/approve', at=at)

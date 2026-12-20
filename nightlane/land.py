@@ -327,6 +327,118 @@ def union_files():
     return (config.get('NIGHTLANE_LAND_UNION') or UNION_DEFAULT).replace(',', ' ').split()
 
 
+def handoff_files(repo, roots, ref):
+    """The managers' registered hand-off files that are tracked in this repo at `ref`, as repo-relative paths:
+    nightlane appends to them (append-only), so land merges them like a union file and keeps uncommitted appends.
+    A file outside every checkout in `roots`, or untracked there, is not land's business."""
+    from nightlane import handoff
+    out = []
+    for h in handoff.registered():
+        full = _real(h)
+        for root in filter(None, (_real(r) for r in roots)):
+            rel = os.path.relpath(full, root)
+            if rel != '.' and not rel.startswith(os.pardir + os.sep) and not os.path.isabs(rel):
+                if _git(repo, 'cat-file', '-e', f'{ref}:{rel}')[0] and rel not in out:
+                    out.append(rel)
+                break
+    return out
+
+
+def _git_raw(repo, *args):
+    """(ok, stdout unstripped): for file contents, where a trailing newline matters."""
+    try:
+        r = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, timeout=120,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False, ''
+    return r.returncode == 0, r.stdout
+
+
+def _staged(home, old, rel):
+    """None when `rel`'s index entry is the one at `old` (nothing staged), else ('<mode>,<blob>', fully staged:
+    the index holds the whole working file)."""
+    ok, entry = _git(home, 'ls-files', '-s', '--', rel)
+    ok2, at_old = _git(home, 'rev-parse', f'{old}:{rel}')
+    parts = entry.split()
+    if not (ok and ok2 and len(parts) >= 2) or parts[1] == at_old:
+        return None
+    return f'{parts[0]},{parts[1]}', _git(home, 'hash-object', '--', rel) == (True, parts[1])
+
+
+def _rewrite(fh, text):
+    """Replace the content of open file `fh` in place (same inode, so writers waiting on its lock still see it)."""
+    fh.seek(0)
+    fh.truncate()
+    fh.write(text)
+    fh.flush()
+
+
+def ff_keeping_tails(home, old, new, rels, say):
+    """Fast-forward checkout `home` old → new while the hand-off files `rels` (uncommitted there, and changed by
+    the merge) only have lines appended after their committed text: under the hand-off writers' lock, each is set
+    back to its committed text, the fast-forward runs, and the appended tail goes after the merged text. On any
+    failure the file is put back exactly as it was, its staged part included (a fully staged append is staged
+    again after a land). Returns (ok, err, still blocking: the files that are not pure
+    appends, when there are any; nothing is touched then)."""
+    from nightlane import handoff
+    held, blocking, staged = {}, [], {}
+    for rel in rels:
+        try:
+            fh = handoff.open_locked(os.path.join(home, rel), 'r+')
+        except OSError:
+            blocking.append(rel)
+            continue
+        ok, committed = _git_raw(home, 'show', f'{old}:{rel}')
+        try:
+            text = fh.read()
+        except (UnicodeDecodeError, OSError):
+            text = ''
+        # an append adds whole lines: committed text with no newline at the end would let an edit of its last
+        # line ("- a" → "- ab") pass as one
+        if ok and (committed == '' or committed.endswith('\n')) and len(text) > len(committed) \
+                and text.startswith(committed):
+            held[rel] = (fh, text, text[len(committed):])
+            staged[rel] = _staged(home, old, rel)
+        else:
+            blocking.append(rel)
+            fh.close()
+    if blocking:
+        for fh, _, _ in held.values():
+            fh.close()
+        return False, None, blocking
+    ok, err = False, 'a hand-off file could not be set aside'
+    try:
+        for rel, (fh, text, tail) in held.items():
+            _rewrite(fh, text[:-len(tail)])
+            if staged[rel]:
+                _git(home, 'reset', '-q', '--', rel)  # a staged append would stop the fast-forward
+        clash = overlap(home, old, new)
+        if clash:
+            err = f'uncommitted changes appeared in {", ".join(clash)} during the land'
+        else:
+            ok, err = _git(home, 'merge', '--ff-only', '-q', new)  # other uncommitted changes stay as they are
+    except OSError as e:  # disk full, permissions: `land` says ✗ and exits 1 after the file is put back
+        ok, err = False, f'a hand-off file could not be set aside ({e})'
+    finally:
+        for rel, (fh, text, tail) in held.items():  # never drop a line: landed → merged text + tail, else as it was
+            try:
+                if ok:  # the fast-forward wrote a new file: append to it under its own lock
+                    with handoff.open_locked(os.path.join(home, rel), 'a') as nf:
+                        nf.write(tail)
+                    if staged[rel] and staged[rel][1]:
+                        _git(home, 'add', '--', rel)
+                else:
+                    _rewrite(fh, text)
+                    if staged[rel]:  # the index entry as it was, staged part included
+                        _git(home, 'update-index', '--cacheinfo', f'{staged[rel][0]},{rel}')
+            except OSError as e:
+                say(f'✗ could not put back the lines appended to {rel} ({e}); they were:')
+                say(tail)
+            finally:
+                fh.close()  # releases the lock: a writer waiting on the old file reopens the new one
+    return ok, err, []
+
+
 def union_both_added(text):
     """`text` with diff3 conflict markers → both sides kept (ours first) when every conflict only adds lines on
     both sides (its base part is empty); None when a conflict changes or removes a line."""
@@ -356,10 +468,10 @@ def union_both_added(text):
     return ''.join(out)
 
 
-def resolve_union(wt, files):
-    """Resolve the conflicts in `files` that are "both sides added lines" in a union file. Returns the files it
-    could not resolve (empty list: all done and staged)."""
-    allowed = set(union_files())
+def resolve_union(wt, files, extra=()):
+    """Resolve the conflicts in `files` that are "both sides added lines" in a union file (`land_union` plus
+    `extra`). Returns the files it could not resolve (empty list: all done and staged)."""
+    allowed = set(union_files()) | set(extra)
     left = []
     for f in files:
         ok, stages = _git(wt, 'ls-files', '-u', '--', f)
@@ -631,11 +743,12 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
         shutil.rmtree(tmp_dir, ignore_errors=True)
         say(f'✗ could not make a temporary worktree: {err}')
         return 1
+    handoffs = handoff_files(repo, (home, repo), old)  # the managers' append-only hand-off files in this repo
     ok, err = _git(wt, 'merge', '--no-ff', '-m', msg, branch)
     if not ok:
         _, files = _git(wt, 'diff', '--name-only', '--diff-filter=U')
         files = files.splitlines()
-        left = resolve_union(wt, files) if files else ['(see git)']
+        left = resolve_union(wt, files, handoffs) if files else ['(see git)']
         if not left:
             ok, err = _git(wt, 'commit', '--no-edit', '-q', '-m', msg)
             if not ok:
@@ -695,13 +808,21 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
         old, new = moved, rebuilt
     if home:
         clash = overlap(home, old, new)
+        # GitHub issue #2: the supervisor appends hand-offs to the manager's plan file without committing them; a
+        # pure append is set aside around the fast-forward and put back after it, anything else still blocks
+        tails = [c for c in clash if c in handoffs]
+        if tails and len(tails) == len(clash):
+            ok, err, clash = ff_keeping_tails(home, old, new, tails, say)
         if clash:
             say(f'✗ {base} is checked out in {home} and has uncommitted changes in files this merge changes '
                 f'({", ".join(clash[:8])}{" …" if len(clash) > 8 else ""}); {base} did not move.')
             say(f'  the merge is ready as {new[:7]} in {wt}; commit or stash those changes, then: '
                 f'git -C {home} merge --ff-only {new[:12]}')
             return 1
-        ok, err = _git(home, 'merge', '--ff-only', '-q', new)  # other uncommitted changes stay as they are
+        if not tails:
+            ok, err = _git(home, 'merge', '--ff-only', '-q', new)  # other uncommitted changes stay as they are
+        elif ok:
+            say(f'kept the uncommitted hand-off lines in {", ".join(tails)} (set aside, put back after it)')
     else:
         ok, err = _git(repo, 'update-ref', '-m', f'nightlane land {branch}', f'refs/heads/{base}', new, old)
     if not ok:
