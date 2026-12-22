@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.7.3 — 2026-12-23
 
 - **Sleep detection works on the Mac's own Python 3.9.** nightlane tells a sleep from a slow supervisor by a monotonic clock that one process saves and another reads (the supervisor's tick, a failed reply's wait, `status`'s "the machine slept"). Python 3.9's `time.monotonic()` on macOS starts at 0 in each process, so those stamps read as a sleep or a reboot that never happened. nightlane now reads the clock every process shares there (Python 3.10+ already did).
