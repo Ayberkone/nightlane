@@ -59,7 +59,7 @@ class SpawnScriptStops(unittest.TestCase):
         argv[7] = sys.executable; argv[8] = hk
         argv[9:] = ['0', argv[10], '0', '0', '0', '3', '0']
         t0 = time.time()
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=_fsutil.scaled(30))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertLess(time.time() - t0, 10)
         seen = _r(calls).split()

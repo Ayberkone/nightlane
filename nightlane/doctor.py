@@ -16,6 +16,7 @@ exists, the lane-only checks (supervisor … worktrees) collapse into one `no la
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -377,7 +378,7 @@ def c_manager():
     from nightlane import supervisor
     from nightlane.i18n import t
     if supervisor.manager_missing():
-        return check('manager', WARN, t('sup.no_manager'), t('sup.no_manager_fix'))
+        return check('manager', WARN, *supervisor.missing_text())  # names the project with several managers
     lost = supervisor.unrouted_lines()  # a live lane of a repo with no manager reaches nobody
     if lost:
         return check('manager', WARN, '; '.join(lost), t('sup.unrouted_fix'))
@@ -387,7 +388,18 @@ def c_manager():
     if bare:
         return check('manager', WARN, '; '.join(f'manager tab {s} (repo {r}) has no plan file' for r, s in bare),
                      ' ; '.join(supervisor.no_plan_hint(s) for _r, s in bare))
-    mgr = q.get('manager_surface')
+    regs = supervisor.managers(q)
+    if len(regs) > 1:  # each project's manager: the one of the repo doctor runs in first, then the others
+        from nightlane.backends import cmux_group
+        here = supervisor.repo_of(os.getcwd(), folder=True)
+        tabs = [f"{m['surface']} ({cmux_group.project_name(r)})"
+                for r, m in sorted(regs.items(), key=lambda rm: (rm[0] != here, rm[0]))]
+        if here in regs:
+            return check('manager', OK, f"manager tab {tabs[0]}: this project's finished lanes report there; "
+                         "other projects' manager tabs: " + ', '.join(tabs[1:]))
+        return check('manager', OK, "manager tabs, one per project (each project's finished lanes report to its "
+                     'own): ' + ', '.join(tabs))
+    mgr = q.get('manager_surface') or next((m['surface'] for m in regs.values()), None)
     return check('manager', OK, f'manager tab {mgr}: finished lanes report there' if mgr
                  else 'no manager tab (no live lanes need one)')
 
@@ -500,7 +512,9 @@ def c_trust(cwd, env=None):
 
 
 def c_worktrees(cwd=None):
-    """The lane worktrees (`run --worktree`), from the lanes' state and each repo's `git worktree list`."""
+    """The lane worktrees (`run --worktree`), from the lanes' state and each repo's `git worktree list`: the ones to
+    review, the ones of lanes still running or held, and the landed-and-clean ones the next `land` (or `land --tidy`)
+    removes (land.judge_worktrees, read-only)."""
     from nightlane import core, supervisor, worktree
     repos, rows, gone = set(), [], []
     here = core.repo_root(cwd) if cwd else None
@@ -518,9 +532,27 @@ def c_worktrees(cwd=None):
         common = worktree._git(wt, 'rev-parse', '--git-common-dir')
         if common[0]:
             repos.add(os.path.dirname(os.path.realpath(os.path.join(wt, common[1]))))
+    busy, landed = [], []
     for repo in sorted(repos):
+        try:  # the same rules `land` sweeps by, read-only
+            from nightlane import land
+            judged = {os.path.realpath(r['path']): r for r in land.judge_worktrees(repo, land.tidy_base(repo))}
+        except Exception:
+            judged = {}
+        clean = []
         for w in worktree.lane_worktrees(repo):
-            rows.append(f"{w['branch']} at {w['path']}")
+            r = judged.get(os.path.realpath(w['path'])) or {}
+            if r.get('removable'):
+                clean.append(w['branch'])
+            elif r.get('live'):
+                busy.append(f"{w['branch']} at {w['path']}")
+            else:
+                rows.append(f"{w['branch']} at {w['path']}")
+        if clean:
+            when = ('removed at the next `nightlane land` in that repo, or now with ' if land.tidy_on()
+                    else 'land_tidy is off, so remove them with ')  # with the switch off, land sweeps nothing
+            landed.append(f'{len(clean)} landed and clean in {repo}: ' + ', '.join(clean)
+                          + f' — {when}`nightlane land --tidy --repo {repo}`')
     out = []
     if gone:
         out.append(check('worktrees', FAIL, 'live lane whose worktree is gone: ' + '; '.join(gone),
@@ -528,6 +560,10 @@ def c_worktrees(cwd=None):
     if rows:
         out.append(check('worktrees', OK, f'{len(rows)} lane worktree(s): ' + '; '.join(rows)
                          + ' — review with `git log <branch>`, merge, then `git worktree remove <path>`'))
+    if busy:
+        out.append(check('worktrees', OK, f'{len(busy)} worktree(s) of lanes still running or held: '
+                         + '; '.join(busy)))
+    out += [check('worktrees', OK, line) for line in landed]
     return out or check('worktrees', OK, 'no lane worktrees')
 
 
@@ -621,6 +657,83 @@ def c_inbox_servers(procs=None):
                   t('inbox.doctor_many_fix', pids=' '.join(map(str, stop)), keep=keep))]
 
 
+LEFTOVER_MIN_AGE = 3600  # an orphan younger than this may still be on its way out
+
+
+def _plain_proc_table():
+    """[{pid, pgid, ppid, cmd, age}] of the user's processes, with the command only: unlike `core.proc_table` (macOS
+    `ps -E`), never the environment, since doctor prints the command."""
+    from nightlane import core
+    if os.path.isdir('/proc/self'):
+        try:
+            return core._proc_linux()
+        except OSError:
+            return []
+    try:
+        r = subprocess.run(['ps', '-x', '-ww', '-o', 'pid=,pgid=,ppid=,etime=,command='], capture_output=True,
+                           text=True, timeout=10, env=dict(os.environ, LC_ALL='C'))
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return core._parse_ps_env(r.stdout, ()) if r.returncode == 0 else []
+
+
+def _cwds(pids):
+    """{pid: working folder} for `pids`: one `lsof` call on macOS, /proc/<pid>/cwd on Linux. A pid it cannot read is
+    left out (never reported)."""
+    if os.path.isdir('/proc/self'):
+        out = {}
+        for p in pids:
+            try:
+                d = os.readlink(f'/proc/{p}/cwd')
+            except OSError:
+                continue
+            out[p] = d[:-len(' (deleted)')] if d.endswith(' (deleted)') else d
+        return out
+    try:
+        r = subprocess.run(['lsof', '-a', '-d', 'cwd', '-Fn', '-p', ','.join(map(str, pids))], capture_output=True,
+                           text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    out, pid = {}, None
+    for line in r.stdout.splitlines():  # lsof exits 1 when one pid is gone; the rest is still good
+        if line[:1] == 'p' and line[1:].isdigit():
+            pid = int(line[1:])
+        elif line[:1] == 'n' and pid is not None:
+            out[pid] = line[1:]
+    return out
+
+
+def _own_long_runner(cmd):
+    """nightlane's own processes (supervisor, headless runner, rules-end, slots, a check's runner…), which may well
+    run from a worktree a land removed since. A `dashboard --serve` is not left out: a test's server that outlived
+    its temp folder is exactly what this check is for."""
+    from nightlane import supervisor
+    return supervisor.is_nightlane_cmd(cmd) and not re.search(r'\bdashboard\b.*--serve\b', cmd or '')
+
+
+def c_leftover_processes(procs=None, cwds=None):
+    """Orphans (parent launchd/init) of this user older than an hour whose working folder no longer exists: what a
+    test or a lane left behind with no lane mark. Report only: it never ends anything."""
+    from nightlane import supervisor
+    if procs is None and os.environ.get('NIGHTLANE_TEST_NO_LEFTOVER_SWEEP'):
+        procs = []  # the test sandbox: a real leftover on the machine must not turn a test's doctor verdict
+    rows = _plain_proc_table() if procs is None else procs
+    me = os.getpid()
+    cand = [p for p in rows if p.get('ppid') == 1 and p.get('pid') != me and isinstance(p.get('age'), (int, float))
+            and p['age'] >= LEFTOVER_MIN_AGE and not _own_long_runner(p.get('cmd'))]
+    if not cand:
+        return check('leftover processes', OK, 'none')
+    where = (cwds or _cwds)(sorted(p['pid'] for p in cand))
+    gone = [p for p in cand if where.get(p['pid']) and not os.path.isdir(where[p['pid']])]
+    if not gone:
+        return check('leftover processes', OK, 'none')
+    lines = [f"pid {p['pid']} ({supervisor._age_words(p['age'])}): {(p.get('cmd') or '')[:100]} "
+             f"— folder {where[p['pid']]} is gone" for p in gone]
+    return check('leftover processes', WARN,
+                 f'{len(gone)} orphaned process(es) outlived their folder:' + ''.join('\n' + ' ' * 13 + x for x in lines),
+                 'if nothing still needs them: kill ' + ' '.join(str(p['pid']) for p in gone))
+
+
 def diagnose(cwd=None, env=None, which=None, now=None):
     which = which or shutil.which
     cwd = os.path.abspath(cwd or os.getcwd())
@@ -635,6 +748,7 @@ def diagnose(cwd=None, env=None, which=None, now=None):
     steps.append(('queue', c_queue))  # a dead queued chain, with the drop command
     steps.append(('inbox', c_inbox))  # the page's link, only while it runs
     steps.append(('inbox-servers', c_inbox_servers))  # warn when > 1 server per state dir
+    steps.append(('leftover processes', c_leftover_processes))  # orphans whose folder is gone; report only
     if not _any_lane():  # before the first lane, the lane-only lines are noise; one line instead
         steps = [s for s in steps if s[0] not in LANE_ONLY]
         steps.append(('lanes', lambda: check('lanes', OK, 'no lanes yet (supervisor, manager and worktree checks '
@@ -660,7 +774,7 @@ def render(results):
         head = f'{warns} warning(s): a lane can run; the ! lines below say what to improve'
     lines = [head, '']
     for r in results:
-        lines.append(f"{MARK[r['status']]} {r['name']:<11}{r['detail']}")
+        lines.append(f"{MARK[r['status']]} {r['name'] + ' ':<11}{r['detail']}")
         if r['fix'] and r['status'] != OK:
             lines.append(f"  {'':<11}fix: {r['fix']}")
     return '\n'.join(lines)

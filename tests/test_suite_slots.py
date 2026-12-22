@@ -172,7 +172,7 @@ class Waiting(unittest.TestCase):
 
         def sleep(_):
             child.stdin.close()
-            child.wait(timeout=30)
+            child.wait(timeout=_fsutil.scaled(30))
             child.stdout.close()
 
         with self.slot(1, sleep) as c:

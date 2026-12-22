@@ -2,6 +2,8 @@
 Run: python3 -m unittest tests/test_nightlane_supervisor.py"""
 import datetime as dt, json, os, stat, subprocess, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
+import _fsutil  # noqa: E402
 from _fsutil import _r, _rj, _w, _wj  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -390,7 +392,8 @@ class Supervisor(unittest.TestCase):
         self.start(); self.env['NIGHTLANE_SUP_INTERVAL'] = '0.2'
         self.sup('ensure'); self.sup('ensure')
         pidf = os.path.join(self.state, 'supervisor', 'pid')
-        end = time.time() + 30  # U40: wait for the daemon to come up, then two intervals for a second one to show
+        # U40: wait for the daemon to come up, then two intervals for a second one to show
+        end = time.time() + _fsutil.scaled(30)
         while time.time() < end and not (os.path.exists(pidf) and 'supervisor up' in self.suplog()):
             time.sleep(0.05)
         time.sleep(0.4)

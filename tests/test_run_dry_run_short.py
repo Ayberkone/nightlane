@@ -62,7 +62,8 @@ class DryRun(unittest.TestCase):
 
     def nl(self, *args, env=None):
         r = subprocess.run([sys.executable, '-m', 'nightlane', 'run', self.goal_rel, '--dry-run', *args],
-                           capture_output=True, text=True, env=env or self.env, cwd=self.proj, timeout=120)
+                           capture_output=True, text=True, env=env or self.env, cwd=self.proj,
+                           timeout=_fsutil.scaled(120))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 

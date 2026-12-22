@@ -251,7 +251,7 @@ class Output(Fixture):
         code = ('import importlib.util,sys; s=importlib.util.spec_from_file_location("dd", sys.argv[1]); '
                 'm=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.write(sys.argv[2], sys.argv[3])')
         r = subprocess.run([sys.executable, '-I', '-c', code, os.path.join(ROOT, 'nightlane', 'dashboard_data.py'), out, self.d],
-                           capture_output=True, text=True, timeout=60, cwd=self.d)
+                           capture_output=True, text=True, timeout=_fsutil.scaled(60), cwd=self.d)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn('dashboard views', r.stderr)
         self.assertIn('\nwindow.__APV=', _r(os.path.join(out, 'status.js')))
@@ -262,7 +262,7 @@ class Output(Fixture):
         env = dict(os.environ, NIGHTLANE_STATE_DIR=self.d, NIGHTLANE_DASHBOARD_DIR=out)
         env.pop('NIGHTLANE_CHAINS_ROOT', None)
         r = subprocess.run([sys.executable, os.path.join(ROOT, 'nightlane', 'chain_status_page.py'), '--all'],
-                           env=env, capture_output=True, text=True, timeout=60)
+                           env=env, capture_output=True, text=True, timeout=_fsutil.scaled(60))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(sorted(os.listdir(out)), ['index.html', 'status.js', 'status.json'])
         self.assertEqual(_rj(os.path.join(out, 'status.json'))['lanes'][0]['surface'], 'X')

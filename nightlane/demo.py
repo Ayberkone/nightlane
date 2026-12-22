@@ -29,6 +29,8 @@ import threading
 import time
 import webbrowser
 
+from nightlane import rules
+
 PKG_PARENT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PY = [sys.executable, '-m', 'nightlane']
 TERM_VARS = ('CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'TMUX', 'TMUX_PANE', 'HERDR_PANE_ID', 'HERDR_ENV',
@@ -248,6 +250,15 @@ def run(root, out=None, pace=1.0, open_dash=False, keep=True, backend='headless'
     return (run_night if lanes > 1 else run_one)(root, out, env, bg, open_dash, keep)
 
 
+# A demo lane takes seconds; the wait for it grows with the machine's load (rules.scaled_wait), so a busy machine
+# (load 100 on 14 cores, 21 Dec) does not fail `nightlane demo` and release_check's demo step.
+LANE_WAIT = 300
+
+
+def gave_up(wait):
+    return f'gave up after {wait:.0f} s at {rules.load_words()}'
+
+
 def run_one(root, out, env, bg, open_dash, keep):
     repo, goal = setup(root)
     t0 = time.time()
@@ -255,9 +266,14 @@ def run_one(root, out, env, bg, open_dash, keep):
     step(out, f'A throwaway repo with a 3-unit goal: {short(goal)}')
     step(out, 'Running a claude-bg lane: each cycle is a (fake) `claude --bg` session, nothing is typed '
               '(no API key, no network)' if bg else 'Running a headless lane with the fake agent (no API key, no network)')
-    p = subprocess.run(PY + ['headless', goal, '--for', '15m', '--max-cycles', '6', '--cwd', repo]
-                       + (['--claude-bg'] if bg else []), cwd=repo,
-                       env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+    wait = rules.scaled_wait(LANE_WAIT)
+    try:
+        p = subprocess.run(PY + ['headless', goal, '--for', '15m', '--max-cycles', '6', '--cwd', repo]
+                           + (['--claude-bg'] if bg else []), cwd=repo,
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=wait)
+    except subprocess.TimeoutExpired as e:
+        p = subprocess.CompletedProcess(e.cmd, 1, e.output if isinstance(e.output, str) else '')
+        p.stdout += '\n' + gave_up(wait)
     print(short(p.stdout.rstrip()), file=out, flush=True)
     step(out, 'git log — the only progress that counts')
     log = subprocess.run(['git', '-C', repo, 'log', '--oneline'], capture_output=True, text=True).stdout
@@ -313,12 +329,15 @@ def run_night(root, out, env, bg, open_dash, keep):
     for th in threads:
         th.start()
     ok = True
+    wait = rules.scaled_wait(LANE_WAIT)
     for (lane, p), th in zip(procs, threads):
         try:
-            ok = p.wait(timeout=300) == 0 and ok
+            ok = p.wait(timeout=wait) == 0 and ok
         except subprocess.TimeoutExpired:
             p.kill()
             ok = False
+            with lock:
+                print(f'{lane:<13} {gave_up(wait)}', file=out, flush=True)
         th.join(5)
         p.stdout.close()
     step(out, 'git log — the only progress that counts')

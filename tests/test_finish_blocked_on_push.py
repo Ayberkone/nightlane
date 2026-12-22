@@ -2,6 +2,7 @@
 as 'blocked: needs --allow-push', not 'model reported DONE' — and the status, report and hand-off say so."""
 import json, os, subprocess, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 from _fsutil import _r, _rj, _w  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')

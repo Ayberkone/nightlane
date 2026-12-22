@@ -40,6 +40,7 @@ Timeline: same dir, <surface>.events.jsonl — one JSON line {ts, kind, cycle, d
        (start / cycle_end / defer_forced / resume / stall / recover / finish / pause / attention / limit)
 """
 import contextlib
+import copy
 import datetime as dt
 import fcntl
 import hashlib
@@ -331,6 +332,9 @@ def sidebar(st, s=None, line=None, level='info'):
 GIT_TIMEOUT = 5
 
 
+GIT_FAILURES = [0]  # git calls that timed out or could not start in this process; a count read during one is not pinned (save_units)
+
+
 def git_out(args, cwd, timeout=GIT_TIMEOUT):
     """stdout of `git -C cwd <args>`, or None on any failure (not a repo, no git, timeout, bad rev)."""
     if not cwd or not os.path.isdir(cwd):
@@ -338,7 +342,8 @@ def git_out(args, cwd, timeout=GIT_TIMEOUT):
     try:
         r = subprocess.run(['git', '-C', cwd, *args], capture_output=True, text=True, timeout=timeout,
                            stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError):  # a timeout or a failed start, not git's own "no"
+        GIT_FAILURES[0] += 1
         return None
     return r.stdout.strip() if r.returncode == 0 else None
 
@@ -424,6 +429,42 @@ def note_base(st):
     if base and st.get('repo') and (st.get('base') != base or not st.get('base_sha')):
         st['base'] = base
         st['base_sha'] = git_out(['rev-parse', '--verify', '-q', base + '^{commit}'], st['repo']) or None
+
+
+def carry_lane_start(st, prev):
+    """A new run that goes on with an earlier run's work keeps that run's start: `lane_since` (its start commit) and
+    `lane_started` (its start time), when `prev` (the goal's newest record) ran the same goal in the same repo and
+    branch, has not landed, and both its start and the head it finished on are in this run's history (a branch made
+    again from the base does not hold the earlier head). The gate then counts the earlier runs'
+    commits as the lane's own: a second `nightlane run` reset the start, and the gate rejected the lane's own run-1
+    commit as "older than the lane" twice and blocked the unit (status-fast R5, 22 Dec). Returns the carried sha or
+    None."""
+    if not (isinstance(prev, dict) and st.get('repo') and st.get('start_sha') and st.get('branch')):
+        return None
+    if prev.get('status') in LIVE or prev.get('landed'):
+        return None
+    same = lambda a, b: isinstance(a, str) and isinstance(b, str) and os.path.realpath(a) == os.path.realpath(b)
+    if not (same(prev.get('goal'), st.get('goal')) and same(prev.get('repo'), st['repo'])
+            and prev.get('branch') == st['branch']):
+        return None
+    since, end = prev.get('lane_since') or prev.get('start_sha'), prev.get('head_sha')
+    full = lambda x: isinstance(x, str) and re.fullmatch(r'[0-9a-f]{40}', x)
+    if not full(since) or since == st['start_sha'] or (end is not None and not full(end)):
+        return None
+    for sha in dict.fromkeys(x for x in (since, end) if x):
+        if git_out(['merge-base', '--is-ancestor', sha, st['start_sha']], st['repo']) is None:
+            return None
+    st['lane_since'] = since
+    started = prev.get('lane_started') or prev.get('started')
+    if isinstance(started, str) and started:
+        st['lane_started'] = started
+    return since
+
+
+def gate_since(st):
+    """The commit the lane's tick checks count its own work from: its first run's start (carry_lane_start), else
+    this run's."""
+    return st.get('lane_since') or st.get('start_sha')
 
 
 def base_news(st):
@@ -1345,6 +1386,238 @@ def end_agent(st, s, was):
     return f'could not close the lane tab {s}{f" ({e_})" if e_ else ""}: its agent may still run — close the tab by hand'
 
 
+# ---------------------------------------------------------------- a tab's agent, found without the terminal app
+# 21 Dec: the terminal app's socket refused for an hour while every tab kept running; the move to headless could not
+# close the tab (that goes through the app) and the tab's agent worked on beside the headless one. Everything started
+# in a tab inherits the tab id in its environment, so the agent is found from the process table instead.
+TAB_ENV = {'cmux': ('CMUX_SURFACE_ID', 'CMUX_PANEL_ID'), 'tmux': ('TMUX_PANE',), 'herdr': ('HERDR_PANE_ID',)}
+# tmux and herdr pane ids (`%3`, `w1:p1`) are unique only within one server: the server's socket, as the tab's
+# environment holds it ($TMUX = "<socket>,<pid>,<session>"), must match the lane's recorded socket too
+TAB_SOCKET_ENV = {'tmux': 'TMUX', 'herdr': 'HERDR_SOCKET_PATH'}
+TAB_END_GRACE = 15.0  # seconds: a cmux tab closed by hand ended its idle claude about 10 s later
+_RUNTIMES = ('node', 'bun', 'deno', 'python', 'python3')  # an agent started as `node …/claude …`
+
+
+def killpg(pgid, sig):
+    """The group kill the tab-agent ender uses (a seam: tests replace it, so no test signals a real process)."""
+    os.killpg(pgid, sig)
+
+
+def kill(pid, sig):
+    """The one-process kill the tab-agent ender uses for an agent that does not lead its group (a seam, as killpg)."""
+    os.kill(pid, sig)
+
+
+_ETIME = re.compile(r'^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d\d)$')  # ps etime: [[dd-]hh:]mm:ss
+
+
+def _etime_secs(tok):
+    """`ps -o etime` ([[dd-]hh:]mm:ss) → seconds, or None when `tok` is not one."""
+    m = _ETIME.match(tok)
+    if not m:
+        return None
+    d, h, mi, se = (int(x or 0) for x in m.groups())
+    return ((d * 24 + h) * 60 + mi) * 60 + se
+
+
+def _parse_ps_env(text, names):
+    """Rows of `ps -E -ww -o pid=,pgid=,ppid=,etime=,command=` (macOS: the environment follows the arguments,
+    space-joined) → [{pid, pgid, ppid, cmd, env, age}]; `env` keeps only the variables in `names` (a value never holds
+    a space for them); `age` is seconds since the process started, left out when the row has no etime column."""
+    rows = []
+    for line in text.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) < 4 or not all(p.isdigit() for p in parts[:3]):
+            continue
+        cmd = parts[3]
+        age = None
+        first, _, rest = cmd.partition(' ')
+        secs = _etime_secs(first)
+        if secs is not None and rest.strip():
+            age, cmd = secs, rest.lstrip()
+        env = {}
+        for tok in cmd.split():
+            k, eq, v = tok.partition('=')
+            if eq and k in names:
+                env[k] = v
+        row = {'pid': int(parts[0]), 'pgid': int(parts[1]), 'ppid': int(parts[2]), 'cmd': cmd, 'env': env}
+        if age is not None:
+            row['age'] = age
+        rows.append(row)
+    return rows
+
+
+def _proc_linux(root='/proc', names=()):
+    """The same rows from /proc (Linux): stat for the group, parent and start time, cmdline, environ (own processes
+    only). `age` (seconds since the process started) is left out when the start time or the uptime cannot be read."""
+    rows = []
+    try:
+        with open(os.path.join(root, 'uptime')) as f:
+            uptime = float(f.read().split()[0])
+        hz = os.sysconf('SC_CLK_TCK')
+    except (OSError, ValueError, IndexError, AttributeError):
+        uptime = hz = None
+    for d in os.listdir(root):
+        if not d.isdigit():
+            continue
+        try:
+            with open(os.path.join(root, d, 'stat'), 'rb') as f:
+                stat = f.read().decode(errors='replace')
+            with open(os.path.join(root, d, 'cmdline'), 'rb') as f:
+                cmd = ' '.join(a.decode(errors='replace') for a in f.read().split(b'\0') if a)
+            with open(os.path.join(root, d, 'environ'), 'rb') as f:
+                raw = f.read().split(b'\0')
+        except OSError:
+            continue  # gone meanwhile, or another user's
+        fields = stat[stat.rfind(')') + 2:].split()  # after "(comm)": state ppid pgrp …
+        try:
+            ppid, pgid = int(fields[1]), int(fields[2])
+        except (IndexError, ValueError):
+            continue
+        env = {}
+        for kv in raw:
+            k, eq, v = kv.decode(errors='replace').partition('=')
+            if eq and k in names:
+                env[k] = v
+        row = {'pid': int(d), 'pgid': pgid, 'ppid': ppid, 'cmd': cmd, 'env': env}
+        try:  # field 22 (starttime, clock ticks after boot) is index 19 after "(comm)"
+            if uptime is not None and hz:
+                row['age'] = max(0, int(uptime - int(fields[19]) / hz))
+        except (IndexError, ValueError):
+            pass
+        rows.append(row)
+    return rows
+
+
+def proc_table():
+    """[{pid, pgid, ppid, cmd, env, age}] of the user's processes, `env` holding only the tab-id variables (and
+    NIGHTLANE_HEADLESS, NIGHTLANE_LANE: the lane a headless runner or agent, and every child it started, belongs to),
+    `age` seconds since the process started. A seam: tests replace it. [] when it cannot be read."""
+    names = {v for vs in TAB_ENV.values() for v in vs} | set(TAB_SOCKET_ENV.values()) | \
+        {'NIGHTLANE_HEADLESS', 'NIGHTLANE_LANE'}
+    if os.path.isdir('/proc/self'):
+        try:
+            return _proc_linux(names=names)
+        except OSError:
+            return []
+    try:
+        r = subprocess.run(['ps', '-E', '-x', '-ww', '-o', 'pid=,pgid=,ppid=,etime=,command='], capture_output=True,
+                           text=True, timeout=10, env=dict(os.environ, LC_ALL='C'))
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return _parse_ps_env(r.stdout, names) if r.returncode == 0 else []
+
+
+def plain_cmds(pids):
+    """{pid: command line without the environment} for `pids` (macOS `ps -E` puts the whole environment, secrets
+    included, after the arguments; a command that is shown or logged must come from here). One `ps -p` call on macOS,
+    /proc/<pid>/cmdline on Linux. A pid it cannot read is left out. A seam: tests replace it."""
+    pids = [p for p in pids if isinstance(p, int)]
+    if not pids:
+        return {}
+    out = {}
+    if os.path.isdir('/proc/self'):
+        for p in pids:
+            try:
+                with open(f'/proc/{p}/cmdline', 'rb') as f:
+                    out[p] = ' '.join(a.decode(errors='replace') for a in f.read().split(b'\0') if a)
+            except OSError:
+                continue
+        return out
+    try:
+        r = subprocess.run(['ps', '-ww', '-o', 'pid=,command=', '-p', ','.join(map(str, pids))], capture_output=True,
+                           text=True, timeout=10, env=dict(os.environ, LC_ALL='C'))
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    for line in r.stdout.splitlines():  # ps exits 1 when one pid is gone; the rest is still good
+        n, _, cmd = line.strip().partition(' ')
+        if n.isdigit() and int(n) in pids:
+            out[int(n)] = cmd.strip()
+    return out
+
+
+def _same_server(env, var, want):
+    """False only when the process names its tmux/herdr server (`var`) and it is not the lane's recorded socket
+    `want`: a pane id of another server is another tab. No recorded socket, or none in the environment: True."""
+    have = (env.get(var) or '').split(',')[0] if var == 'TMUX' else env.get(var)
+    if not var or not want or not have:
+        return True
+    return have == want or os.path.realpath(have) == os.path.realpath(want)
+
+
+def _agent_names(st):
+    """Binary names of lane `st`'s agent: its launch record's `agent`, its `agent`, else claude."""
+    launch = st.get('launch') if isinstance(st.get('launch'), dict) else {}
+    names = {n for n in (launch.get('agent'), st.get('agent')) if isinstance(n, str) and n}
+    return names or {'claude'}
+
+
+def _is_agent(cmd, names):
+    """True when the command line starts the agent: `claude …`, `/path/claude …`, or `node /path/claude …`."""
+    toks = cmd.split()
+    if not toks:
+        return False
+    first = os.path.basename(toks[0]).lstrip('-')
+    if first in names:
+        return True
+    return first in _RUNTIMES and len(toks) > 1 and os.path.basename(toks[1]) in names
+
+
+def tab_agents(st, s, procs=None):
+    """What to signal to end lane `s`'s tab agent: its processes are those whose environment carries the tab id `s`
+    under the lane's backend variable (cmux/tmux/herdr; any of them for another backend; for tmux/herdr on the lane's
+    recorded server socket, as pane ids repeat across servers) and whose command is the
+    lane's agent. Never this process or its own group (a supervisor or `claude -p` started from that tab), never a
+    headless agent (its runner strips the tab id; NIGHTLANE_HEADLESS too), never group 0/1.
+    → sorted [('group', pgid)] when the agent leads its own process group (job control: a tool's child sits in it and
+    goes with it), else [('pid', pid)] for each agent process: a group led by the tab's shell or login (a tab that
+    started the agent without job control) is never signalled, only the agent in it."""
+    if not s:
+        return []
+    name = str(st.get('backend') or '')
+    keys = next((v for k, v in TAB_ENV.items() if name.startswith(k)), None) or \
+        tuple(v for vs in TAB_ENV.values() for v in vs)
+    sock_var = next((v for k, v in TAB_SOCKET_ENV.items() if name.startswith(k)), None)
+    sock = st.get('backend_socket') or None
+    names = _agent_names(st)
+    me, mine = os.getpid(), os.getpgrp()
+    rows = proc_table() if procs is None else procs
+    found = [p for p in rows if isinstance(p.get('pid'), int) and isinstance(p.get('pgid'), int)
+             and p['pgid'] > 1 and p['pid'] > 1 and p['pgid'] != mine and p['pid'] != me
+             and not (p.get('env') or {}).get('NIGHTLANE_HEADLESS')
+             and any((p.get('env') or {}).get(k) == s for k in keys)
+             and _same_server(p.get('env') or {}, sock_var, sock) and _is_agent(p.get('cmd') or '', names)]
+    leaders = {p['pgid'] for p in found if p['pid'] == p['pgid']}
+    out = {('group', g) for g in leaders} | {('pid', p['pid']) for p in found if p['pgid'] not in leaders}
+    return sorted(out)
+
+
+def end_tab_agent(st, s, sig=None):
+    """End lane `s`'s tab agent without the terminal app: `sig` (SIGTERM) to each target tab_agents names (the agent's
+    process group, or the agent process when it does not lead one), then up to TAB_END_GRACE seconds for them to go.
+    → (word, targets): 'gone' (no agent carries the tab id; nothing signalled), 'ended', or 'alive' (still running
+    after the grace, or the signal was refused)."""
+    import signal
+    targets = tab_agents(st, s)
+    if not targets:
+        return 'gone', []
+    for kind, n in targets:
+        try:
+            (killpg if kind == 'group' else kill)(n, signal.SIGTERM if sig is None else sig)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            return 'alive', targets
+    until = time.monotonic() + TAB_END_GRACE
+    while True:
+        left = [t for t in tab_agents(st, s) if t in targets]
+        if not left:
+            return 'ended', targets
+        if time.monotonic() >= until:
+            return 'alive', left
+        time.sleep(min(0.5, max(TAB_END_GRACE / 10, 0.01)))
+
+
 # ---------------------------------------------------------------- cycle facts + no-progress breaker
 CYCLES_CAP = 60
 NO_PROGRESS_LIMIT = 3
@@ -1460,6 +1733,22 @@ def saved_units(st):
     return None
 
 
+def units_mark(goal, st, root):
+    """What a unit count stands on: the lane's repo, its HEAD, the goal file's text and the landing sha. The same
+    mark later means an audit would give the same answer, so the count saved at finish can be shown without one.
+    None when it can't be known (no HEAD, goal unreadable)."""
+    head = head_sha(root) if root else None
+    try:
+        with open(str(goal), 'rb') as fh:
+            text = hashlib.sha1(fh.read()).hexdigest()
+    except (OSError, TypeError):
+        return None
+    if not head:
+        return None
+    landed = st.get('landed') if isinstance(st, dict) and isinstance(st.get('landed'), dict) else {}
+    return {'repo': root, 'head': head, 'goal': text, 'landed': landed.get('sha')}
+
+
 def units_proof(goal, st=None):
     """(proven, claimed, total) for the goal file, by the same rule as `nightlane verify`: a tick is
     proven when git has its `done: <sha>`. git is asked in the lane's own repo (lane_repo), never the cwd;
@@ -1471,6 +1760,8 @@ def units_proof(goal, st=None):
     root = lane_repo(st, goal)
     if not root:
         return saved_units(st) or landed_units(goal, st) or (0, done, total)
+    if saved_units(st) and isinstance(st.get('units_mark'), dict) and st['units_mark'] == units_mark(goal, st, root):
+        return saved_units(st)  # nothing it stands on has moved since finish: the audit would say the same
     try:
         from nightlane import verify
         s = verify.audit(goal, root, st=st).get('summary')  # the lane's own answer
@@ -1498,13 +1789,25 @@ def landed_units(goal, st):
 
 def save_units(st):
     """Keep the unit count on the lane's record at finish, so `status --all` can still show it after the
-    goal file has gone with its worktree (landed lanes)."""
+    goal file has gone with its worktree (landed lanes), and with it the mark it stands on (units_mark), so a
+    lane whose branch and goal have not moved since needs no audit to show it. The mark is kept only for a count
+    worth keeping as it is: read with no git call that timed out or could not start, and with no tick left only
+    claimed. Such a failed call reads as "no" in verify, and units_proof's fallback when the audit raised
+    (0, ticked, total) shows every tick as claimed, so a bad moment at finish would otherwise show a wrong count for
+    good."""
+    goal = st.get('goal')
+    failures = GIT_FAILURES[0]
     try:
-        p = units_proof(st.get('goal'), st)
+        mark = units_mark(goal, st, lane_repo(st, goal))
+        p = units_proof(goal, st)
     except Exception:
-        p = None
+        mark = p = None
     if p is not None:
         st['units'] = list(p)
+        if mark and not p[1] and GIT_FAILURES[0] == failures:
+            st['units_mark'] = mark
+        else:
+            st.pop('units_mark', None)  # audited again by the next status, as before the count was pinned
 
 
 def units_label(goal, st=None):
@@ -1678,6 +1981,43 @@ def final_sha(st, s):
         return None
 
 
+_GONE = object()
+
+
+def _merge_cycles(mine, was, theirs):
+    """cycles[] written by both a check and a hook meanwhile: the check only changes entries it had in place (the
+    `rules` record of the cycle it checked); a Stop appends its cycle's fact (and the cap may trim the oldest). The
+    result is the hook's list with the check's changed entries put back where they are; anything else keeps the
+    check's list, as before."""
+    if not isinstance(mine, list) or not isinstance(was, list) or not isinstance(theirs, list) or len(mine) != len(was):
+        return mine
+    out = list(theirs)
+    for old, new in zip(was, mine):
+        if new != old and old in out:
+            out[out.index(old)] = new
+    return out
+
+
+def keep_hook_writes(st, claimed, cur):
+    """What the hooks wrote to the lane state while a long check ran (minutes to hours of Verify-all) is kept: every
+    key whose value on disk (`cur`) differs from `claimed` (the state as the check's own save left it) and that the
+    check did not change in `st` itself is taken from disk; the check's own changes win on a clash. Before this a
+    nudge's new cycle, a heartbeat or a fresh window written mid-check was saved over. `cycles` changed on both sides
+    is merged by entry (_merge_cycles). Returns `st`."""
+    for k in set(claimed) | set(cur or {}):
+        was, theirs = claimed.get(k, _GONE), (cur or {}).get(k, _GONE)
+        if k == 'cycles' and theirs != was and st.get(k, _GONE) != was:
+            st[k] = _merge_cycles(st.get(k), was, theirs)
+            continue
+        if theirs == was or st.get(k, _GONE) != was:
+            continue
+        if theirs is _GONE:
+            st.pop(k, None)
+        else:
+            st[k] = theirs
+    return st
+
+
 def final_marker(st, s, marker):
     """A tab lane's DONE runs the final full Verify-all first (like a headless lane's): a failure
     unticks the last ticked unit (REJECTED(nightlane)) and the cycle continues. Takes minutes — only from the
@@ -1688,6 +2028,7 @@ def final_marker(st, s, marker):
     from nightlane import rules as _rules
     set_final_doing(st, sha)
     save(st, s)
+    claimed = copy.deepcopy(st)  # what a hook loads while the final run lasts
     sidebar(st, s)  # the pill says `checking` at once; the tab title follows at the next supervisor tick
     log(f"cycle {st['cycle']}: DONE — the whole Verify-all at {sha[:7]} first (the last full run is older)", s)
     try:
@@ -1698,7 +2039,7 @@ def final_marker(st, s, marker):
         check, actions = None, []
     finally:
         st.pop('doing', None)
-        st['status'] = (load(s) or st).get('status', st['status'])  # paused/stopped while it ran wins
+        keep_hook_writes(st, claimed, load(s))  # paused/stopped/nudged while it ran wins
         save(st, s)
     if check:
         event('rules', st, s, f"final {'passed' if check[0] else 'failed'} — {check[2][:300]}")
@@ -1708,30 +2049,98 @@ def final_marker(st, s, marker):
     return rules_marker(st, marker, actions)
 
 
+def rules_end(sid, rl):
+    """The detached `rules-end` (hook_stop hands it the cycle end): the tick checks, the final run on DONE, then the
+    rest of the cycle end, keeping what hooks wrote meanwhile. `rl`: its own lock (rules_end_lock), held; a Stop that
+    comes while it runs leaves its end pending in `rules_end` (rules_end_detached), and this run takes it over: that
+    turn (the owner's nudge) was the next cycle, its ticks are checked too, then one end schedules what follows."""
+    st = load(sid)
+    pend = (st or {}).pop('rules_end', None)
+    if not st or not pend or pend.get('cycle') != st.get('cycle') or st.get('status') not in ('running', 'stalled', 'paused'):
+        return 0
+    while True:
+        set_ticks_doing(st, sid)  # minutes to hours of Verify-all must not look like a stuck lane (10 Dec: 5 h blank)
+        save(st, sid)  # claimed: a second rules-end for the same cycle finds nothing pending
+        claimed = copy.deepcopy(st)  # what a hook loads while the checks run
+        claim_started, claim_agents = st.get('cycle_started'), st.get('agents_this_cycle', 0)  # kept past the final run
+        sidebar(st, sid)  # the pill says `checking` at once, while the tab sits at an empty prompt
+        try:
+            actions = [] if pend.get('final_only') else check_ticks(st, sid)
+        finally:
+            st.pop('doing', None)
+        marker = rules_marker(st, pend.get('marker'), actions)
+        if marker == 'DONE':
+            keep_hook_writes(st, claimed, load(sid) or st)  # its mid-run saves must not undo a pause or a hook write
+            if st.get('status') in ('running', 'stalled', 'paused'):
+                save(st, sid)
+                marker = final_marker(st, sid, marker)  # the whole Verify-all before a tab lane's DONE
+                claimed = copy.deepcopy(st)  # as its last save left it
+        with open(os.path.join(STATE_DIR, f'{sid}.stop.lock'), 'a') as lk:  # no Stop between this read and the end
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            keep_hook_writes(st, claimed, load(sid) or st)  # a heartbeat, a nudge's new cycle, a fresh window meanwhile
+            if st.get('status') not in ('running', 'stalled', 'paused'):
+                return 0  # stopped meanwhile: its own state stays as the stop wrote it
+            queued = st.pop('rules_end', None)
+            # a nudge turn's end only when a nudge started a cycle since the claim: a hook that loaded the state before
+            # the claim and saved it meanwhile writes this very end back (taken over, it looped the checks)
+            if queued and queued.get('cycle') == st.get('cycle') and st.get('cycle_started') != claim_started:
+                # the owner's nudge turn ran and ended while the checks ran; its Stop handed that end over
+                log(f"cycle {st['cycle']} ended ({marker}) while the checks ran; the owner's nudge ran cycle "
+                    f"{st['cycle'] + 1}, which ended ({queued.get('marker')}) meanwhile — checking its ticks now", sid)
+                known = claimed.get('cycles') or []
+                for c in st.get('cycles') or []:  # the fact its Stop recorded (before this bump) is that cycle's
+                    if isinstance(c, dict) and c not in known and c.get('n') == st['cycle']:
+                        c['n'] = st['cycle'] + 1
+                st['cycle'] += 1
+                pend = queued
+                continue
+            if queued:  # not this lane's next end: say so, or a cycle end vanishes from the log without a trace
+                why = ('no nudge started a cycle while the checks ran (a stale copy of this end)'
+                       if queued.get('cycle') == st.get('cycle') else f"the lane is at cycle {st.get('cycle')}")
+                log(f"a queued cycle end for cycle {queued.get('cycle')} ({queued.get('marker')}) dropped: {why}", sid)
+            st['heartbeat'] = int(time.time())
+            sidebar(st, sid)  # the checks are over: the pill leaves `checking` now, not at the next supervisor tick
+            # the owner's nudge started a new cycle meanwhile (nudge_takes_cycle) that has not ended yet: that turn is
+            # the next cycle, so the end schedules nothing (21 Dec: a /clear + RESUME followed the turn the owner started)
+            # (against the claim, not `claimed`: on DONE that is re-taken after the final run, nudge included)
+            nudged = (st.get('cycle_started') != claim_started
+                      and st.get('ended_cycle_started') != st.get('cycle_started'))
+            try:
+                return end_cycle(st, sid, marker, pend.get('streak') or 0, nudged=nudged,
+                                 nudge_agents=max(0, st.get('agents_this_cycle', 0) - claim_agents))
+            finally:
+                fcntl.flock(rl, fcntl.LOCK_UN)  # before the Stop lock: a Stop after this end is its own end
+
+
 def _started_ts(st):
-    """Epoch of the lane's `started` (local ISO time), or None: dates the commits of nested repos at the gate."""
-    return iso_epoch(st['started']) if st.get('started') else None
+    """Epoch of the lane's start (local ISO time; its first run's, carry_lane_start), or None: dates the commits of
+    nested repos at the gate."""
+    started = st.get('lane_started') or st.get('started')
+    return iso_epoch(started) if started else None
 
 
 def check_ticks(st, s):
     """The cycle end: nightlane checks every unit ticked since the last check (rules.check_cycle), unticks the
     failed ones with a REJECTED(nightlane) note (twice → BLOCKED(nightlane)), and writes one `rules` event per tick.
-    Returns the apply() actions. The caller saves `st`."""
+    Returns the apply() actions. The caller saves `st`. `ticked_before` afterwards holds only ticks this check saw
+    (taken before it ran): a unit ticked meanwhile (a nudge turn, minutes to hours of Verify-all) stays pending for
+    that turn's own end, rather than being taken as checked without a look."""
     if not rules_pending(st):
         rules_snapshot(st)
         return []
     from nightlane import baseline, rules as _rules
+    seen = set(st.get('ticked_before') or ()) | _rules.ticked(st['goal'])
     b, _ = baseline.read(st, s, STATE_DIR)
     repo = st.get('repo')
     cwd_rel = os.path.relpath(st.get('cwd') or repo, repo) if repo else '.'
     try:
-        results = _rules.check_cycle(st['goal'], repo, set(st.get('ticked_before') or ()), st.get('start_sha'), b,
+        results = _rules.check_cycle(st['goal'], repo, set(st.get('ticked_before') or ()), gate_since(st), b,
                                      cwd_rel, all_timeout=baseline.timeout_secs(repo, STATE_DIR),
                                      log_path=os.path.join(STATE_DIR, f'{s}.gate.log'), since_ts=_started_ts(st))
     except Exception as e:  # the checks are evidence for the owner; a crash in them must not kill the lane
         log(f'rules: the tick checks crashed ({type(e).__name__}: {e}) — ticks left as they are', s)
         event('rules', st, s, f'checks crashed: {type(e).__name__}: {str(e)[:200]}')
-        st['ticked_before'] = sorted(_rules.ticked(st['goal']))
+        st['ticked_before'] = sorted(_rules.ticked(st['goal']) & seen)
         return []
     actions = _rules.apply(st['goal'], results, now().date().isoformat())
     by_unit = {a['unit']: a for a in actions}
@@ -1745,7 +2154,7 @@ def check_ticks(st, s):
         st['cycles'][-1]['rules'] = [{'unit': r['unit'], 'ok': r['ok'],
                                       'failed': (_rules.first_failure(r) or (None,))[0],
                                       'action': (by_unit.get(r['unit']) or {}).get('action')} for r in results]
-    st['ticked_before'] = sorted(_rules.ticked(st['goal']))
+    st['ticked_before'] = sorted(_rules.ticked(st['goal']) & seen)
     return actions
 
 
@@ -1874,6 +2283,8 @@ def _hook_stop(payload, s):
                 return rules_end_detached(st, s, marker, streak, final_only=True)
             marker = final_marker(st, s, marker)  # tests: inline
         return end_cycle(st, s, marker, streak)
+    if rules_end_running(s):  # still checking the last cycle (the owner's nudge turn ended meanwhile): it ends this
+        return rules_end_detached(st, s, marks[-1], streak)  # one too, rather than a second check and a second spawn
     if rules_pending(st, s, marks[-1]) and not os.environ.get('NIGHTLANE_DRY_SPAWN') and not os.environ.get('NIGHTLANE_RULES_INLINE'):
         # The tick checks run Verify-all (minutes) — too long for a hook; a detached `rules-end` runs them,
         # then ends the cycle the same way (the next cycle starts only after the goal file says what was rejected)
@@ -1882,14 +2293,38 @@ def _hook_stop(payload, s):
     return end_cycle(st, s, marker, streak)
 
 
+def rules_end_lock(s):
+    """The detached rules-end's own lock file: it holds the lock for its whole run (tick checks, final run, cycle end)."""
+    os.makedirs(STATE_DIR, exist_ok=True)
+    return open(os.path.join(STATE_DIR, f'{s}.rules-end.lock'), 'a')
+
+
+def rules_end_running(s):
+    """True while a detached rules-end of lane `s` runs: a cycle end arriving then is handed to it."""
+    try:
+        with rules_end_lock(s) as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def rules_end_detached(st, s, marker, streak, final_only=False):
     """Hand the rest of the cycle end to a detached `rules-end` (the tick checks and the final Verify-all take
-    minutes: never in the Stop hook). `final_only`: no tick checks, only the final full run (after a clean review)."""
+    minutes: never in the Stop hook). `final_only`: no tick checks, only the final full run (after a clean review).
+    A rules-end already running (the owner's nudge turn ended while it checked the last cycle) takes this end over:
+    it reads the pending `rules_end` when its checks are done, so no second one starts (one end, one spawn)."""
+    running = rules_end_running(s)
     st['rules_end'] = {'marker': marker, 'streak': streak, 'cycle': st['cycle']}
     if final_only:
         st['rules_end']['final_only'] = True
     st['heartbeat'] = int(time.time())
     save(st, s)
+    if running:
+        log(f"cycle {st['cycle']} ended ({marker}) — the tick check already running takes this end over", s)
+        return 0
     what = 'running the whole Verify-all before it finishes' if final_only else 'checking its ticks before the next cycle'
     log(f"cycle {st['cycle']} ended ({marker}) — {what}", s)
     with open(os.path.join(STATE_DIR, f'{s}.log'), 'a') as logfh:  # closed here once the child has its copy
@@ -1929,9 +2364,11 @@ def push_blocked(st):
     return bool(st.get('push_blocked') or PUSH_NEED_RE.search(last_entry(read_text(st.get('progress')))))
 
 
-def end_cycle(st, s, marker, streak):
+def end_cycle(st, s, marker, streak, nudged=False, nudge_agents=0):
     """The tab lane's cycle end after the bookkeeping (and the tick checks): pause, DONE, no progress, budget, or the
-    next cycle."""
+    next cycle. `nudged`: the owner's nudge started the next cycle while the checks ran (rules-end), so that turn is
+    the next cycle: a finish still finishes, but nothing is scheduled (no /clear + resume, no review round), and
+    `nudge_agents` (the subagents that turn started meanwhile) count against the new cycle's cap."""
     if st['status'] == 'paused':
         # owner paused the lane: remember how the cycle ended, schedule nothing; `unpause` picks it up
         st['paused_end'] = marker
@@ -1946,7 +2383,8 @@ def end_cycle(st, s, marker, streak):
         finish(st, s, waiting, summarize=True)
         return 0
     from nightlane import review
-    if marker in ('DONE', 'CONTINUE') and review.due(st) and not budget_left(st):
+    if marker in ('DONE', 'CONTINUE') and review.due(st) and not budget_left(st) and not nudged:
+        # (nudged: the nudge turn runs as a work cycle; its own end asks for the review again)
         # Every unit ticked → one review in a fresh context (/clear + the review prompt) before the lane is done
         try:  # the review cycle's own reply is the reviewer's: owner_push checks the agent's DONE reply instead
             st['owner_reply'] = {'text': last_reply(s)}
@@ -1979,6 +2417,12 @@ def end_cycle(st, s, marker, streak):
         return 0
     st['cycle'] += 1
     st['agents_this_cycle'] = 0
+    if nudged:  # the owner's turn is live in the tab: a /clear + RESUME now would type into it
+        st['agents_this_cycle'] = nudge_agents
+        save(st, s)
+        log(f"cycle {st['cycle'] - 1} ended ({marker}) while the checks ran; the owner's nudge runs cycle "
+            f"{st['cycle']} — nothing scheduled", s)
+        return 0
     save(st, s)
     log(f"cycle {st['cycle']} scheduled (/clear + resume)", s)
     spawn_next_cycle(st, s)
@@ -2442,7 +2886,8 @@ def hook_prompt(payload):
         save(st)
         if kind == SUMMARY_PREFIX:
             return 0
-    elif st and st.get('status') == 'finished' and is_peer_message(prompt):
+    elif st and st.get('status') == 'finished' and is_peer_message(prompt) \
+            and not manager_in_finished_tab(surface(), st):
         # 8 Dec: the manager messaged a finished lane tab "keep working". That woke it outside nightlane, it was taken
         # for the owner typing (so the tab was never closed), it raced the new run the manager also started, and it
         # ended asking the owner for a yes on work the new run had already shipped. A finished run does no new work.
@@ -2479,8 +2924,86 @@ def is_peer_message(prompt):
     return any(k in (prompt or '') for k in PEER_MARKERS)
 
 
+def manager_in_finished_tab(s, st):
+    """Tab `s` is a registered manager and its lane record `st` is finished: the tab ran a lane once and is the
+    manager's now, so the finished-lane guards (a peer's message is ignored, SendMessage is denied) do not apply.
+    22 Dec: another project's manager tab had hosted a lane that finished; nightlane's manager asked it a question,
+    the prompt hook told it "do nothing, no reply", and its own SendMessage would have been denied as a lane's.
+    A lane still running, stalled or paused in a manager tab keeps the guards."""
+    if not s or not st or st.get('status') != 'finished':
+        return False
+    try:
+        from nightlane import supervisor
+        return supervisor.is_manager(supervisor.jload(supervisor.QUEUE, {}), s)
+    except Exception:
+        return False
+
+
+LANE_RECENT = 48 * 3600  # a finished lane's tab may still be open this long after it finished
+_UDS_RE = re.compile(r'^uds:(?:.*/)?(\d+)\.sock$')
+_SESSION_TAIL_RE = re.compile(r'-[0-9a-f]{1,6}$')
+
+
+def _pid_cwd(pid):
+    """The working folder of process `pid` (lsof), or None when it cannot be read."""
+    try:
+        r = subprocess.run(['lsof', '-a', '-p', str(pid), '-d', 'cwd', '-Fn'], capture_output=True, text=True,
+                           timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return next((x[1:] for x in r.stdout.splitlines() if x.startswith('n/')), None)
+
+
+def _lane_folders():
+    """Real paths of the folders lanes work in: every lane worktree, and the repo of each live/held lane or one that
+    finished within LANE_RECENT (a lane may run in a checkout, not a worktree)."""
+    import glob
+    real = os.path.realpath
+    out = {real(p) for p in glob.glob(os.path.join(STATE_DIR, 'worktrees', '*')) if os.path.isdir(p)}
+    for f in glob.glob(os.path.join(STATE_DIR, '*.json')):
+        try:
+            with open(f) as fh:
+                st = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(st, dict) or not st.get('goal') or not st.get('repo'):
+            continue
+        if st.get('status') in LIVE + HELD:
+            out.add(real(st['repo']))
+        elif st.get('status') == 'finished':
+            try:
+                age = time.time() - dt.datetime.fromisoformat(str(st.get('finished_at'))).timestamp()
+            except ValueError:
+                continue
+            if 0 <= age < LANE_RECENT:
+                out.add(real(st['repo']))
+    return out
+
+
+def message_to_lane(to):
+    """Is SendMessage's `to` a lane's session (or one that cannot be told apart from it)? A session's name is its
+    folder's name plus `-<hex>` (`nightlane-move-one-agent-35`, with an optional ` [ref]`); a `uds:…/<pid>.sock`
+    address is the process working in a folder. A lane's folder (worktree or repo) → True; an unreadable socket
+    process → True (the old rule). Any other name (the owner's home session, another project's manager, a subagent,
+    `main`) → False. 21 Dec: the owner's home session asked the manager what nightlane runs, and every reply was
+    denied as a message to a lane tab."""
+    to = re.sub(r'\s*\[[^\]]*\]\s*$', '', str(to or '').strip())
+    if not to:
+        return False
+    folders = _lane_folders()
+    m = _UDS_RE.match(to)
+    if m:
+        cwd = _pid_cwd(m.group(1))
+        if not cwd:
+            return True
+        cwd = os.path.realpath(cwd)
+        return any(cwd == f or cwd.startswith(f + os.sep) for f in folders)
+    name = _SESSION_TAIL_RE.sub('', to).lower()
+    return any(os.path.basename(f).lower() == name for f in folders)
+
+
 def hook_message(payload):
-    """Deny SendMessage from a lane tab and from a manager tab. A message waits behind an accept dialog in the other
+    """Deny SendMessage from a lane tab, and from a manager tab to a lane (message_to_lane). A message waits behind an accept dialog in the other
     tab: the owner has to click it, a decline loses it, and a woken finished lane works outside nightlane (8 Dec:
     the manager messaged a finished lane, the lane messaged back, the owner got a dialog and declined it). Lanes write
     to the progress file; the manager writes to the goal file or starts a run."""
@@ -2489,7 +3012,8 @@ def hook_message(payload):
     s = surface()
     if not s:
         return 0
-    if load(s):
+    st = load(s)
+    if st and not manager_in_finished_tab(s, st):
         reason = ("Nightlane: a lane never messages another session. It would wait behind an accept dialog there, and "
                   "a decline loses it. Write it in the progress file as **Ask(manager):** <it>; the supervisor hands "
                   "it to the manager.")
@@ -2501,6 +3025,9 @@ def hook_message(payload):
             mgr = False
         if not mgr:
             return 0
+        to = (payload.get('tool_input') or {}).get('to')
+        if not message_to_lane(to):
+            return 0  # the owner's home session, another project's manager, a subagent: not a lane
         reason = ("Nightlane: the manager never messages a lane tab. It would wait behind an accept dialog there, and "
                   "a finished lane woken by it works outside nightlane, beside any new run. To tell a running lane "
                   "something, write it under its unit in the goal file (its next cycle reads it). For new work on a "
@@ -2760,7 +3287,7 @@ def hook_stopfail(payload):
     # sleeps; 16 Dec: a reply that died as the lid closed was not resumed for 2 h)
     st['stopfail'] = {'error': err or '?', 'raw': text[:300], 'ts': nowts, 'n': n, 'since': old.get('since') or nowts,
                      'cycle_started': st.get('cycle_started'), 'slept': old.get('slept') or 0,
-                     'mono': round(time.monotonic(), 1)}
+                     'mono': round(mono_now(), 1)}
     save(st, s)
     log(f'StopFailure {err or "?"} (failure {n} in a row; the supervisor resumes the lane in minutes): {text[:200]}', s)
     event('stall', st, s, f'reply failed ({err or "?"}, {n} in a row): {text[:120]}')
@@ -2858,8 +3385,10 @@ def launch_record(cwd=None, env=None):
 
 
 def manager_session(s, payload):
-    """A hook in the registered manager tab stores its session id in the supervisor queue (written only on a
-    change, under the queue lock), so `recover` can relaunch the manager with `claude --resume <id>`."""
+    """A hook in a registered manager tab stores its session id in the supervisor queue (written only on a
+    change, under the queue lock), so `recover` can relaunch that manager with `claude --resume <id>`: a per-repo
+    manager's in its own `managers[repo]['session']`, the older single registration's (`manager_surface`) in the
+    top-level `manager_session` as before. 21 Dec: only the tab registered last had its session kept."""
     sid = payload.get('session_id')
     if not sid or not isinstance(sid, str):
         return
@@ -2868,12 +3397,21 @@ def manager_session(s, payload):
             q = json.load(f)
     except (OSError, ValueError):
         return
-    if not isinstance(q, dict) or q.get('manager_surface') != s or q.get('manager_session') == sid:
+
+    def stale(q):
+        regs = q.get('managers') if isinstance(q.get('managers'), dict) else {}
+        own = [m for m in regs.values() if isinstance(m, dict) and m.get('surface') == s and m.get('session') != sid]
+        return own, q.get('manager_surface') == s and q.get('manager_session') != sid
+
+    if not isinstance(q, dict) or not any(stale(q)):
         return
     try:
         from nightlane import supervisor
         with supervisor.queue_locked() as q:
-            if q.get('manager_surface') == s:
+            own, top = stale(q)
+            for m in own:
+                m['session'] = sid
+            if top:
                 q['manager_session'] = sid
     except Exception:
         pass
@@ -3136,29 +3674,12 @@ def cli(argv):
         return 0
     if cmd == 'rules-end':  # hook_stop's detached tick checks, then the rest of the cycle end
         sid = argv[1] if len(argv) > 1 else s
-        st = load(sid)
-        pend = (st or {}).pop('rules_end', None)
-        if not st or not pend or pend.get('cycle') != st.get('cycle') or st.get('status') not in ('running', 'stalled', 'paused'):
-            return 0
-        set_ticks_doing(st, sid)  # minutes to hours of Verify-all must not look like a stuck lane (10 Dec: 5 h blank)
-        save(st, sid)  # claimed: a second rules-end for the same cycle finds nothing pending
-        sidebar(st, sid)  # the pill says `checking` at once, while the tab sits at an empty prompt
-        try:
-            actions = [] if pend.get('final_only') else check_ticks(st, sid)
-        finally:
-            st.pop('doing', None)
-        marker = rules_marker(st, pend.get('marker'), actions)
-        cur = load(sid) or st
-        if marker == 'DONE' and cur.get('status') in ('running', 'stalled', 'paused'):
-            st['status'] = cur['status']  # its mid-run save must not undo a pause
-            marker = final_marker(st, sid, marker)  # the whole Verify-all before a tab lane's DONE
-            cur = load(sid) or st
-        st['status'] = cur.get('status', st['status'])  # paused/stopped while the checks ran wins
-        if st['status'] not in ('running', 'stalled', 'paused'):
-            return 0  # stopped meanwhile: its own state stays as the stop wrote it
-        st['heartbeat'] = int(time.time())
-        sidebar(st, sid)  # the checks are over: the pill leaves `checking` now, not at the next supervisor tick
-        return end_cycle(st, sid, marker, pend.get('streak') or 0)
+        with rules_end_lock(sid) as rl:
+            try:
+                fcntl.flock(rl, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return 0  # one already runs: it takes the pending end over when its checks are done
+            return rules_end(sid, rl)
     if cmd == 'status':  # unknown flags are refused; outside a tab there is no "this tab"
         bad = [x for x in argv[1:] if x not in STATUS_FLAGS]
         if bad:
@@ -3177,49 +3698,66 @@ def cli(argv):
         import glob
         live, done, broken = [], [], []
         slot_waiters = _slot_waiters()  # read the slot folder once for every row
-        for f in glob.glob(os.path.join(STATE_DIR, '*.json')):
+        def build_row(f, st, day, waits):  # the expensive part (units_label audits git): only for rows that print
+            cyc = f"cycle {st.get('cycle', '?')}/{st.get('max_cycles', '?')}"
+            from nightlane.land import landed_text  # "landed into <base> at <sha>"
+            from nightlane.decide import current_reason, LANDED_WITH  # a settled "needs you" is not said again
+            why, ld = current_reason(st), landed_text(st)
+            if ld and why.startswith(LANDED_WITH):  # one phrase: "landed into main at <sha> with U3 open"
+                why, ld = ld + ' ' + why[len('landed '):], ''
+            tail = ' · '.join(x for x in (doing_text(st, short=True), why, ld, bg_watch(st)) if x)
+            tail = ' · '.join(x for x in (waits,
+                                          long_turn_text(os.path.basename(f)[:-5], st),
+                                          failed_reply_text(os.path.basename(f)[:-5], st), tail) if x)
+            row = (f"{st['status']:9} {units_label(st['goal'], st):24} {cyc:12} last {lane_age_min(f):>4} min ago  "
+                   f"{os.path.basename(str(st['goal']))}  {tail}".rstrip())
+            if day and day not in row:
+                row += f' · waits until {day}'
+            return row
+
+        for n, f in enumerate(glob.glob(os.path.join(STATE_DIR, '*.json'))):
             try:  # one malformed / half-written / foreign json must not hide the other lanes
                 with open(f) as fh:
                     st = json.load(fh)
                 if not isinstance(st, dict) or 'status' not in st or 'goal' not in st:
                     continue  # not a lane file (supervisor data, partial write)
                 seen = os.path.getmtime(f[:-5] + '.log') if os.path.exists(f[:-5] + '.log') else os.path.getmtime(f)
-                cyc = f"cycle {st.get('cycle', '?')}/{st.get('max_cycles', '?')}"
-                from nightlane.land import landed_text  # "landed into <base> at <sha>"
-                from nightlane.decide import current_reason, LANDED_WITH  # a settled "needs you" is not said again
-                why, ld = current_reason(st), landed_text(st)
-                if ld and why.startswith(LANDED_WITH):  # one phrase: "landed into main at <sha> with U3 open"
-                    why, ld = ld + ' ' + why[len('landed '):], ''
-                tail = ' · '.join(x for x in (doing_text(st, short=True), why, ld, bg_watch(st)) if x)
                 waits = slot_wait_text(os.path.basename(f)[:-5], st, slot_waiters)
-                tail = ' · '.join(x for x in (waits,
-                                              long_turn_text(os.path.basename(f)[:-5], st),
-                                              failed_reply_text(os.path.basename(f)[:-5], st), tail) if x)
-                row = (f"{st['status']:9} {units_label(st['goal'], st):24} {cyc:12} last {lane_age_min(f):>4} min ago  "
-                       f"{os.path.basename(str(st['goal']))}  {tail}".rstrip())
                 from nightlane.decide import parked_until  # parked on a date still ahead: listed until that date
                 day = parked_until(st)
-                if day and day not in row:
-                    row += f' · waits until {day}'
                 # a finished lane parked on a date ahead, or whose land check waits for a test slot now, is never
                 # folded into the "+N older" line however old it is (R7: its wait showed only with --old)
-                (live if st['status'] in LIVE + HELD else done).append((seen, row, bool(day or waits)))
+                (live if st['status'] in LIVE + HELD else done).append((seen, (f, st, day, waits), bool(day or waits), n))
             except (OSError, ValueError, TypeError) as e:
-                broken.append(f"{'broken':9} {os.path.basename(f)}: {type(e).__name__}")
+                broken.append((n, f"{'broken':9} {os.path.basename(f)}: {type(e).__name__}"))
         # Live and held lanes first (oldest first), then the newest finished ones; history folds into one line
         live.sort(key=lambda x: x[0])
         done.sort(key=lambda x: -x[0])
-        keep = done if '--old' in argv else [d for i, d in enumerate(done) if d[2] or (
-            i < STATUS_FINISHED_SHOWN and time.time() - d[0] <= STATUS_RECENT)]
-        old = len(done) - len(keep)
+
+        def built(d):  # the row of a record that prints; one whose row can't be built is listed as broken
+            try:
+                return build_row(*d[1])
+            except (OSError, ValueError, TypeError) as e:
+                broken.append((d[3], f"{'broken':9} {os.path.basename(d[1][0])}: {type(e).__name__}"))
+        live_rows = [r for r in map(built, live) if r is not None]
+        keep_rows, old = [], 0
+        for d in done:  # only rows that built count toward the STATUS_FINISHED_SHOWN kept (a broken one never did)
+            if '--old' in argv or d[2] or (len(keep_rows) < STATUS_FINISHED_SHOWN
+                                           and time.time() - d[0] <= STATUS_RECENT):
+                r = built(d)
+                if r is not None:
+                    keep_rows.append(r)
+            else:
+                old += 1
+        broken = [b for _, b in sorted(broken)]  # in glob order, a file that won't parse and a row that won't build
         try:  # a tab `run` opened whose lane never wrote its file (shown with the live lanes: it needs a look)
             from nightlane import run as _run
             nostart = _run.failed_start_rows()
         except Exception:
             nostart = []
-        rows = [d[1] for d in live] + nostart + [d[1] for d in keep] + broken
+        rows = live_rows + nostart + keep_rows + broken
         print('\n'.join(rows) if rows else 'no lanes in the last 48 h — start one: nightlane "<task>"')
-        if live:
+        if live_rows:  # the live rows printed (a live record listed as broken never brought it)
             down = supervisor_down()
             if down:
                 print(down)
@@ -3250,7 +3788,7 @@ def cli(argv):
         if not secs:
             print(f'--since wants a duration like 12h or 90m (got {a.since!r})')
             return 2
-        reps = report.pick(report.build(STATE_DIR, since=secs), a.lane)
+        reps = report.build(STATE_DIR, since=secs, lane=a.lane)  # builds only the lanes --lane picks
         if a.lane and not reps:
             print(f'no lane matches --lane {a.lane!r} in the last {a.since}', file=sys.stderr)
             return 1
@@ -3368,6 +3906,7 @@ def cli(argv):
         st['repo'] = repo_root(os.getcwd())
         st['start_sha'] = head_sha(st['repo']) if st['repo'] else None
         record_branch(st)
+        carried = carry_lane_start(st, lane_for_goal(goal))  # before save(): the newest record is the earlier run
         note_base(st)
         st['start_units'] = units_done(goal)
         st['start_next'] = progress_next(progress)
@@ -3380,6 +3919,8 @@ def cli(argv):
         log(f'START goal={goal} for={a.for_ or "-"} until={st["deadline"]} cycles={a.max_cycles} agents={a.max_agents}', s)
         event('start', st, s, f"{os.path.basename(goal)} until {st['deadline'][11:16]} repo={st['repo'] or '-'} "
                               f"sha={(st['start_sha'] or '-')[:12]}")
+        if carried:
+            log(f'the lane started at {carried[:12]} in an earlier run on this branch: its commits since are its own', s)
         from nightlane import init  # a project wired by an older nightlane gets the hooks added since
         for root in dict.fromkeys(r for r in (os.getcwd(), st['repo']) if r):
             found = init.top_up(root)
@@ -3699,7 +4240,21 @@ def set_doing(st, what, short):
     Rows read like `checking cycle 3 (picked tests)` / `final check: the whole test suite at 1acc205`. The caller saves.
     `status` and `status --all` print it while the lane is live."""
     st['doing'] = {'what': what, 'short': short, 'since': now().isoformat(timespec='seconds'),
-                   'mono': round(time.monotonic(), 1)}
+                   'mono': round(mono_now(), 1)}
+
+
+# Python 3.9's time.monotonic() on macOS counts from 0 in each process; 3.10+ reads mach_absolute_time, the
+# CLOCK_UPTIME_RAW clock every process shares. Linux's CLOCK_MONOTONIC is shared on every version.
+_SHARED_MONO = time.CLOCK_UPTIME_RAW if (sys.platform == 'darwin' and sys.version_info < (3, 10)
+                                        and hasattr(time, 'CLOCK_UPTIME_RAW')) else None
+
+
+def mono_now():
+    """The monotonic clock for a stamp another process reads (the supervisor, a hook, `status`): awake seconds since
+    boot, the same in every process; it stops while a Mac sleeps (time.time does not). time.monotonic() everywhere
+    but macOS on Python 3.9, where it starts at 0 in each process and a saved stamp would read as a reboot or a sleep
+    (the macOS 3.9 CI job, Dec 2026)."""
+    return time.clock_gettime(_SHARED_MONO) if _SHARED_MONO is not None else time.monotonic()
 
 
 SLEPT_NOTE_SECS = 120  # wall clock past the monotonic one by more than this: the machine slept
@@ -3707,12 +4262,12 @@ SLEPT_NOTE_SECS = 120  # wall clock past the monotonic one by more than this: th
 
 def slept_secs(wall_secs, mono_start):
     """How long the machine slept during a run that began `wall_secs` ago at monotonic `mono_start`: 0 when under
-    SLEPT_NOTE_SECS or unknown. time.monotonic stops while a Mac sleeps (time.time does not), and it counts from boot
+    SLEPT_NOTE_SECS or unknown. mono_now() stops while a Mac sleeps (time.time does not), and it counts from boot
     for every process, so `status` can read it against what the run recorded. A restart since (monotonic went back)
     gives 0."""
     if not isinstance(mono_start, (int, float)) or isinstance(mono_start, bool):
         return 0
-    mono = time.monotonic() - mono_start
+    mono = mono_now() - mono_start
     if mono < 0:
         return 0
     slept = wall_secs - mono

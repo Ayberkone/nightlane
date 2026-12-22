@@ -132,12 +132,12 @@ class Build(unittest.TestCase):
     def test_image_builds_and_runs_nightlane_as_agent(self):
         tag = 'nightlane-u35-test'
         r = subprocess.run(['docker', 'build', '-q', '-t', tag, '--build-arg', 'AGENT_CLIS=', ROOT],
-                           capture_output=True, text=True, timeout=1800)
+                           capture_output=True, text=True, timeout=_fsutil.scaled(1800))
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
         self.addCleanup(subprocess.run, ['docker', 'image', 'rm', '-f', tag], capture_output=True)
         r = subprocess.run(['docker', 'run', '--rm', '--entrypoint', 'sh', tag, '-c',
                             'id -un && git --version && node --version && nightlane --help >/dev/null && echo ok'],
-                           capture_output=True, text=True, timeout=300)
+                           capture_output=True, text=True, timeout=_fsutil.scaled(300))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.split()[0], 'agent')
         self.assertTrue(r.stdout.strip().endswith('ok'))

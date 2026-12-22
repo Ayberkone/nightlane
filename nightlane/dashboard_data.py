@@ -451,10 +451,17 @@ def build_lane(d, s, st, last, at, queue, cache=None):
         'doing': (ap.doing_text(st) if ap else '') or None,  # `final check: … since 18:21 (42 min)`, as status says
         'bg_watch': (ap.bg_watch(st) if ap else '') or None,  # `claude attach <id>` for a claude-bg lane
         'va_unproven': va_unproven(d, s, st),  # `Verify-all not run yet`, as status says
-        'manager': s == queue.get('manager_surface'),
+        'manager': s in manager_tabs(queue),  # any repo's manager, not only the one registered last
         **project_facts(st, cache), 'run_units': run_units(s, st, proof),
         '_rows': (commits or {}).get('rows') or [], '_st': st,
     }
+
+
+def manager_tabs(queue):
+    """Every registered manager tab: each repo's (`managers`) and the single older registration (`manager_surface`),
+    as supervisor.manager_tabs, read here from the queue alone so a lone copy of this module needs no supervisor."""
+    tabs = {m.get('surface') for m in (queue.get('managers') or {}).values() if isinstance(m, dict)}
+    return {s for s in tabs | {queue.get('manager_surface')} if s}
 
 
 def va_unproven(d, s, st):

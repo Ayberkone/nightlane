@@ -6,6 +6,7 @@ import os, shlex, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
 sys.path.insert(0, HERE)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  (clean NIGHTLANE_* env)
 from _fsutil import _w  # noqa: E402
 from nightlane import testpick  # noqa: E402
@@ -135,10 +136,12 @@ class PicksImporters(Repo):
 
     def test_the_narrowed_command_runs_only_the_picked_modules(self):
         p = self.pick(['pkg/util.py'])
-        r = subprocess.run(p.cmd, shell=True, cwd=self.repo, capture_output=True, text=True, timeout=120)
+        r = subprocess.run(p.cmd, shell=True, cwd=self.repo, capture_output=True, text=True,
+                           timeout=_fsutil.scaled(120))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('Ran 3 tests', r.stderr)
-        full = subprocess.run(UT, shell=True, cwd=self.repo, capture_output=True, text=True, timeout=120)
+        full = subprocess.run(UT, shell=True, cwd=self.repo, capture_output=True, text=True,
+                              timeout=_fsutil.scaled(120))
         self.assertIn('Ran 8 tests', full.stderr)
 
     def test_pick_reads_the_diff_between_two_commits(self):

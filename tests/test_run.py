@@ -191,7 +191,7 @@ class Headless(Base):
         lane = headless.lane_id(self.goal)
         self.assertIn(f'NIGHTLANE_LANE={lane}', out)
         logp = os.path.join(self.state, f'{lane}.runner.log')
-        end = time.time() + 30
+        end = time.time() + _fsutil.scaled(30)
         st = None
         while time.time() < end:
             st = core.load(lane)

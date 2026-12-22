@@ -76,7 +76,7 @@ class Base(unittest.TestCase):
                    NIGHTLANE_NO_NOTIFY='1', PYTHONPATH=ROOT + os.pathsep + os.environ.get('PYTHONPATH', ''))
         env.pop('CMUX_SURFACE_ID', None)
         r = subprocess.run([sys.executable, '-m', 'nightlane', 'status', '--all'], capture_output=True, text=True,
-                           env=env, cwd=self.tmp, timeout=30)
+                           env=env, cwd=self.tmp, timeout=_fsutil.scaled(30))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         rows = [x for x in r.stdout.splitlines() if 'NIGHTLANE-x.md' in x]
         self.assertEqual(len(rows), 1, r.stdout)

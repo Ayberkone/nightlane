@@ -130,7 +130,7 @@ class Pages(unittest.TestCase):
             path = os.path.join(self.tmp, f'app{n}.js')
             with open(path, 'w') as f:
                 f.write(js)
-            r = subprocess.run(['node', '--check', path], capture_output=True, text=True, timeout=60)
+            r = subprocess.run(['node', '--check', path], capture_output=True, text=True, timeout=_fsutil.scaled(60))
             self.assertEqual(r.returncode, 0, r.stderr)
 
     def load(self, path, profile='profile'):
@@ -219,7 +219,8 @@ class HungChrome(unittest.TestCase):
             with self.assertRaises(unittest.SkipTest):
                 self.page.load('/x.html', 'p1')
         self.assertEqual(len(self.calls), CHROME_TRIES)
-        self.assertLess(sum(t for _, t in self.calls), _fsutil.time_limit())
+        # NIGHTLANE_TEST_TIME_LIMIT=0 turns the guard off; the tries must still fit the default limit then
+        self.assertLess(sum(t for _, t in self.calls), _fsutil.time_limit() or 60.0)
 
     def test_a_chrome_that_cannot_start_skips_at_once_without_a_retry(self):
         def run(cmd, **kw):

@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: F401  (sandbox before nightlane)
 from nightlane import decide, goalfile, report
 

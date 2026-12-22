@@ -68,9 +68,36 @@ class DownLine(unittest.TestCase):
 
     def test_stale_or_missing_heartbeat_names_the_command(self):
         for ts in (NOW - 3600, None):
-            with self.hb(ts):
+            with self.hb(ts), mock.patch.object(supervisor, 'running_pid', return_value=None):
                 self.assertEqual(supervisor.down_line(at=NOW),
                                  'supervisor: not running — nightlane supervisor ensure')
+
+    def test_a_held_lock_with_a_stale_heartbeat_is_a_long_tick_not_down(self):
+        # 22 Dec: one tick at load ~96 ran past 3 ticks; status --all said "not running" while pid 66808 held the lock
+        with self.hb(NOW - 300), mock.patch.object(supervisor, 'running_pid', return_value=66808):
+            line = supervisor.down_line(at=NOW)
+        self.assertNotIn('not running', line)
+        self.assertEqual(line, 'supervisor: running (pid 66808), but its last tick ended 5 min ago: a tick runs long '
+                               'under heavy load')
+        with self.hb(None), mock.patch.object(supervisor, 'running_pid', return_value=66808):
+            self.assertIsNone(supervisor.down_line(at=NOW))  # just started: no tick has ended yet
+        with self.hb(NOW - 300), mock.patch.object(supervisor, 'running_pid', return_value=-1):
+            self.assertIn('running (pid ?)', supervisor.down_line(at=NOW))
+
+    def test_the_real_lock_holds_off_the_line(self):
+        import fcntl
+        import shutil
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        pid_file = os.path.join(d, 'pid')
+        with mock.patch.object(supervisor, 'PID', pid_file), self.hb(NOW - 600):
+            self.assertIn('not running', supervisor.down_line(at=NOW))
+            with open(pid_file, 'w') as f:  # what run() does: the pid in the file, the flock held while it runs
+                f.write('4242')
+                f.flush()
+                fcntl.flock(f, fcntl.LOCK_EX)
+                self.assertIn('supervisor: running (pid 4242), but its last tick ended 10 min ago',
+                              supervisor.down_line(at=NOW))
 
     def test_turkish_string_kept_in_step(self):
         self.assertIn('sup.not_running', i18n.STRINGS['tr'])

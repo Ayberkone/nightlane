@@ -104,7 +104,7 @@ class WorktreeDryRunWarns(RepoCase):
             env.pop(k, None)
         r = subprocess.run([sys.executable, '-m', 'nightlane', 'run', 'goal.md', '--worktree', '--backend', 'headless',
                             '--permission-mode', 'auto', '--dry-run', '--no-baseline'],
-                           capture_output=True, text=True, env=env, cwd=d, timeout=120)
+                           capture_output=True, text=True, env=env, cwd=d, timeout=_fsutil.scaled(120))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('the goal file is not committed yet', r.stdout)
 

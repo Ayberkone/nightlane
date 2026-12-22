@@ -1,6 +1,7 @@
 """Token usage per cycle from the transcript, lane totals, and the statusline tee."""
 import datetime as dt, importlib.util, json, os, subprocess, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 from _fsutil import _rj, _w  # noqa: E402
 
 HERE = os.path.dirname(__file__)

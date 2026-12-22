@@ -191,7 +191,7 @@ class TheBlockRuns(Base):
         if cmux:
             env['CMUX_SURFACE_ID'] = 'surface:1'
         return subprocess.run(['bash', '--norc', '--noprofile', '-c', f'. "{self.rc_file}"; echo done'],
-                              capture_output=True, text=True, env=env, timeout=30)
+                              capture_output=True, text=True, env=env, timeout=_fsutil.scaled(30))
 
     def wait_mark(self, secs=10):
         end = time.monotonic() + secs

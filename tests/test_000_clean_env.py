@@ -2,12 +2,14 @@
 set, commands under test acted on the real lane and 142 tests failed. tests/_fsutil clears every NIGHTLANE_* variable
 except NIGHTLANE_TEST_* when imported; this module sorts first, so discovery imports it before any other test module."""
 import os
+import shutil
 import subprocess
 import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401
 
 
@@ -28,7 +30,7 @@ class CleanEnv(unittest.TestCase):
         code = ('import os, sys; sys.path[:0] = [%r, %r]; import _fsutil; first = os.environ["NIGHTLANE_STATE_DIR"]; '
                 'import tests._fsutil as again; print(again is _fsutil, os.environ["NIGHTLANE_STATE_DIR"] == first)'
                 % (HERE, os.path.dirname(HERE)))
-        out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=60)
+        out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=_fsutil.scaled(60))
         self.assertEqual(out.stdout.split(), ['True', 'True'], out.stderr)
 
     def test_import_clears_all_but_the_suites_own_settings(self):
@@ -56,6 +58,44 @@ class CleanEnv(unittest.TestCase):
             if sandbox < 0 or sandbox > first:
                 bad.append(name)
         self.assertEqual(bad, [], 'import _fsutil before nightlane in these test modules')
+
+    def test_every_test_module_loads_on_its_own_by_its_dotted_name(self):
+        """22 Dec: `python3 -m unittest tests.test_pyproject_license` (how a lane runs one module) failed with
+        "No module named '_fsutil'" in 5 modules. discover puts tests/ on sys.path; a dotted name does not, and
+        those modules either added nothing or added the repo root. Each module adds tests/ itself, with the one
+        standard line, before it imports the sandbox."""
+        std = 'import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))'
+        bad = []
+        for name in sorted(os.listdir(HERE)):
+            if not (name.startswith('test_') and name.endswith('.py')):
+                continue
+            with open(os.path.join(HERE, name)) as f:
+                lines = f.read().splitlines()
+            sandbox = next((i for i, ln in enumerate(lines)
+                            if ln.startswith(('import _fsutil', 'from _fsutil import'))), None)
+            if sandbox is None or not any(ln.startswith(std) for ln in lines[:sandbox]):
+                bad.append(name)
+        self.assertEqual(bad, [], f'put `{std}  # tests/` before `import _fsutil` in these test modules')
+
+    def test_the_real_cmux_app_is_never_called(self):
+        """22 Dec: run from a cmux tab (CMUX_BUNDLED_CLI_PATH set, the app's CLI on PATH), three test modules made 511
+        calls to the owner's real cmux app. Inside the suite, and in a module run on its own from such a tab, `cmux`
+        is the sandbox's stand-in: it answers "not available" and the real app is never asked."""
+        from nightlane.backends.cmux import CmuxBackend
+        b = CmuxBackend()
+        self.assertEqual(b.exe(), 'cmux')
+        self.assertEqual(shutil.which('cmux'), os.path.join(_fsutil.NO_CMUX_DIR, 'cmux'))
+        r = b.run('tree', '--all', '--json')
+        self.assertEqual((r.returncode, r.stdout), (1, ''))
+        self.assertIsNone(b.down)  # it answered (with "no"): no test reads the terminal as down because of it
+        fake_tab = dict(os.environ, CMUX_BUNDLED_CLI_PATH='/Applications/cmux.app/Contents/Resources/bin/cmux',
+                        PATH='/Applications/cmux.app/Contents/Resources/bin' + os.pathsep + os.environ['PATH'])
+        fake_tab = {k: v for k, v in fake_tab.items() if not k.startswith('NIGHTLANE_')}
+        code = ('import os, shutil, sys; sys.path.insert(0, %r); import _fsutil; '
+                'print(os.environ.get("CMUX_BUNDLED_CLI_PATH"), shutil.which("cmux") == '
+                'os.path.join(_fsutil.NO_CMUX_DIR, "cmux"))' % HERE)
+        out = subprocess.run([sys.executable, '-c', code], env=fake_tab, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.split(), ['None', 'True'], out.stderr)
 
     def test_a_module_run_on_its_own_stays_in_the_sandbox(self):
         real_log = os.path.expanduser('~/.nightlane/state/supervisor/log')

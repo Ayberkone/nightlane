@@ -430,7 +430,7 @@ def project_lane_live(cwd):
 def manager_registered():
     try:
         from nightlane import supervisor
-        return bool(supervisor.jload(supervisor.QUEUE, {}).get('manager_surface'))
+        return bool(supervisor.manager_tabs(supervisor.jload(supervisor.QUEUE, {})))  # any project's manager
     except Exception:
         return False
 

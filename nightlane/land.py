@@ -11,9 +11,17 @@
    and the kept temp worktree are printed.
 5. The lane's goal and progress files are left out of the merge result (they stay in the lane branch's history) and
    copied to the archive folder (config `land_archive`), unless the base already tracks them.
-6. Then the lane's worktree is removed and its branch deleted (`git branch -d`), only when the worktree holds nothing
+6. The untracked start copies `run --worktree` left in the checkout it was started from (and those of older landed
+   lanes of this repo) are moved to the archive's `start-copies/`, never deleted; not with `--keep` or `land_tidy = 0`.
+7. Then the lane's worktree is removed and its branch deleted (`git branch -d`), only when the worktree holds nothing
    but those archived files; otherwise both are kept and what is there is listed. `--keep` skips this. The lane's
    state record gets "landed into <base> at <sha>" (`status --all`, the report).
+8. Then the worktrees older lanes of this repo left behind are removed (`sweep_worktrees`), only when nothing would
+   be lost: a lane record names it and none is live or held, its branch is in the base (or it landed squashed with
+   no commit since), no tab of it is open or unreadable, and it is clean but for its own archived goal/progress.
+   Branches go only via `delete_branch`. Not with `--keep` or `land_tidy = 0`.
+
+`nightlane land --tidy [--into B] [--dry-run]` with no lane runs only steps 6 and 8 for the repo.
 
 Your working tree is never touched except by a fast-forward, which keeps your uncommitted changes. Nothing is
 pushed or force-updated.
@@ -553,6 +561,197 @@ def archive(repo, branch, files):
     return dest, done
 
 
+START_COPIES = 'start-copies'  # the archive's subfolder for start copies (never next to the lane's own copy)
+OFF = {'0', 'false', 'no', 'off'}
+
+
+def tidy_on():
+    """Config `land_tidy` (NIGHTLANE_LAND_TIDY): land sweeps start copies and older worktrees unless 0/false/no/off."""
+    return str(config.get('NIGHTLANE_LAND_TIDY', '1')).strip().lower() not in OFF
+
+
+def _tracked(checkout, rel):
+    return _git(checkout, 'ls-files', '--error-unmatch', '--', rel)[0]
+
+
+def _free_name(folder, name):
+    """`name` in `folder`, or `<stem>.<n><ext>` (n = 2, 3, …) when that is taken: an earlier move is never overwritten."""
+    stem, ext = os.path.splitext(name)
+    target, n = os.path.join(folder, name), 2
+    while os.path.lexists(target):
+        target, n = os.path.join(folder, f'{stem}.{n}{ext}'), n + 1
+    return target
+
+
+def _move(src, folder):
+    """Move file `src` into `folder` under a free name; never overwrites, never removes `src` before a verified copy.
+    Returns the target path; raises OSError."""
+    import filecmp
+    os.makedirs(folder, exist_ok=True)
+    target = _free_name(folder, os.path.basename(src))
+    try:
+        os.link(src, target)  # fails instead of overwriting
+    except OSError:
+        with open(src, 'rb') as fi, open(target, 'xb') as fo:  # another file system: copy, check, then remove
+            try:
+                shutil.copyfileobj(fi, fo)
+                fo.close()
+                shutil.copystat(src, target)
+                if not filecmp.cmp(src, target, shallow=False):
+                    raise OSError(f'the copy of {src} differs')
+            except BaseException:
+                fo.close()
+                os.unlink(target)  # our own half-made copy, never a start copy: `src` is still in place
+                raise
+    os.unlink(src)
+    return target
+
+
+SLACK = 2  # seconds: a start copy's mtime may tie the lane's start time
+
+
+def _since(lane, states):
+    """When this lane's start copies were made: its record's `started`, else the time its worktree was added (the
+    worktree's `.git` file is written once, by `git worktree add`), else None (no limit)."""
+    mine = [(sid, st) for sid, st in states if sid == lane.get('lane')] \
+        or [(sid, st) for sid, st in states if st.get('branch') == lane['branch']]
+    hit = _newest(mine)
+    if hit and _started(hit[1]):
+        return _started(hit[1])
+    try:
+        return os.path.getmtime(os.path.join(lane['worktree'], '.git'))
+    except (OSError, TypeError):
+        return None
+
+
+def _landed_since(st):
+    """When an older landed lane's start copy was made at the latest: its `started`, else its `landed.at`."""
+    if _started(st):
+        return _started(st)
+    try:
+        return dt.datetime.fromisoformat(str(st['landed'].get('at'))).timestamp()
+    except (ValueError, TypeError, OverflowError, OSError):
+        return 0.0
+
+
+def _kept_copy(repo, p, rel, copies, base, blobs):
+    """True when the file `p` is already kept elsewhere: byte-identical to one of `copies` (the archived copy, the
+    lane worktree's copy `archive` writes there), or one of the blobs of `rel` in `base`'s history (`blobs` caches
+    them per (base, rel))."""
+    import filecmp
+    for c in copies:
+        try:
+            if c and os.path.isfile(c) and filecmp.cmp(p, c, shallow=False):
+                return True
+        except OSError:
+            pass
+    if not base:
+        return False
+    if (base, rel) not in blobs:
+        ok, out = _git(repo, 'log', f'refs/heads/{base}', '--format=', '--raw', '--no-abbrev', '--', rel)
+        rows = [ln.split() for ln in out.splitlines() if ln.startswith(':')] if ok else []
+        blobs[(base, rel)] = {f[3] for f in rows if len(f) > 4 and f[3].strip('0')}  # 0000…: the path deleted
+    if not blobs[(base, rel)]:
+        return False
+    ok, blob = _git(repo, 'hash-object', '--', p)
+    return ok and blob in blobs[(base, rel)]
+
+
+def start_copies(repo, lane, home, dest, names, left=None, base=None):
+    """The untracked start copies of landed lanes still in the checkouts `run --worktree` copies goals from (the main
+    checkout, and `home` when the base is checked out elsewhere; `land --tidy` passes a list of such checkouts). This
+    lane's `names` (its archived goal/progress rels) first, then every older lane of this repo whose state record
+    says it landed here and whose copy the archive holds. A file counts only when the lane had its own worktree (not
+    one of those checkouts), the file sits at the lane's rel path there, git does not track it, no lane that has not
+    landed uses that name, and the file is no newer than the lane's start (an older lane: its start, else its
+    landing), so a goal written or edited later (a new goal reusing a landed lane's name) stays, unless its bytes
+    equal the archived copy (or, for this lane, its worktree's copy) or a version of that path in the history of the
+    base (`base` for this lane, an older lane's `landed.into`): an older nightlane or a manager rewrote the start
+    copy, nothing is lost. Files left for that reason are added to `left` as (path, name, checkout, this lane's
+    own?). Returns [(path, name, checkout)]."""
+    wts = worktree.worktrees(repo)
+    main = wts[0]['path'] if wts else repo
+    homes = home if isinstance(home, (list, tuple)) else [home]  # `land --tidy`: every base's checkout at once
+    checkouts = list(dict.fromkeys(c for c in (_real(main), *map(_real, homes)) if c))
+    lane_ids = lambda sid, st: (lane.get('branch') and st.get('branch') == lane['branch']) \
+        or (lane.get('lane') and sid == lane['lane'])  # `land --tidy` passes no lane: {}
+    states = _states()
+    open_names = {os.path.basename(str(f)) for sid, st in states if not st.get('landed') and not lane_ids(sid, st)
+                  for f in (st['goal'], worktree.progress_of(str(st['goal'])))}
+    wanted = []  # (rel, worktree, start time or None, this lane's own?, base)
+    if lane.get('worktree'):
+        since = _since(lane, states)
+        wanted += [(rel, lane['worktree'], since, True, base) for rel in names]
+    for sid, st in states:
+        ld, goal, wt = st.get('landed'), str(st['goal']), st.get('worktree')
+        if not isinstance(ld, dict) or not ld.get('repo') or _real(ld['repo']) != _real(main) or not wt \
+                or lane_ids(sid, st):
+            continue
+        if _real(goal).startswith(_real(wt) + os.sep):
+            rel = os.path.relpath(_real(goal), _real(wt))
+        else:  # the goal path was pointed at its archived copy: the start copy sat in the goal folder
+            gd = os.path.expanduser(core.GOAL_DIR)
+            if os.path.isabs(gd):
+                continue
+            rel = os.path.join(gd, os.path.basename(goal))
+        for r in (rel, worktree.progress_of(rel)):
+            if os.path.isfile(os.path.join(dest, os.path.basename(r))):
+                wanted.append((r, wt, _landed_since(st), False, ld.get('into')))
+    hits, seen, blobs = [], set(), {}
+    for rel, wt, since, own, into in wanted:
+        if os.path.basename(rel) in open_names or _real(wt) in checkouts:  # a lane that ran in the checkout itself
+            continue
+        for c in checkouts:
+            p = os.path.join(c, rel)
+            if p in seen or not os.path.isfile(p) or os.path.islink(p) or _tracked(c, rel):
+                continue
+            seen.add(p)
+            if since is not None and os.path.getmtime(p) > since + SLACK \
+                    and not _kept_copy(repo, p, rel, [os.path.join(dest, os.path.basename(rel)),
+                                                      os.path.join(wt, rel) if own else None], into, blobs):
+                if left is not None:  # written or edited after the lane began, and kept nowhere else
+                    left.append((p, os.path.basename(rel), c, own))
+                continue
+            hits.append((p, os.path.basename(rel), c))
+    return hits
+
+
+def tidy_start_copies(repo, lane, home, dest, names, dry_run=False, base=None):
+    """Move the start copies (see start_copies) into `<dest>/start-copies/`. Returns the lines to print."""
+    folder = os.path.join(dest, START_COPIES)
+    newer = []
+    hits = start_copies(repo, lane, home, dest, names, left=newer, base=base)
+    kept = [f'left the start copy {p} where it is: changed after the lane started' for p, _, _, own in newer if own]
+    older = [p for p, _, _, own in newer if not own]
+    if older:
+        kept.append(f'left {len(older)} start cop{"y" if len(older) == 1 else "ies"} of older landed lanes where '
+                    f'{"it is" if len(older) == 1 else "they are"}: changed after the lane started and equal to no '
+                    f'archived or committed copy ({", ".join(older[:10])}'
+                    + (f' +{len(older) - 10} more)' if len(older) > 10 else ')'))
+    if not hits:
+        return kept
+    mine = {os.path.basename(r) for r in names}
+
+    def listing(ns):
+        ns = [n for n in ns if n in mine] + [f'from older landed lanes: {n}' if i == 0 else n
+                                             for i, n in enumerate(n for n in ns if n not in mine)]
+        return ', '.join(ns[:10]) + (f' (+{len(ns) - 10} more)' if len(ns) > 10 else '')
+
+    where = ', '.join(dict.fromkeys(c for _, _, c in hits))
+    if dry_run:
+        return [f'start copies ({listing([n for _, n, _ in hits])}): move out of {where} to {folder}'] + kept
+    moved, lines = [], []
+    for p, n, _ in hits:
+        try:
+            _move(p, folder)
+            moved.append(n)
+        except OSError as e:
+            lines.append(f'could not move the start copy {p} to {folder}: {e}')
+    if moved:
+        lines.insert(0, f'start copies ({listing(moved)}) moved out of {where} to {folder}')
+    return lines + kept
+
+
 def _dirty(wt, safe):
     """What in worktree `wt` would be lost by removing it: ['untracked x', 'changed y'], files in `safe` skipped."""
     try:  # not _git: its strip() would eat the leading space of ' M file'
@@ -618,6 +817,203 @@ def cleanup(repo, lane, base, home, archived):
     return bool(wt), [f'removed the worktree {wt} and the branch {branch}' if wt else f'deleted the branch {branch}']
 
 
+def _iso_ts(s):
+    try:
+        return dt.datetime.fromisoformat(str(s)).timestamp()
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+def _own_archived(wt, records, dest):
+    """The goal/progress rel paths in worktree `wt` of the lane records naming it whose archived copy in `dest` is
+    identical: removing them loses nothing."""
+    import filecmp
+    safe = set()
+    for _, st in records:
+        goal = st.get('goal')
+        for p in (goal, st.get('progress'), worktree.progress_of(str(goal)) if goal else None):
+            if not p or not _real(p).startswith(_real(wt) + os.sep):
+                continue
+            copy = os.path.join(dest, os.path.basename(str(p)))
+            try:
+                if os.path.isfile(p) and os.path.isfile(copy) and filecmp.cmp(p, copy, shallow=False):
+                    safe.add(os.path.relpath(_real(p), _real(wt)))
+            except OSError:
+                continue
+    return safe
+
+
+def judge_worktrees(repo, base, skip_paths=(), skip_branches=(), dest=None):
+    """Read-only: every `nightlane/*` worktree of `repo` other than the main checkout, the checkout that has its
+    base, and those in `skip_paths`/`skip_branches`, as [{path, branch, base, records, removable, live, merged, why}].
+    `base` is a branch name or a function (branch, records) -> branch name or None. Removable only when ALL hold:
+    a lane record names it and none is live or held; its branch tip is in the base, or a record says it landed
+    (squash) at a sha on the base and the branch has no commit after `landed.at`; no record's tab exists or may
+    exist (`supervisor.tab_exists` True or None), and for a headless record (no tab) its `agent_pid` is not alive
+    (judged as `core.agent_left_alive` does); nothing in it but those lanes' own goal/progress files with
+    identical archived copies. `merged`: git sees the branch in the base (so `delete_branch` can delete it)."""
+    from nightlane import supervisor
+    wts = worktree.worktrees(repo)
+    main = _real(wts[0]['path']) if wts else _real(repo)
+    dest = dest or archive_dir(repo)
+    states = _states()
+    skip_paths = {_real(x) for x in skip_paths if x}
+    rows = []
+    for w in worktree.lane_worktrees(repo):
+        path, branch = w['path'], w['branch']
+        if _real(path) == main or _real(path) in skip_paths or branch in skip_branches:
+            continue
+        recs = [(sid, st) for sid, st in states
+                if _real(path) in (_real(st.get('worktree')), _real(st.get('repo')))]
+        b = base(branch, recs) if callable(base) else base
+        row = {'path': path, 'branch': branch, 'base': b, 'records': [sid for sid, _ in recs], 'removable': False,
+               'live': any(st.get('status') in core.LIVE + core.HELD for _, st in recs), 'merged': False, 'why': ''}
+        rows.append(row)
+        if not recs:
+            row['why'] = 'no lane record names it'
+            continue
+        if row['live']:
+            row['why'] = 'its lane is still ' + next(st.get('status') for _, st in recs
+                                                     if st.get('status') in core.LIVE + core.HELD)
+            continue
+        if not b or not _sha(repo, f'refs/heads/{b}'):
+            row['why'] = 'no base branch known for it'
+            continue
+        if checkout_of(repo, b) and _real(checkout_of(repo, b)) == _real(path):
+            row['why'] = f'it has the base {b} checked out'
+            continue
+        tip = _sha(repo, f'refs/heads/{branch}')
+        row['merged'] = bool(tip) and _git(repo, 'merge-base', '--is-ancestor', tip, f'refs/heads/{b}')[0]
+        if not row['merged']:
+            squashed = False
+            ok, times = _git(repo, 'log', '--format=%ct', f'refs/heads/{b}..refs/heads/{branch}')
+            newest = max((int(x) for x in times.split() if x.isdigit()), default=0) if ok else None
+            for _, st in recs:
+                ld = st.get('landed')
+                at = _iso_ts(ld.get('at')) if isinstance(ld, dict) else None
+                if at is None or newest is None or not ld.get('sha') or newest > at:
+                    continue
+                if _git(repo, 'merge-base', '--is-ancestor', str(ld['sha']), f'refs/heads/{b}')[0]:
+                    squashed = True
+                    break
+            if not squashed:
+                row['why'] = f'{branch} has commits {b} does not have'
+                continue
+        tabs, pids = [], []
+        for sid, st in recs:
+            if st.get('backend') == 'headless':  # no tab: its agent process is what may still run there
+                pid = st.get('agent_pid')
+                if core._pid_alive(pid) and not core._started_after(pid, st.get('finished_at')):
+                    pids.append(f'{sid} (pid {pid})')
+                continue
+            try:
+                t = supervisor.tab_exists(sid)
+            except Exception:
+                t = None
+            if t is not False:
+                tabs.append(sid if t else f'{sid} (cannot tell)')
+        if tabs or pids:
+            row['why'] = '; '.join((['its tab may still be open: ' + ', '.join(tabs)] if tabs else []) +
+                                   (['its agent is still running: ' + ', '.join(pids)] if pids else []))
+            continue
+        left = _dirty(path, _own_archived(path, recs, dest))
+        if left:
+            row['why'] = ', '.join(left[:4]) + (f' (+{len(left) - 4} more)' if len(left) > 4 else '')
+            continue
+        row['removable'] = True
+    return rows
+
+
+def sweep_worktrees(repo, lane, base, home, dry_run=False, kept=False, spare=()):
+    """Remove the worktrees older finished lanes of this repo left behind, when nothing would be lost (see
+    judge_worktrees); a branch goes only through `delete_branch`. `lane` (the one landing now) is never touched, nor
+    the lanes in `spare` (resolved lanes still queued in this `land a b` run). Returns the lines to print: one per
+    worktree removed, would be removed, or that git refused to remove; with `kept`, also one per worktree kept and
+    why."""
+    lines = []
+    others = [lane, *spare]
+    for row in judge_worktrees(repo, base, skip_paths=[home, *(x.get('worktree') for x in others)],
+                               skip_branches=[x.get('branch') for x in others if x.get('branch')]):
+        if not row['removable']:
+            if kept:
+                lines.append(f"kept {row['path']} ({row['branch']}): {row['why']}")
+            continue
+        wt, branch, b = row['path'], row['branch'], row['base']
+        if dry_run:
+            lines.append(f'remove the older lane worktree {wt} and its branch {branch}' if row['merged'] else
+                         f'remove the older lane worktree {wt} (its branch {branch} stays: it landed squashed, '
+                         f'git does not see it merged)')
+            continue
+        try:
+            ok, err = _git(repo, 'worktree', 'remove', '--force', wt)
+            if not ok:
+                lines.append(f'kept the older lane worktree {wt}: git could not remove it '
+                             f'({err.splitlines()[-1] if err else "?"})')
+                continue
+            ok, err = delete_branch(repo, branch, b, checkout_of(repo, b) or repo)
+            if not ok and not row['merged']:
+                err = f'it landed squashed into {b}, so git does not see it merged'
+            lines.append(f'removed the older lane worktree {wt} and the branch {branch}' if ok else
+                         f'removed the older lane worktree {wt}; kept the branch {branch}: {err}')
+        except Exception as e:  # one worktree never stops the others
+            lines.append(f'could not sweep the older lane worktree {wt}: {e}')
+    return lines
+
+
+def tidy_base(repo, into=None):
+    """The base `land --tidy` judges each older lane worktree against, as judge_worktrees' `base` function: `into`
+    for all, else the branch that lane would land into (`pick_base`: its newest record's goal `Base:` line, else the
+    branch it was made from), else the base a record says it landed into. Never a lane branch or the branch itself."""
+    def base(branch, records):
+        if into:
+            return into
+        hit = _newest(records)
+        goal = str(hit[1].get('goal') or '') if hit else ''
+        b, _ = pick_base({'branch': branch, 'goal': goal if os.path.isfile(goal) else None}, repo)
+        if not b:
+            b = next((st['landed'].get('into') for _, st in sorted(records, key=lambda r: _started(r[1]),
+                                                                    reverse=True)
+                      if isinstance(st.get('landed'), dict) and st['landed'].get('into')), None)
+        return None if not b or b == branch or b.startswith(worktree.PREFIX) else b
+    return base
+
+
+def tidy(repo, into=None, dry_run=False, out=None):
+    """`nightlane land --tidy` with no lane: only the two sweeps a land runs afterwards, for a repo with nothing to
+    land right now. Moves older landed lanes' start copies to the archive and removes older finished lanes'
+    worktrees that lose nothing (each judged against its own base, see tidy_base); prints what went and what stayed
+    and why. Always exit 0: what stays is said, not an error."""
+    out = out or sys.stdout
+
+    def say(line=''):
+        print(line, file=out)
+
+    if into and not _sha(repo, f'refs/heads/{into}'):
+        say(f'✗ the branch {into} (--into) does not exist in {repo}')
+        return 2
+    say(f'{"dry run: would tidy" if dry_run else "tidying"} {repo}')
+    dest = archive_dir(repo)
+    wts = worktree.worktrees(repo)
+    main = _real(wts[0]['path']) if wts else _real(repo)
+    bases = [into] if into else [st['landed'].get('into') for _, st in _states()
+                                 if isinstance(st.get('landed'), dict) and st['landed'].get('into')
+                                 and _real(st['landed'].get('repo')) == main]
+    homes = list(dict.fromkeys(h for h in (checkout_of(repo, b) for b in bases if b) if h and _real(h) != main))
+    try:  # the main checkout and every base's checkout in one look, so each copy is named once
+        lines = tidy_start_copies(repo, {}, homes, dest, [], dry_run=dry_run)
+    except Exception as e:
+        lines = [f'could not move the start copies to {os.path.join(dest, START_COPIES)}: {e}']
+    try:
+        lines += sweep_worktrees(repo, {}, tidy_base(repo, into), None, dry_run=dry_run, kept=True)
+    except Exception as e:
+        lines.append(f'could not sweep the older lane worktrees: {e}')
+    for line in lines:
+        say('  ' + line)
+    if not lines:
+        say('  nothing to tidy: no start copies of landed lanes, no lane worktrees')
+    return 0
+
+
 def proof_at_landing(lane):
     """The ticks (`id or title[:40]`) `nightlane verify` proves right now, before the worktree and branch are
     removed, as {lane id: [ticks]}: one list per state record of this lane, each asked for its own goal (a branch
@@ -673,8 +1069,9 @@ def landed_text(st):
     return f"landed into {ld['into']} at {str(ld.get('sha') or '?')[:7]}"
 
 
-def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
-    """Land one lane. Returns the exit code: 0 landed (or nothing to land / dry run), 1 failed, 2 refused."""
+def land(arg, repo, into=None, dry_run=False, out=None, keep=False, spare=()):
+    """Land one lane. Returns the exit code: 0 landed (or nothing to land / dry run), 1 failed, 2 refused.
+    `spare`: resolved lanes still queued in this run, whose worktrees the sweep afterwards must leave alone."""
     out = out or sys.stdout
 
     def say(line=''):
@@ -727,12 +1124,23 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
         if extra:
             say(f'  goal and progress files: ' + (f'left out of {base} ({", ".join(drop)}), ' if drop else '')
                 + f'copied to {archive_dir(repo)}')
+        if not keep and tidy_on():
+            for line in tidy_start_copies(repo, lane, home, archive_dir(repo), [rel for rel, _, _ in extra],
+                                          dry_run=True, base=base):
+                say('  then: ' + line)
         if keep:
-            say('  then: keep the lane branch and worktree (--keep)')
+            say('  then: keep the lane branch, worktree and start copies (--keep)')
         elif lane.get('worktree'):
             say(f"  then: remove the worktree {lane['worktree']} and the branch {branch}, if nothing else is in it")
         else:
             say(f'  then: delete the branch {branch} (git branch -d)')
+        if not keep and tidy_on():
+            try:
+                swept = sweep_worktrees(repo, lane, base, home, dry_run=True, spare=spare)
+            except Exception as e:
+                swept = [f'could not look at older lane worktrees: {e}']
+            for line in swept:
+                say('  then: ' + line)
         return 0
 
     tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix='nightlane-land-'))
@@ -748,18 +1156,39 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
     if not ok:
         _, files = _git(wt, 'diff', '--name-only', '--diff-filter=U')
         files = files.splitlines()
-        left = resolve_union(wt, files, handoffs) if files else ['(see git)']
+        # a conflict on a goal/progress file the land leaves out of the base anyway (a kept lane landed again, its
+        # progress edited on the branch: a modify/delete conflict) is settled by leaving it out; nothing else is
+        dropped = [f for f in files if f in drop]
+        if dropped and not _git(wt, 'rm', '-q', '--', *dropped)[0]:
+            dropped = []
+        # the lane's own goal/progress file that the base tracks (an earlier hand land put a copy there and changed
+        # it) while the kept branch went on ticking units in it (22 Dec): the branch's copy is the newer one
+        own = {rel for rel, _, _ in extra} - set(drop)
+        theirs = [f for f in files if f in own]
+        if theirs and not (_git(wt, 'checkout', '--theirs', '--', *theirs)[0]
+                           and _git(wt, 'add', '--', *theirs)[0]):
+            theirs = []
+        files = [f for f in files if f not in dropped and f not in theirs]
+        left = resolve_union(wt, files, handoffs) if files or dropped or theirs else ['(see git)']
         if not left:
             ok, err = _git(wt, 'commit', '--no-edit', '-q', '-m', msg)
             if not ok:
-                left = files
+                left = files + dropped + theirs
         if left:
             _git(wt, 'merge', '--abort')
             _remove_temp(repo, wt, tmp_branch, tmp_dir)
             say(f'✗ {branch} does not merge cleanly into {base}; nothing moved. Conflicts in: {", ".join(left)}')
             say(f'  merge it by hand: git merge {branch}')
             return 1
-        say(f'kept both sides in {", ".join(files)} (both added lines; {base} first)')
+        if files:
+            say(f'kept both sides in {", ".join(files)} (both added lines; {base} first)')
+        if dropped:
+            they = 'they' if len(dropped) > 1 else 'it'
+            say(f'left out {", ".join(dropped)} again ({they} changed on the kept branch)')
+        if theirs:
+            they = 'they' if len(theirs) > 1 else 'it'
+            say(f"took the lane's copy of {', '.join(theirs)} ({base} tracks {'them' if they == 'they' else 'it'}; "
+                f'{they} changed on both sides)')
     if drop:
         ok, err = _git(wt, 'rm', '-q', '--ignore-unmatch', '--', *drop)
         if ok:
@@ -839,10 +1268,31 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
     dest, copied = archive(repo, branch, extra) if extra else (archive_dir(repo), [])
     if copied:
         names = ', '.join(os.path.basename(c) for c in copied)
-        say(f'  goal and progress files ({names}) copied to {dest}' + (f'; left out of {base}' if drop else ''))
+        # name only what was really left out: a goal file the base already tracks stays in it (22 Dec: the line said
+        # "left out of main" while main held the lane's goal file)
+        out_, in_ = ([os.path.basename(r) for r, _, d in extra if d == want] for want in (True, False))
+        where = (f'; left out of {base}' if out_ and not in_ else
+                 (f'; {", ".join(out_)} left out of {base}' if out_ else '')
+                 + (f'; {", ".join(in_)} kept in {base} (it tracks {"them" if len(in_) > 1 else "it"})'
+                    if in_ and out_ else ''))
+        say(f'  goal and progress files ({names}) copied to {dest}{where}')
+    if not keep and tidy_on():  # the start copy `run --worktree` left in the checkout it was started from
+        try:
+            tidied = tidy_start_copies(repo, lane, home, dest, copied, base=base)
+        except Exception as e:  # the base has moved: never skip the cleanup and the landed record over a tidy
+            tidied = [f'could not move the start copies to {os.path.join(dest, START_COPIES)}: {e}']
+        for line in tidied:
+            say('  ' + line)
     if not keep:
         _, lines = cleanup(repo, lane, base, home, copied)
         for line in lines:
+            say('  ' + line)
+    if not keep and tidy_on():  # worktrees older finished lanes of this repo left behind, when nothing is lost
+        try:
+            swept = sweep_worktrees(repo, lane, base, home, spare=spare)
+        except Exception as e:  # the base has moved: never skip the landed record over a sweep
+            swept = [f'could not sweep the older lane worktrees: {e}']
+        for line in swept:
             say('  ' + line)
     record_landed(lane, base, new, dest, copied, repo, proven)
     return 0
@@ -851,19 +1301,29 @@ def land(arg, repo, into=None, dry_run=False, out=None, keep=False):
 def cli(argv, out=None):
     p = core.Parser(prog='nightlane land',
                                 description='Merge a finished lane into its base branch, check it, then move the base.')
-    p.add_argument('lane', nargs='+', help='a goal file, a lane id, or a branch (nightlane/x or x); several land '
-                                           'in the given order, stopping at the first that fails')
+    p.add_argument('lane', nargs='*', help='a goal file, a lane id, or a branch (nightlane/x or x); several land '
+                                           'in the given order, stopping at the first that fails '
+                                           '(required unless --tidy)')
     p.add_argument('--into', help="the base branch (default: the goal's Base: line, else the branch the lane was made from)")
     p.add_argument('--dry-run', action='store_true', help='say what would happen, change nothing')
-    p.add_argument('--keep', action='store_true', help="keep the lane's branch and worktree after it lands")
+    p.add_argument('--keep', action='store_true', help="keep the lane's branch, worktree and start copies after it lands")
     p.add_argument('--repo', default='.', help='the repo (default: the current directory)')
+    p.add_argument('--tidy', action='store_true',
+                   help="with no lane: only move landed lanes' start copies to the archive and remove older finished "
+                        "lanes' worktrees that lose nothing (a land does both afterwards anyway)")
     a = p.parse_args(argv)
+    if not a.lane and not a.tidy:
+        p.error('the following arguments are required: lane')
+    if not a.lane and a.keep:
+        p.error('--tidy with --keep and no lane does nothing: drop --keep')
     ok, top = _git(a.repo, 'rev-parse', '--show-toplevel')
     if not ok:
         print(f'✗ {os.path.abspath(a.repo)} is not a git repo', file=out or sys.stdout)
         return 2
     wts = worktree.worktrees(top)
     repo = wts[0]['path'] if wts else top
+    if not a.lane:
+        return tidy(repo, into=a.into, dry_run=a.dry_run, out=out)
     if len(a.lane) == 1:
         return land(a.lane[0], repo, into=a.into, dry_run=a.dry_run, out=out, keep=a.keep)
     return land_many(a.lane, repo, into=a.into, dry_run=a.dry_run, out=out, keep=a.keep)
@@ -873,11 +1333,13 @@ def land_many(lanes, repo, into=None, dry_run=False, out=None, keep=False):
     """Land `lanes` in order; stop at the first that fails and say which landed, which failed, which were not tried."""
     out = out or sys.stdout
     done = []
+    queued = [resolve(x, repo) for x in lanes]  # before any land: the sweep after one must spare the ones to come
     for i, arg in enumerate(lanes):
         if i:
             print(file=out)
         name = _name(arg, repo)  # before landing: a cleaned-up lane can no longer be resolved
-        rc = land(arg, repo, into=into, dry_run=dry_run, out=out, keep=keep)
+        spare = [x for x in queued[i + 1:] if 'error' not in x]
+        rc = land(arg, repo, into=into, dry_run=dry_run, out=out, keep=keep, spare=spare)
         if rc != 0:
             print(file=out)
             print(f'landed: {", ".join(done) or "none"}', file=out)

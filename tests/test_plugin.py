@@ -84,7 +84,7 @@ class Manifests(unittest.TestCase):
     def test_claude_validates_both(self):
         for target in (PLUGIN, ROOT):
             r = subprocess.run(['claude', 'plugin', 'validate', target], capture_output=True, text=True,
-                               timeout=60, stdin=subprocess.DEVNULL)
+                               timeout=_fsutil.scaled(60), stdin=subprocess.DEVNULL)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
@@ -163,7 +163,8 @@ class PluginHook(Base):
 
 class Wrapper(Base):
     def run_wrapper(self, env, *args, stdin=''):
-        return subprocess.run([WRAPPER, *args], capture_output=True, text=True, input=stdin, env=env, timeout=30)
+        return subprocess.run([WRAPPER, *args], capture_output=True, text=True, input=stdin, env=env,
+                              timeout=_fsutil.scaled(30))
 
     def test_missing_cli_exits_zero_with_a_hint(self):
         env = {'PATH': '/usr/bin:/bin', 'HOME': self.home}

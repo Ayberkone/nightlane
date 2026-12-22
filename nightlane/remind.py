@@ -9,7 +9,7 @@ A manager's "check the lanes at 08:00" made with a session-only timer dies with 
     nightlane remind rm <id>
 
 HH:MM = the next time the clock shows it (today, else tomorrow). Delivery goes through the supervisor's wake path
-into the manager tab (or `--tab`), only when that tab is an idle agent — never into a shell, never mid-turn. Not
+into the manager tab of the repo the reminder was set in (or `--tab`), only when that tab is an idle agent — never into a shell, never mid-turn. Not
 taken: tried again every tick; after REMIND_WAIT seconds (or with no tab to type into) it goes to the owner's notify
 channels instead. Delivered or notified = removed. A reminder due while the Mac slept or cmux was down is delivered
 late, with the time it was due.
@@ -92,13 +92,40 @@ def _when(at, now):
     return f'{d:%Y-%m-%d %H:%M}'
 
 
-def add(at, text, tab=None, now=None):
+def add(at, text, tab=None, now=None, repo=None):
+    """A reminder with no tab keeps `repo` (the repo it was set in), so it goes to that repo's manager (target)."""
     now = time.time() if now is None else now
     with locked() as data:
         rid = int(data['next'])
         data['next'] = rid + 1
-        data['items'].append({'id': rid, 'at': at, 'text': text, 'tab': tab, 'added': now})
+        item = {'id': rid, 'at': at, 'text': text, 'tab': tab, 'added': now}
+        if repo and not tab:
+            item['repo'] = repo
+        data['items'].append(item)
     return rid
+
+
+def target(r, q):
+    """The tab reminder `r` is typed into: its own tab, else the manager of the repo it was set in, else the single
+    older registration (`manager_surface`, as before per-repo managers; also for a reminder kept without a repo)."""
+    return (r.get('tab') or (sup.manager_for(q, r.get('repo')) or {}).get('surface')
+            or (q or {}).get('manager_surface') or None)
+
+
+def where(r, q):
+    """What `list` / `add` show as reminder `r`'s destination: its own tab, else "the manager tab" with one manager
+    registered (as before per-repo managers). With several, the tab it will go to and whose manager that is, so the
+    owner can check it: `TA (repo-a's manager)`, or `TC (the manager registered last)` for one kept without a repo."""
+    if r.get('tab'):
+        return r['tab']
+    tab = target(r, q)
+    if not tab or len(sup.manager_tabs(q)) <= 1:
+        return t('remind.manager')
+    repo, _m = sup.manager_of_tab(q, tab)
+    if repo and repo == r.get('repo'):
+        from nightlane.backends import cmux_group
+        return t('remind.manager_of', tab=tab, project=cmux_group.project_name(repo))
+    return t('remind.manager_last', tab=tab)
 
 
 def remove(rid):
@@ -128,7 +155,7 @@ def deliver(q, at=None, wake=None, notify=None, exists=None):
     due = [r for r in load()['items'] if r['at'] <= at]
     done, tried = [], {}
     for r in sorted(due, key=lambda r: r['at']):
-        tab = r.get('tab') or q.get('manager_surface')
+        tab = target(r, q)
         first = r.get('first_try', at)
         gone = bool(tab) and exists(tab) is False  # None = cannot tell → keep trying
         if tab and not gone and wake(tab, prompt(r), q):
@@ -160,9 +187,9 @@ def cli(argv, out=None, now=None):
         items = sorted(load()['items'], key=lambda r: r['at'])
         if not items:
             print(t('remind.none'), file=out)
+        q = sup.jload(sup.QUEUE, {}) if items else {}
         for r in items:
-            where = r.get('tab') or t('remind.manager')
-            print(f"#{r['id']}  {_when(r['at'], now)}  → {where}  {r['text']}", file=out)
+            print(f"#{r['id']}  {_when(r['at'], now)}  → {where(r, q)}  {r['text']}", file=out)
         return 0
     if cmd == 'rm' and len(rest) == 1:
         rid = rest[0].lstrip('#')
@@ -189,9 +216,11 @@ def cli(argv, out=None, now=None):
         if not text:
             print(USAGE, file=sys.stderr)
             return 2
-        rid = add(at, text, tab, now)
-        print(t('remind.added', id=rid, when=_when(at, now), where=tab or t('remind.manager')), file=out)
-        if not tab and not sup.jload(sup.QUEUE, {}).get('manager_surface'):
+        repo = None if tab else sup.repo_of(os.getcwd(), folder=True)
+        rid = add(at, text, tab, now, repo=repo)
+        q, r = sup.jload(sup.QUEUE, {}), {'tab': tab, 'repo': repo}
+        print(t('remind.added', id=rid, when=_when(at, now), where=where(r, q)), file=out)
+        if not target(r, q):
             print(t('remind.no_manager'), file=out)
         return 0
     print(USAGE, file=sys.stderr)

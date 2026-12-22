@@ -138,7 +138,7 @@ class ShortLine(Base):
         outs = []
         for line in (full, typed):
             to = os.path.join(self.tmp, f'out{len(outs)}.json')
-            subprocess.run(['sh', '-c', line], env=dict(os.environ, DUMP_TO=to), check=True, timeout=30,
+            subprocess.run(['sh', '-c', line], env=dict(os.environ, DUMP_TO=to), check=True, timeout=_fsutil.scaled(30),
                            stdin=subprocess.DEVNULL, cwd=self.tmp)
             outs.append(_fsutil._rj(to))
         self.assertEqual(outs[0], outs[1])

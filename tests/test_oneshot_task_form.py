@@ -157,7 +157,7 @@ class EndToEnd(unittest.TestCase):
                         '--allow-empty', '-m', 'init'], check=True)
         # --dry-run: U2's preflight would otherwise wire the hooks (that part is tested in test_oneshot_preflight)
         r = subprocess.run([sys.executable, '-m', 'nightlane', 'add a greet function', '--dry-run'], cwd=repo, env=env,
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=_fsutil.scaled(60))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('add a greet function', r.stdout)
         self.assertIn('## Units', r.stdout)

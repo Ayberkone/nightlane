@@ -23,8 +23,8 @@ TITLE = 'R2 Review finding: ' + FINDING
 def git(repo, *args):
     env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@example.com', GIT_COMMITTER_NAME='t',
                GIT_COMMITTER_EMAIL='t@example.com')
-    return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, check=True, timeout=30,
-                          env=env).stdout.strip()
+    return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, check=True,
+                          timeout=_fsutil.scaled(30), env=env).stdout.strip()
 
 
 def read(path):

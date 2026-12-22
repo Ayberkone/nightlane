@@ -18,6 +18,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
 sys.path.insert(0, HERE)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  (clean NIGHTLANE_* env)
 from nightlane import rules, verify  # noqa: E402
 
@@ -33,6 +34,10 @@ ERRORS = ('import unittest\n\nclass Red(unittest.TestCase):\n    def test_good(s
           '        self.assertTrue(open("a.txt").read().strip().is_good())\n')  # AttributeError: the fix is missing
 GREEN_ALREADY = ('import unittest\n\nclass Red(unittest.TestCase):\n    def test_bad(self):\n'
                  '        self.assertEqual(open("a.txt").read().strip(), "bad")\n')
+# A regression test that needs the fix in shop.py (a code file), and that fix
+SHOP_RED = ('import unittest\n\nclass Red(unittest.TestCase):\n    def test_good(self):\n'
+            '        import shop\n        self.assertEqual(shop.good(), "good")\n')
+SHOP_FIX = 'def good():\n    return "good"\n'
 CANT_RUN = {
     'no such module': None,  # red_test.py is never written
     'syntax error': 'import unittest\n\nclass Red(unittest.TestCase):\n    def test_good(self)\n        pass\n',
@@ -171,6 +176,23 @@ class NotARegressionTest(Base):
         ok, _, detail = self.detail(row, 'verify')
         self.assertFalse(ok)
         self.assertIn(f'passes at {sha[:7]} before any fix: the tests do not catch the bug', detail)
+
+    def test_tests_that_pass_beside_a_code_change_say_how_to_split_it(self):
+        """The 21 Dec suite-limit-follows-load U7: its tests and fix were one commit, the refusal said "the tests
+        do not catch the bug", and the lane's split (a commit taking the fix back out) was refused again by
+        check_tests for changing code with no test, so U7 was blocked though its tests were red there."""
+        both = self.commit({'red_test.py': SHOP_RED, 'shop.py': SHOP_FIX}, 'test: U1 regression test and the fix')
+        ok, _, detail = self.detail(self.row(self.check(self.tick_goal(U1=both)), 'U1'), 'verify')
+        self.assertFalse(ok)
+        self.assertIn(f'passes at {both[:7]}, a commit that also changes code (shop.py)', detail)
+        self.assertIn(f'`no-test: red-first split of {both[:7]}`', detail)
+        self.assertNotIn('do not catch the bug', detail)
+        os.remove(os.path.join(self.repo, 'shop.py'))
+        split = self.commit({}, f'test: U1 the fix taken back out\n\nno-test: red-first split of {both[:7]}')
+        row = self.row(self.check(self.tick_goal(U1=split)), 'U1')
+        self.assertTrue(row['ok'], row)
+        self.assertIn('as the unit says (fail today)', self.detail(row, 'verify')[2])
+        self.assertTrue(self.detail(row, 'tests')[0], row)
 
     def test_ticked_with_the_fix_commit_as_lanes_do_today_still_passes(self):
         self.red_commit()

@@ -271,7 +271,7 @@ class RealHerdrPlugin(unittest.TestCase):
         shutil.rmtree(cls.tmp, True)
 
     def herdr(self, *args):
-        p = subprocess.run([HERDR, *args], env=self.env, capture_output=True, text=True, timeout=30)
+        p = subprocess.run([HERDR, *args], env=self.env, capture_output=True, text=True, timeout=_fsutil.scaled(30))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return json.loads(p.stdout)['result']
 

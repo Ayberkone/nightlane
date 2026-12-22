@@ -187,13 +187,24 @@ class AutoRecover(unittest.TestCase):
 
 class Helpers(unittest.TestCase):
     def test_app_pid_from_ps(self):
-        out = ('  4435 /Applications/cmux.app/Contents/Resources/bin/cmux\n'
-               ' 15981 /Applications/cmux.app/Contents/MacOS/cmux\n')
+        out = ('  4435  4400 /Applications/cmux.app/Contents/Resources/bin/cmux\n'
+               ' 15981     1 /Applications/cmux.app/Contents/MacOS/cmux\n')
         run = mock.Mock(return_value=mock.Mock(stdout=out))
         self.assertEqual(recover.app_pid(run), 15981)
-        self.assertEqual(run.call_args[0][0], ['ps', '-axo', 'pid=,comm='])
-        self.assertIsNone(recover.app_pid(mock.Mock(return_value=mock.Mock(stdout='1 /sbin/launchd\n'))))
+        self.assertEqual(run.call_args[0][0], ['ps', '-axo', 'pid=,ppid=,comm='])
+        self.assertIsNone(recover.app_pid(mock.Mock(return_value=mock.Mock(stdout='1 0 /sbin/launchd\n'))))
         self.assertIsNone(recover.app_pid(mock.Mock(side_effect=OSError)))
+
+    def test_app_pid_is_the_app_launchd_started_not_a_lower_pid_of_the_same_binary(self):
+        # 21 Dec: the app was 60909 (since 14 Dec); a short-lived 23011 of the same binary read as a restart
+        out = (' 23011 60909 /Applications/cmux.app/Contents/MacOS/cmux\n'
+               '  3646 12000 /Applications/cmux.app/Contents/MacOS/cmux\n'
+               ' 60909     1 /Applications/cmux.app/Contents/MacOS/cmux\n')
+        self.assertEqual(recover.app_pid(mock.Mock(return_value=mock.Mock(stdout=out))), 60909)
+        # no launchd-started one (a test harness, another launcher): the lowest pid, as before
+        out = (' 23011 500 /Applications/cmux.app/Contents/MacOS/cmux\n'
+               ' 60909 400 /Applications/cmux.app/Contents/MacOS/cmux\n')
+        self.assertEqual(recover.app_pid(mock.Mock(return_value=mock.Mock(stdout=out))), 23011)
 
     def test_tree_print_ignores_order(self):
         a = surfaces('A', 'B')

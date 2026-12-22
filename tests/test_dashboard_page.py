@@ -294,7 +294,7 @@ class EndToEnd(Fixture):
         env = dict(os.environ, NIGHTLANE_STATE_DIR=self.d, NIGHTLANE_DASHBOARD_DIR=out)
         env.pop('NIGHTLANE_CHAINS_ROOT', None)
         r = subprocess.run([sys.executable, os.path.join(ROOT, 'nightlane', 'chain_status_page.py'), '--all'],
-                           env=env, capture_output=True, text=True, timeout=60)
+                           env=env, capture_output=True, text=True, timeout=_fsutil.scaled(60))
         self.assertEqual(r.returncode, 0, r.stderr)
         page = _r(os.path.join(out, 'index.html'))
         self.assertIn('id="projects"', page); self.assertIn('data-key="X"', page)

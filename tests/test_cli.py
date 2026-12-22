@@ -1,7 +1,7 @@
 """The `nightlane` console entry point, `python -m nightlane`, and the hooks/ + scripts/ back-compat shims."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
-import json, os, subprocess, sys, tempfile, unittest
+import contextlib, io, json, os, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
@@ -18,8 +18,8 @@ class Cli(unittest.TestCase):
         os.makedirs(self.env['NIGHTLANE_STATE_DIR'])
 
     def run_(self, *argv, stdin=None, cwd=None):
-        return subprocess.run(list(argv), input=stdin, capture_output=True, text=True, env=self.env, timeout=60,
-                              cwd=cwd or self.tmp)
+        return subprocess.run(list(argv), input=stdin, capture_output=True, text=True, env=self.env,
+                              timeout=_fsutil.scaled(60), cwd=cwd or self.tmp)
 
     def test_help_is_short_and_lists_the_everyday_commands(self):
         """A first-time user sees ~6 commands with one line each, and where the rest live."""
@@ -86,10 +86,13 @@ class Cli(unittest.TestCase):
         import nightlane.core as core
         saved = core.cli
         core.cli = lambda argv: 1 / 0
+        err = io.StringIO()  # the error is on purpose: keep its line out of every Verify-all's output
         try:
-            self.assertEqual(cli.main(['hook-stop']), 0)
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(cli.main(['hook-stop']), 0)
         finally:
             core.cli = saved
+        self.assertEqual(err.getvalue(), 'nightlane hook error: division by zero\n')
 
     def test_supervisor_status(self):
         r = self.run_(sys.executable, '-m', 'nightlane', 'supervisor', 'status')
@@ -122,7 +125,7 @@ class Shims(unittest.TestCase):
     def script(self, rel, *args, stdin=None):
         # -I: no PYTHONPATH, no cwd on sys.path — the shim must find the package on its own
         return subprocess.run([sys.executable, '-I', os.path.join(ROOT, rel), *args], input=stdin, capture_output=True,
-                              text=True, env=self.env, timeout=60, cwd=self.tmp)
+                              text=True, env=self.env, timeout=_fsutil.scaled(60), cwd=self.tmp)
 
     def test_hook_shim_runs_the_package_hook(self):
         r = self.script('hooks/nightlane.py', 'hook-prompt', stdin=json.dumps({'prompt': 'hello'}))
@@ -146,7 +149,7 @@ class Shims(unittest.TestCase):
         code = ('import sys; sys.path.insert(0, sys.argv[1]); import goalfile, nightlane_supervisor as s; '
                 'import nightlane.goalfile as g; print(goalfile is g, s.__name__)')
         r = subprocess.run([sys.executable, '-I', '-c', code, os.path.join(ROOT, 'hooks')], capture_output=True,
-                           text=True, env=self.env, timeout=60)
+                           text=True, env=self.env, timeout=_fsutil.scaled(60))
         self.assertEqual(r.stdout.split(), ['True', 'nightlane.supervisor'], r.stderr)
 
 

@@ -123,7 +123,7 @@ class Doctor(Base):
         os.symlink(self.exe, os.path.join(bindir, 'cmux'))
         env = dict(os.environ, CMUX_SURFACE_ID='S1', PATH=bindir + os.pathsep + os.environ.get('PATH', ''))
         r = subprocess.run([sys.executable, '-m', 'nightlane', 'doctor'], cwd=ROOT, env=env, capture_output=True,
-                           text=True, timeout=120)
+                           text=True, timeout=_fsutil.scaled(120))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('cmux is not answering (Connection refused)', r.stdout)
         self.assertIn('restart cmux, or use --backend headless', r.stdout)

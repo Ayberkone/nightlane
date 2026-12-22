@@ -1,6 +1,7 @@
 """Two Stop hooks at once (a real night 2 Dec 00:38): the cycle ends once and the lane state stays valid JSON."""
 import json, os, subprocess, sys, tempfile, threading, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 from _fsutil import _r, _rj, _w  # noqa: E402
 
 HOOK = os.environ.get('NIGHTLANE_HOOK_UNDER_TEST') or os.path.join(os.path.dirname(__file__), '..', 'nightlane', 'core.py')

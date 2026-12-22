@@ -4,6 +4,7 @@ Run in a subprocess with a temp state dir and a fake cmux whose `tree` lists the
 import json, os, stat, subprocess, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 from _fsutil import _w, _wj  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

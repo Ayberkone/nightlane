@@ -689,7 +689,9 @@ def unit_rows(r, w):
     return out
 
 
-def build(state_dir=None, since=12 * 3600, at=None):
+def build(state_dir=None, since=12 * 3600, at=None, lane=None):
+    """The report rows of the window's lanes. `lane` (report --lane) = only the lanes `pick` keeps: they alone are
+    built (lane_report audits git), on their cheap fields; their headings still tell apart every lane of the window."""
     d, at = state_dir or ap.STATE_DIR, at or time.time()
     out, shown = [], []
     for s, st, mtime in lane_files(d):
@@ -700,7 +702,12 @@ def build(state_dir=None, since=12 * 3600, at=None):
         if st.get('status') not in LIVE + HELD and at - recent > since:
             continue
         shown.append((s, st, mtime))
-    for s, st, mtime, previous in fold_runs(shown):
+    folded, titles = fold_runs(shown), None
+    if lane:  # report --lane: pick on the cheap fields, so the lanes it drops are never built
+        cheap = [(s, os.path.basename(str(st.get('goal') or '?')), st.get('branch')) for s, st, _, _ in folded]
+        titles = dict(zip((c[0] for c in cheap), tell_apart([(n, b, s) for s, n, b in cheap])))
+        folded = [f for f, c in zip(folded, cheap) if picked(lane, *c)]
+    for s, st, mtime, previous in folded:
         try:
             out.append(dict(lane_report(s, st, d), previous_runs=previous))
         except Exception:
@@ -709,7 +716,7 @@ def build(state_dir=None, since=12 * 3600, at=None):
              'running': 4, 'paused': 4, 'stopped': 5, 'ended': 5, 'parked': 5, 'landedopen': 6, 'landedgone': 6, 'done': 6}
     out.sort(key=lambda r: (order.get(r['verdict'], 5), r['goal_name']))
     for r, t in zip(out, tell_apart([(r['goal_name'], r.get('branch'), r['surface']) for r in out])):
-        r['title'] = t
+        r['title'] = titles.get(r['surface'], t) if titles else t
     return out
 
 
@@ -1006,10 +1013,14 @@ def pick(reports, lane):
     `nightlane/`); all when None."""
     if not lane:
         return reports
+    return [r for r in reports if picked(lane, r['surface'], r['goal_name'], r.get('branch'))]
+
+
+def picked(lane, surface, goal_name, branch):
+    """True when --lane `lane` names this lane: its surface, goal file name (with or without .md) or branch."""
     low = lane.lower()
-    return [r for r in reports if low in (str(r['surface']).lower(), r['goal_name'].lower(),
-                                          r['goal_name'].lower().rsplit('.md', 1)[0], str(r.get('branch') or '').lower(),
-                                          short_branch(r.get('branch')).lower() or None)]
+    return low in (str(surface).lower(), goal_name.lower(), goal_name.lower().rsplit('.md', 1)[0],
+                   str(branch or '').lower(), short_branch(branch).lower() or None)
 
 
 def render_pr_body(reports, at=None):

@@ -138,7 +138,7 @@ class NewcomerCli(unittest.TestCase):
                                                                'HERDR_SESSION', 'NIGHTLANE_LANE'}:
             env.pop(k, None)
         r = subprocess.run([sys.executable, '-m', 'nightlane', 'doctor', repo], capture_output=True, text=True,
-                           env=env, cwd=repo, timeout=120)
+                           env=env, cwd=repo, timeout=_fsutil.scaled(120))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn('✗ login      claude is installed but not logged in — run: claude', r.stdout)
         self.assertIn('no lanes yet', r.stdout)

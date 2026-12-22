@@ -10,6 +10,7 @@ as a `nightlane run` line. --allow-push is never inherited.
 Real supervisor.py and core.py in subprocesses, temp state, a fake cmux that records every call; no real tab."""
 import os, shlex, stat, subprocess, sys, tempfile, time, unittest, json, re
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 from _fsutil import _r, _rj, _w, _wj  # noqa: E402  (before nightlane: it clears NIGHTLANE_* and terminal vars)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from nightlane import core  # noqa: E402

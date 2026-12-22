@@ -182,6 +182,57 @@ class ReplyVerdictAfterTheAsk(Base):
                     self.assertIn(f'NOT safe: {WHY}', self.status())
 
 
+class PromptShownWithoutBackticks(Base):
+    """22 Dec 00:08: the manager tab showed the wake prompt with its inline code as plain text (no backticks), and
+    word-wrapped so "NOT safe" ended one line and "to /clear" began the next. `_own_asks()` kept the backticks, so no
+    ask matched, nothing cut the prompt off, and VERDICT_RE read the ask's own "Safe to /clear" as the manager's
+    verdict (`['Safe', 'Safe']`) while its reply was still running. Both clear paths wait for an idle tab, where the
+    reply's own verdict line comes last, but a reply that ends without one would be cleared."""
+    def plain(self, p):
+        return p.replace('`', '')
+
+    def layouts(self):
+        """Widths that wrap at least one verdict ask between "NOT safe" and "to /clear", plus the usual layouts."""
+        p = self.plain(self.wake_prompt())
+        cut = [(w, False) for w in range(40, 121)
+               if any(ln.rstrip().endswith('NOT safe') for ln in shown(p, w).splitlines())]
+        self.assertTrue(cut, 'no width wraps the ask between "NOT safe" and "to /clear"')
+        return list(LAYOUTS.values()) + cut[:4]
+
+    def test_the_plain_ask_alone_is_no_verdict(self):
+        for lang, p in self.prompts():
+            for w, hard in self.layouts():
+                with self.subTest(lang=lang, width=w, hard=hard):
+                    self.fake.screens['TA'] = tab_screen(self.plain(p), 'Reading the plan.', w, hard, before=EARLIER)
+                    self.assertEqual(supervisor.last_verdict(self.fake.screens['TA']), (None, None))
+                    self.assertFalse(supervisor.safe_to_clear('TA'))
+                    self.assertIn('no verdict line', self.status())
+
+    def test_the_plain_closing_lines_are_no_reply(self):
+        tail = supervisor.reply_tail(tab_screen(self.plain(self.wake_prompt()), 'Reading the plan.', 41))
+        self.assertNotIn('suggest', tail)
+        self.assertNotIn('/clear', tail)
+        self.assertIn('Reading the plan.', tail)
+
+    def test_the_reply_verdict_after_it_still_counts(self):
+        for lang, p in self.prompts():
+            for w, hard in self.layouts():
+                with self.subTest(lang=lang, width=w, hard=hard):
+                    done = 'Wrote the open items.\nSafe to /clear'
+                    self.fake.screens['TA'] = tab_screen(self.plain(p), done, w, hard)
+                    self.assertEqual(supervisor.last_verdict(self.fake.screens['TA']), ('Safe', None))
+                    self.fake.screens['TA'] = tab_screen(self.plain(p), f'Two lanes run.\nNOT safe to /clear — {WHY}',
+                                                         w, hard)
+                    self.assertEqual(supervisor.last_verdict(self.fake.screens['TA']), ('NOT safe', WHY))
+                    self.assertFalse(supervisor.safe_to_clear('TA'))
+
+    def test_a_wrapped_not_safe_in_the_reply_reads_not_safe(self):
+        """The reply's own verdict wrapped the same way ("NOT safe ⏎ to /clear") is NOT safe, never Safe."""
+        screen = mc.screen(f'Two lanes run, and one more line of reply text here.\nNOT safe\n  to /clear — {WHY}')
+        self.assertEqual(supervisor.last_verdict(screen)[0], 'NOT safe')
+        self.assertEqual(supervisor.verdicts('Safe to\n /clear, then NOT\nsafe to /clear'), ['Safe', 'NOT safe'])
+
+
 class BackstopAfterItsOwnPrompt(Base):
     """(c) the context prompt (`sup.ctx_prompt` + the ask; the first half itself says "end your reply with `Safe to
     /clear`") is on screen and the manager is still working: no "keeps its chat", no `said`, no /clear."""

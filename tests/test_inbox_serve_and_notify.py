@@ -143,7 +143,7 @@ class Inbox(State):
         self.assertEqual(info['pid'], pid)
         self.assertEqual(info['host'], '127.0.0.1')
         os.kill(pid, signal.SIGTERM)  # SIGINT may be ignored when the suite itself runs in the background
-        end = time.monotonic() + 30
+        end = time.monotonic() + _fsutil.scaled(30)
         while time.monotonic() < end and os.path.exists(ds.server_file()):
             time.sleep(0.1)
         self.assertFalse(os.path.exists(ds.server_file()))

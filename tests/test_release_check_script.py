@@ -7,6 +7,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402  (first: clean NIGHTLANE_* env, sandboxed HOME)
 import _release_check  # noqa: E402
 import shutil
@@ -21,7 +22,8 @@ SCRIPT = os.path.join(ROOT, 'scripts', 'release_check.sh')
 STEPS = ('version', 'help', 'demo', 'init-verify', 'doctor', 'dry-run')
 
 
-def run(*args, timeout=300):
+def run(*args, timeout=None):
+    timeout = _fsutil.scaled(300) if timeout is None else timeout
     env = dict(os.environ, TMPDIR=tempfile.gettempdir())
     return subprocess.run(['bash', SCRIPT, *args, '--python', sys.executable], cwd=ROOT, env=env,
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)

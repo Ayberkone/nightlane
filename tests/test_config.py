@@ -132,7 +132,7 @@ class Defaults(Env):
         env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
         code = 'from nightlane import core, statusline, supervisor; print(core.STATE_DIR); print(statusline.STATE_DIR)'
         out = subprocess.run([sys.executable, '-I', '-c', f'import sys; sys.path.insert(0, {ROOT!r}); {code}'],
-                             env=env, capture_output=True, text=True, timeout=60)
+                             env=env, capture_output=True, text=True, timeout=_fsutil.scaled(60))
         self.assertEqual(out.returncode, 0, out.stderr)
         want = config.state_dir()
         self.assertEqual(out.stdout.split(), [want, want])

@@ -45,6 +45,14 @@ TERMINAL_VARS = ('CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'CMUX_PANEL_ID', 'CMUX_
                  'TMUX', 'TMUX_PANE', 'HERDR_ENV', 'HERDR_PANE_ID', 'HERDR_SOCKET', 'HERDR_SOCKET_PATH')
 for _k in TERMINAL_VARS:
     _os.environ.pop(_k, None)
+# ... and the real cmux app is never called: it is the owner's terminal, one app shared by every tab, so a test cannot
+# get a private one (tmux and herdr tests start their own servers). A cmux tab sets CMUX_BUNDLED_CLI_PATH and puts the
+# app's CLI on PATH; 22 Dec, run from such a tab, three test modules made 511 calls to the real app (`tree --all
+# --json`, `read-screen --surface MGR`) and under load those ran into the 60 s per-test limit. The suite sees the
+# environment a headless run has: no CMUX_BUNDLED_CLI_PATH, and first on PATH a `cmux` that answers "not available"
+# (NO_CMUX_DIR, made with the sandbox below). A test that needs a cmux puts its own fake first on PATH or sets
+# CMUX_BUNDLED_CLI_PATH, as before.
+_os.environ.pop('CMUX_BUNDLED_CLI_PATH', None)
 # W143 starts every lane tab with prompt suggestions off; the recorded launch env must not depend on the tab the
 # suite runs in (3 Dec: two test_recover_records_launch tests failed only inside a lane tab).
 _os.environ.pop('CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION', None)
@@ -74,6 +82,12 @@ _os.environ['NIGHTLANE_SELFCHECK_PROJECTS'] = _os.path.join(SANDBOX, 'claude-pro
 # suite-speed U7: full Verify-all runs take a machine-wide test slot; the suite's own (fake) runs use a folder of
 # their own, so a test never waits behind, or holds up, a real suite on the machine.
 _os.environ['NIGHTLANE_SUITE_SLOTS_DIR'] = _os.path.join(SANDBOX, 'slots')
+NO_CMUX_DIR = _os.path.join(SANDBOX, 'no-cmux')
+_os.makedirs(NO_CMUX_DIR)
+with open(_os.path.join(NO_CMUX_DIR, 'cmux'), 'w') as _f:
+    _f.write('#!/bin/sh\necho "cmux is not available in nightlane\'s tests" >&2\nexit 1\n')
+_os.chmod(_os.path.join(NO_CMUX_DIR, 'cmux'), 0o755)
+_os.environ['PATH'] = NO_CMUX_DIR + _os.pathsep + _os.environ.get('PATH', '')
 SANDBOX_VARS = ('NIGHTLANE_STATE_DIR', 'NIGHTLANE_DASHBOARD_DIR', 'NIGHTLANE_CONFIG', 'NIGHTLANE_SELFCHECK_FILE',
                 'NIGHTLANE_SELFCHECK_PROJECTS', 'NIGHTLANE_SUITE_SLOTS_DIR')
 # W46: a test lane's state may name a cmux surface; the suite runs inside a real cmux tab, so posting would reach
@@ -105,9 +119,14 @@ _os.environ['NIGHTLANE_PLAN_AGENT'] = 'off'
 # The supervisor's load watch reads a fixed load, not the machine's: a busy machine (lanes beside the suite) must
 # not add a load notice to a test that counts notices.
 _os.environ['NIGHTLANE_SUP_LOAD'] = '0'
+# 22 Dec: every supervisor tick sweeps the real process table for what ended lanes left running and ends it. A test
+# tick must neither read nor signal a real process: the sweep is off for the run; tests/test_lane_leftovers.py turns
+# it on with a fake process table and fake kills.
+_os.environ['NIGHTLANE_TEST_NO_LEFTOVER_SWEEP'] = '1'
 SUITE_VARS = SANDBOX_VARS + ('NIGHTLANE_NOTIFY_CMUX', 'NIGHTLANE_BASELINE', 'NIGHTLANE_LANE_REVIEW', 'NIGHTLANE_DASH_TABS',
                              'NIGHTLANE_SUP_NO_DAEMON', 'NIGHTLANE_CMUX_HOME', 'NIGHTLANE_PLAN_AGENT',
-                             'NIGHTLANE_INBOX_SERVER', 'NIGHTLANE_NO_CAFFEINATE', 'NIGHTLANE_SUP_LOAD')
+                             'NIGHTLANE_INBOX_SERVER', 'NIGHTLANE_NO_CAFFEINATE', 'NIGHTLANE_SUP_LOAD',
+                             'NIGHTLANE_TEST_NO_LEFTOVER_SWEEP')
 
 
 # --- v3 U40: suite speed guard -------------------------------------------------------------------------------
@@ -115,6 +134,9 @@ SUITE_VARS = SANDBOX_VARS + ('NIGHTLANE_NOTIFY_CMUX', 'NIGHTLANE_BASELINE', 'NIG
 # real-clock wait (the 45-minute limit fallback that hid as "machine load" for a week, U39) can't pass silently.
 # While a test runs past the limit, faulthandler dumps every thread's stack to stderr once, to show where it waits.
 # Installed on import; every suite run imports this module (test_suite_speed_guard does, among ~25 others).
+# suite-limit-follows-load: the limit is the base × the load the test ran under (the higher 1-min load at its start
+# and end, over the cores; at least 1, at most LOAD_CAP), so a busy machine (load 70 on 14 cores, 21 Dec) does not
+# fail a slow-but-honest test, while a wait of many minutes still fails. The stack dump stays on the base limit.
 import faulthandler
 import os
 import sys
@@ -129,11 +151,41 @@ def time_limit():
         return 60.0
 
 
+LOAD_CAP = 8  # 60 s becomes at most 8 min
+_clock = time.monotonic
+
+
+def load_now():
+    """The machine's 1-min load average, or None. Never NIGHTLANE_SUP_LOAD: the suite pins that to 0."""
+    try:
+        return os.getloadavg()[0]
+    except (OSError, AttributeError):
+        return None
+
+
+def cpu_cores():
+    return os.cpu_count() or 1
+
+
+def load_factor(*loads):
+    """The highest readable load over the cores, at least 1, at most LOAD_CAP."""
+    seen = [x for x in loads if x is not None]
+    if not seen:
+        return 1.0
+    return min(float(LOAD_CAP), max(1.0, max(seen) / max(1, cpu_cores())))
+
+
+def scaled(seconds):
+    """`seconds` × the load factor now: for a real subprocess or thread wait that a busy machine slows down."""
+    return seconds * load_factor(load_now())
+
+
 def _guarded_run(self, result=None):
     limit = time_limit()
     if limit <= 0 or result is None:
         return _ORIG_RUN(self, result)
-    t0 = time.monotonic()
+    load0 = load_now()
+    t0 = _clock()
     armed = False
     try:
         faulthandler.dump_traceback_later(limit, exit=False, file=sys.__stderr__)
@@ -145,10 +197,14 @@ def _guarded_run(self, result=None):
     finally:
         if armed:
             faulthandler.cancel_dump_traceback_later()
-        took = time.monotonic() - t0
-        if took > limit:
-            msg = (f'{self.id()} took {took:.1f}s, over the {limit:g}s test time limit: a real-clock wait? '
-                   f'Inject the clock, or set NIGHTLANE_TEST_TIME_LIMIT=0 on a slow machine.')
+        took = _clock() - t0
+        load1 = load_now()
+        factor = load_factor(load0, load1)
+        if took > limit * factor:
+            seen = [x for x in (load0, load1) if x is not None]
+            at = f' at load {round(max(seen), 1):g} on {cpu_cores()} cores' if seen else ' (load unreadable)'
+            msg = (f'{self.id()} took {took:.1f}s, over the {limit:g}s test time limit ×{round(factor, 1):g}{at}: '
+                   f'a real-clock wait? Inject the clock, or set NIGHTLANE_TEST_TIME_LIMIT=0 on a slow machine.')
             result.addFailure(self, (AssertionError, AssertionError(msg), None))
 
 

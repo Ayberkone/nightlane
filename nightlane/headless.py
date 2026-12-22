@@ -698,6 +698,11 @@ class Runner:
                 if not why.startswith(core.NO_SUMMARY):  # a spend cap means no extra summary run
                     self.summarize(self.load())
                 return 0
+            if st.get('move_back'):  # the supervisor moves this lane back into a tab: leave at the cycle boundary
+                st['move_back_ready'] = int(time.time())
+                core.save(st, self.s)  # still running: the tab takes the lane over, nothing reads it as finished
+                self.say(f"moving back into a tab before cycle {st['cycle']} — the runner leaves, the tab goes on")
+                return 0
             self.say(f"cycle {st['cycle']}/{st['max_cycles']} — {os.path.basename(st['goal'])}")
             kind, res = self.cycle(st)
             st = self.load()
@@ -961,11 +966,15 @@ def start(a, out=None):
               'start_next': core.progress_next(progress)}
         st['window'] = int((deadline - core.now()).total_seconds())  # a revive past the deadline gets this span again
         core.record_branch(st)
+        carried = core.carry_lane_start(st, core.lane_for_goal(goal))  # before save(): the newest is the earlier run
         from nightlane import baseline  # only a new lane; a continued one keeps the baseline it has
         base_line = baseline.begin(st, s, core.STATE_DIR, no_flag=getattr(a, 'no_baseline', False))
         msg = f"lane {s} until {st['deadline'][11:16]}, ≤{a.max_cycles} cycles"
         core.event('start', st, s, f"{os.path.basename(goal)} headless until {st['deadline'][11:16]} "
                                    f"repo={repo or '-'} sha={(st['start_sha'] or '-')[:12]}")
+        if carried:
+            core.log(f'the lane started at {carried[:12]} in an earlier run on this branch: its commits since are its '
+                     f'own', s)
     for k in ('model', 'permission_mode', 'agent_cmd', 'agent', 'allow_push', 'pr', 'fallback_agent', 'fallback_agent_cmd',
               'fallback_model'):
         v = getattr(a, k, None)

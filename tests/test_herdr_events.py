@@ -323,7 +323,7 @@ class RealHerdrEvents(unittest.TestCase):
             cls.env.pop(k, None)
         assert not cls.sock.startswith(os.path.expanduser('~'))
         link = subprocess.run([HERDR, 'plugin', 'link', PLUGIN], env=cls.env, capture_output=True, text=True,
-                              timeout=30)
+                              timeout=_fsutil.scaled(30))
         cls.proc = subprocess.Popen([HERDR, 'server'], env=cls.env, cwd=cls.tmp, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
         for _ in range(100):

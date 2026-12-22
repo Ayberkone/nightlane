@@ -4,6 +4,7 @@ setuptools warns that `license = { file = ... }` and the `License ::` classifier
 deprecated (removal deadline 2027-02-18); the fix is `license = "MIT"` +
 `license-files`, which needs setuptools>=77.
 """
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import os
 import re

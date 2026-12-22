@@ -9,12 +9,13 @@ Per live lane (running / stalled / paused, deadline not passed, in a terminal ta
     gone   → open a new lane tab (the backend's configured layout) running that line, move the lane's files to the
              new tab id, then the same wait + resume
     None   → cannot tell what runs there: left alone
-The registered manager tab: shell → `claude --resume <manager_session>` (else `--continue`). One line per tab.
+Every registered manager tab (each project's): shell → `claude --resume <its session>` (else `--continue`). One
+line per tab.
 `--chats` (by hand only): the owner's other shell tabs with a cmux resume binding — listed, asked once (y/N),
 then each gets its own recorded resume command.
 
 SAFETY (section P): the relaunch line is the only thing ever typed into a shell, and only into a tab nightlane
-opened (a lane's own tab or the registered manager). Never a fresh session in place of a recorded one.
+opened (a lane's own tab or a registered manager). Never a fresh session in place of a recorded one.
 `--dry-run` prints the plan and types nothing.
 """
 import datetime as dt
@@ -59,9 +60,10 @@ def live_lanes(at=None):
     return out
 
 
-def relaunch_line(st):
+def relaunch_line(st, fresh=False):
     """→ (shell line, resumed) — `resumed` False when no session id was recorded and `--continue` stands in.
-    None when the lane's agent is not claude (no known resume form)."""
+    None when the lane's agent is not claude (no known resume form). `fresh`: a new session (no --resume/--continue),
+    for a lane coming back from headless, whose session was one `claude -p` cycle's."""
     launch = st.get('launch') if isinstance(st.get('launch'), dict) else {}
     if (launch.get('agent') or 'claude') != 'claude':
         return None, False
@@ -72,8 +74,8 @@ def relaunch_line(st):
     if env.get('VIRTUAL_ENV'):  # the same as worktree.dep_export: the venv first on PATH
         v = env['VIRTUAL_ENV']
         words += [f"PATH={shlex.quote(os.path.join(v, 'bin'))}:\"$PATH\"", f'VIRTUAL_ENV={shlex.quote(v)}']
-    sid = st.get('agent_session')
-    agent = ['claude'] + (['--resume', sid] if sid else ['--continue'])
+    sid = None if fresh else st.get('agent_session')
+    agent = ['claude'] + ([] if fresh else ['--resume', sid] if sid else ['--continue'])
     if mode:
         agent += ['--permission-mode', mode]
     parts = ([f'cd {shlex.quote(cwd)}'] if cwd else []) + ([f"export {' '.join(words)}"] if words else [])
@@ -81,9 +83,24 @@ def relaunch_line(st):
     return ' && '.join(parts), bool(sid)
 
 
-def manager_line(q):
-    sid = q.get('manager_session')
-    return ('claude --resume ' + shlex.quote(sid)) if sid else 'claude --continue', bool(sid)
+def manager_line(q, tab=None):
+    """→ (shell line, resumed) for manager tab `tab` (default: the older single registration's): its own session
+    (`managers[repo]['session']`, else the top-level `manager_session` when it is the `manager_surface` tab).
+    With more than one manager the line first goes to the manager's repo (its session lives there)."""
+    q = q or {}
+    tab = tab or q.get('manager_surface')
+    repo, m = sup.manager_of_tab(q, tab)
+    sid = (m or {}).get('session') or (q.get('manager_session') if tab == q.get('manager_surface') else None)
+    line = ('claude --resume ' + shlex.quote(sid)) if sid else 'claude --continue'
+    if repo and len(sup.manager_tabs(q)) > 1:
+        line = f'cd {shlex.quote(repo)} && {line}'
+    return line, bool(sid)
+
+
+def manager_name(q, tab):
+    """`manager` (one manager), else `manager (<project>)`."""
+    repo, _ = sup.manager_of_tab(q, tab)
+    return f'manager ({os.path.basename(repo)})' if repo and len(sup.manager_tabs(q)) > 1 else 'manager'
 
 
 def state_of(b, tab):
@@ -111,17 +128,18 @@ def plan(at=None):
             step['action'] = 'unknown'
         steps.append(step)
     q = sup.jload(sup.QUEUE, {}) or {}
-    mgr = q.get('manager_surface')
-    if mgr and mgr not in {s['tab'] for s in steps}:
+    for mgr in sup.manager_tabs(q):  # every project's manager tab, each with its own session
+        if mgr in {s['tab'] for s in steps}:
+            continue
         b = sup.bk(mgr)
         state = state_of(b, mgr)
-        step = {'tab': mgr, 'name': 'manager', 'kind': 'manager', 'state': state, 'b': b, 'action': 'none'}
+        step = {'tab': mgr, 'name': manager_name(q, mgr), 'kind': 'manager', 'state': state, 'b': b, 'action': 'none'}
         if state == 'shell':
-            line, resumed = manager_line(q)
+            line, resumed = manager_line(q, mgr)
             step.update(action='relaunch', line=line, resumed=resumed)
         elif state == 'gone':
             step['action'] = 'gone'
-            step['line'], step['resumed'] = manager_line(q)
+            step['line'], step['resumed'] = manager_line(q, mgr)
         elif state is None:
             step['action'] = 'unknown'
         steps.append(step)
@@ -166,6 +184,12 @@ def resume_lane(tab, crash_at=None):
     return (r.stdout or r.stderr or '').strip()
 
 
+def _of(step):
+    """' (<project>)' after "manager" in a line, when there is more than one manager (manager_name)."""
+    n = step['name']
+    return n[len('manager'):] if n.startswith('manager (') else ''
+
+
 def describe(step):
     """The dry-run line for a step."""
     n, a = step['name'], step['action']
@@ -176,7 +200,7 @@ def describe(step):
     if a == 'unsupported':
         return t('recover.unsupported', name=n, agent=(step['st'].get('launch') or {}).get('agent'))
     if a == 'gone' and step['kind'] == 'manager':
-        return t('recover.manager_gone', line=step['line'])
+        return t('recover.manager_gone', line=step['line'], of=_of(step))
     key = 'recover.would_open' if a == 'open' else 'recover.would_type'
     return t(key, name=n, line=step['line']) + ('' if step['resumed'] else ' ' + t('recover.no_session'))
 
@@ -206,7 +230,7 @@ def run_step(step, wait=WAIT_PROMPT, clock=time.time, sleep=time.sleep, resume=r
             ap.log(f'RECOVER: only a shell was left — typed: {step["line"]}', tab)
     if step['kind'] == 'manager':
         step['ok'] = True
-        return t('recover.manager_back') + cont
+        return t('recover.manager_back', of=_of(step)) + cont
     ws = step['st'].get('workspace')
     if not wait_prompt(b, tab, ws, wait=wait, clock=clock, sleep=sleep):
         return t('recover.no_prompt', name=n, s=wait) + cont
@@ -219,16 +243,20 @@ def run_step(step, wait=WAIT_PROMPT, clock=time.time, sleep=time.sleep, resume=r
 
 
 def app_pid(run=subprocess.run):
-    """Pid of the running cmux app (`…/cmux.app/Contents/MacOS/cmux`), or None. Read-only `ps`."""
+    """Pid of the running cmux app (`…/cmux.app/Contents/MacOS/cmux`), or None. Read-only `ps`. The app launchd
+    started (parent pid 1) wins over any other process running the same binary: 21 Dec, the app ran as pid 60909 since
+    14 Dec, yet short-lived processes of that binary with lower pids (3646, 23011) were read as the app, so the
+    supervisor logged "the cmux app restarted" 97 times and ran `nightlane recover` after each."""
     try:
-        r = run(['ps', '-axo', 'pid=,comm='], capture_output=True, text=True, timeout=10)
+        r = run(['ps', '-axo', 'pid=,ppid=,comm='], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return None
+    hits = []
     for row in (getattr(r, 'stdout', '') or '').splitlines():
-        pid, _, comm = row.strip().partition(' ')
-        if pid.isdigit() and comm.strip().endswith('.app/Contents/MacOS/cmux'):
-            return int(pid)
-    return None
+        parts = row.strip().split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[2].strip().endswith('.app/Contents/MacOS/cmux'):
+            hits.append((parts[1] != '1', int(parts[0])))
+    return min(hits)[1] if hits else None
 
 
 def boot_time(run=subprocess.run, proc='/proc/stat'):
@@ -329,10 +357,9 @@ def resume_command(b, tab):
 
 
 def nightlane_tabs():
-    """Every tab nightlane owns: each lane's tab (any status) and the registered manager."""
+    """Every tab nightlane owns: each lane's tab (any status) and every registered manager."""
     tabs = {s for s, _ in sup.lanes()}
-    mgr = (sup.jload(sup.QUEUE, {}) or {}).get('manager_surface')
-    return tabs | ({mgr} if mgr else set())
+    return tabs | set(sup.manager_tabs(sup.jload(sup.QUEUE, {}) or {}))
 
 
 def chats(b, surfaces=None):

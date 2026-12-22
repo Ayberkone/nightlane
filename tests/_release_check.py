@@ -11,6 +11,8 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+import _fsutil  # tests/ is on sys.path in every module that imports this one
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SCRIPT = os.path.join(ROOT, 'scripts', 'release_check.sh')
@@ -35,8 +37,10 @@ def _run(readme_text, timeout):
                               timeout=timeout)
 
 
-def quick_runs(readmes, timeout=300):
-    """readmes: README texts (None = the repo's real README.md) → {text: CompletedProcess}, missing ones in parallel."""
+def quick_runs(readmes, timeout=None):
+    """readmes: README texts (None = the repo's real README.md) → {text: CompletedProcess}, missing ones in parallel.
+    The default wait is 300 s × the machine's load factor (_fsutil.scaled)."""
+    timeout = _fsutil.scaled(300) if timeout is None else timeout
     with _lock:
         todo = [r for r in dict.fromkeys(readmes) if r not in _cache]
         if todo:
@@ -46,5 +50,5 @@ def quick_runs(readmes, timeout=300):
         return {r: _cache[r] for r in readmes}
 
 
-def quick_run(readme=None, timeout=300):
+def quick_run(readme=None, timeout=None):
     return quick_runs([readme], timeout)[readme]

@@ -206,14 +206,14 @@ class ActionShape(Repo):
                    AP_GOAL='docs/GOAL.md', AP_REPO='', AP_RUN_VERIFY='false', AP_FAIL_ON_CLAIMED='true',
                    AP_TIMEOUT='300')
         r = subprocess.run(['bash', '-e', '-c', run], cwd=self.repo, env=env, capture_output=True, text=True,
-                           timeout=60)
+                           timeout=_fsutil.scaled(60))
         self.assertNotIn('decoy', r.stdout + r.stderr)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         o = parse_outputs(read(os.path.join(runner, 'out')))
         self.assertEqual((o['verified'], o['claimed']), ('1', '1'))
         env['AP_FAIL_ON_CLAIMED'] = 'false'
         r = subprocess.run(['bash', '-e', '-c', run], cwd=self.repo, env=env, capture_output=True, text=True,
-                           timeout=60)
+                           timeout=_fsutil.scaled(60))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 

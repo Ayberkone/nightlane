@@ -225,7 +225,7 @@ class Watchdog(WatchdogBase):
         def reap():
             for p in procs:
                 try:
-                    p.wait(timeout=30)
+                    p.wait(timeout=_fsutil.scaled(30))
                 except subprocess.TimeoutExpired:
                     p.kill(); p.wait()
         self.addCleanup(reap)
@@ -233,7 +233,7 @@ class Watchdog(WatchdogBase):
             os.environ.pop('NIGHTLANE_DRY_SPAWN', None)
             self.assertEqual(supervisor.watchdog(self.s, core.load(self.s), {}, self.at), 'restart')
         self.assertEqual(len(procs), 1)
-        deadline = time.time() + 60
+        deadline = time.time() + _fsutil.scaled(60)
         while time.time() < deadline and (core.load(self.s) or {}).get('status') != 'finished':
             time.sleep(0.2)
         st = core.load(self.s)

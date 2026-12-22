@@ -15,6 +15,7 @@ In-process supervisor ticks on a fake clock (wall `at` + a fake monotonic), a fa
 sleep."""
 import os as _os, sys as _sys; _sys.path[:0] = [_os.path.dirname(_os.path.abspath(__file__)),  # tests/, repo
                                                _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))]
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  the sandbox first: a test run on its own never touches the real ~/.nightlane
 import contextlib, datetime as dt, io, json, os, shutil, tempfile, unittest  # noqa: E401
 from unittest import mock
@@ -68,7 +69,7 @@ class AsleepResume(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.mono = 500_000.0
-        p = mock.patch.object(sup.time, 'monotonic', side_effect=lambda: self.mono)
+        p = mock.patch.object(core, 'mono_now', side_effect=lambda: self.mono)  # the clock every stamp reads
         p.start()
         self.addCleanup(p.stop)
         self.goal = os.path.join(self.tmp, 'NIGHTLANE-a.md')

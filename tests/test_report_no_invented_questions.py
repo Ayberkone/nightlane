@@ -109,7 +109,7 @@ class ReportSurfaces(unittest.TestCase):
         env = dict(os.environ, HOME=self.tmp, NIGHTLANE_STATE_DIR=self.state,
                    NIGHTLANE_DASHBOARD_DIR=os.path.join(self.tmp, 'dash'))
         out = subprocess.run([sys.executable, '-m', 'nightlane', 'report', '--json'], cwd=ROOT, env=env,
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, text=True, timeout=_fsutil.scaled(60))
         self.assertEqual(out.returncode, 0, out.stderr)
         rows = json.loads(out.stdout)
         rows = rows['lanes'] if isinstance(rows, dict) else rows

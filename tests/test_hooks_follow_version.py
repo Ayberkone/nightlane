@@ -75,6 +75,8 @@ class TopUpBase(h1.Base):
         self.repo = os.path.join(self.tmp, 'repo')
         os.makedirs(os.path.join(self.repo, '.claude', 'plans'))
         h1.git(self.repo, 'init', '-q', '-b', 'main')
+        # HOME is temp, so no global identity: a runner whose hostname has no domain refuses the commit
+        h1.git(self.repo, 'config', 'user.name', 't'); h1.git(self.repo, 'config', 'user.email', 't@example.com')
         self.local = os.path.join(self.repo, init.LOCAL)
         self.shared = os.path.join(self.repo, init.SHARED)
         self.user = os.path.join(self.tmp, '.claude', 'settings.json')  # HOME is self.tmp

@@ -352,7 +352,9 @@ class AdoptFromATab(Base):
         # and left manager_surface on TB, so status/doctor warned "no manager tab" while A's lanes report to TA
         self.b_registered_last()
         self.live_lane_of_a()
-        self.assertTrue(supervisor.manager_missing())
+        # 21 Dec (managers everywhere): manager_missing is per repo now, so TB being gone no longer warns while
+        # A's lane reports to TA, alive. This line pinned that false warning (assertTrue) before.
+        self.assertFalse(supervisor.manager_missing())
         self.assertIsNone(self.adopt('TA', 'a'))  # nothing printed
         q = self.queue()
         self.assertEqual(q['manager_surface'], 'TA')

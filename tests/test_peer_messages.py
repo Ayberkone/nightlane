@@ -59,13 +59,50 @@ class Send(Base):
         self.lane()
         self.assertTrue(self.denied(self.send()))
 
-    def test_the_manager_may_not_message(self):
-        os.makedirs(os.path.join(self.tmp, 'supervisor'))
+    def manager(self):
+        os.makedirs(os.path.join(self.tmp, 'supervisor'), exist_ok=True)
         with open(os.path.join(self.tmp, 'supervisor', 'queue.json'), 'w') as f:
             json.dump({'manager_surface': 'SURF-P'}, f)
-        out = self.send()
-        self.assertTrue(self.denied(out))
-        self.assertIn('goal file', out['hookSpecificOutput']['permissionDecisionReason'])
+        self.wt = os.path.join(self.tmp, 'worktrees', 'nightlane-move-one-agent')
+        os.makedirs(self.wt)
+
+    def send_to(self, to):
+        return self.hook('hook-message', {'tool_name': 'SendMessage', 'tool_input': {'to': to, 'message': 'x'}})
+
+    def test_the_manager_may_not_message_a_lane_session(self):
+        self.manager()
+        for to in ('nightlane-move-one-agent-35', 'nightlane-move-one-agent-35 [477e5c]'):
+            out = self.send_to(to)
+            self.assertTrue(self.denied(out), to)
+            self.assertIn('goal file', out['hookSpecificOutput']['permissionDecisionReason'])
+
+    def test_the_manager_may_not_message_a_lane_run_in_a_checkout(self):
+        self.manager()
+        repo = os.path.join(self.tmp, 'Carpistir')
+        os.makedirs(repo)
+        with open(os.path.join(self.tmp, 'LANE2.json'), 'w') as f:
+            json.dump({'status': 'running', 'goal': os.path.join(repo, 'G.md'), 'repo': repo}, f)
+        self.assertTrue(self.denied(self.send_to('carpistir-1c')))
+
+    def test_the_manager_may_answer_a_session_that_is_no_lane(self):
+        # 21 Dec: the owner's home session asked what nightlane runs; every reply was denied
+        self.manager()
+        for to in ('home-2b', 'client-21 [de2fb7]', 'main', 'researcher'):
+            self.assertIsNone(self.send_to(to), to)
+
+    def test_a_socket_address_is_judged_by_its_process_folder(self):
+        self.manager()
+        home = os.path.join(self.tmp, 'home')
+        os.makedirs(home)
+        for cwd, lane in ((self.wt, True), (home, False)):
+            p = subprocess.Popen(['sleep', '30'], cwd=cwd)
+            self.addCleanup(p.wait)
+            self.addCleanup(p.kill)
+            self.assertEqual(self.denied(self.send_to(f'uds:/tmp/cc-socks/{p.pid}.sock')), lane, cwd)
+
+    def test_an_unreadable_socket_process_counts_as_a_lane(self):
+        self.manager()
+        self.assertTrue(self.denied(self.send_to('uds:/tmp/cc-socks/999999999.sock')))
 
     def test_any_other_tab_may(self):
         self.assertIsNone(self.send())
@@ -93,6 +130,53 @@ class FinishedLaneGetsAPeerMessage(Base):
         self.lane()
         self.hook('hook-prompt', {'prompt': 'what about U3?'})
         self.assertIn('human_at', self.state())
+
+
+class ManagerInAFinishedLanesTab(Base):
+    """22 Dec: another project's manager tab had hosted a lane that finished. nightlane's manager asked it a question;
+    the prompt hook told it "do nothing, no reply to the sender", and its own SendMessage was denied as a lane's.
+    A registered manager tab whose lane record is finished is the manager's: both guards stay out of it."""
+
+    def register(self, per_repo=False):
+        os.makedirs(os.path.join(self.tmp, 'supervisor'), exist_ok=True)
+        q = ({'managers': {os.path.join(self.tmp, 'repo'): {'surface': 'SURF-P', 'session': 'S1'}}} if per_repo
+             else {'manager_surface': 'SURF-P'})
+        with open(os.path.join(self.tmp, 'supervisor', 'queue.json'), 'w') as f:
+            json.dump(q, f)
+
+    def test_a_peer_question_reaches_the_manager(self):
+        for per_repo in (False, True):
+            self.lane()
+            self.register(per_repo)
+            out = self.hook('hook-prompt', {'prompt': PEER})
+            ctx = (out or {}).get('hookSpecificOutput', {}).get('additionalContext', '')
+            self.assertNotIn('Do nothing', ctx, per_repo)
+
+    def test_the_manager_may_answer_a_session_that_is_no_lane(self):
+        self.lane()
+        self.register(per_repo=True)
+        self.assertIsNone(self.hook('hook-message', {'tool_name': 'SendMessage',
+                                                     'tool_input': {'to': 'nightlane-51', 'message': 'safe'}}))
+
+    def test_the_manager_still_may_not_message_a_lane(self):
+        self.lane()
+        self.register()
+        os.makedirs(os.path.join(self.tmp, 'worktrees', 'nightlane-move-one-agent'))
+        out = self.hook('hook-message', {'tool_name': 'SendMessage',
+                                         'tool_input': {'to': 'nightlane-move-one-agent-35', 'message': 'x'}})
+        self.assertTrue(self.denied(out))
+        self.assertIn('goal file', out['hookSpecificOutput']['permissionDecisionReason'])
+
+    def test_a_lane_still_running_in_a_manager_tab_keeps_the_guards(self):
+        self.lane(status='running')
+        self.register()
+        self.assertTrue(self.denied(self.send()))
+
+    def test_an_unregistered_finished_tab_keeps_the_guards(self):
+        self.lane()
+        out = self.hook('hook-prompt', {'prompt': PEER})
+        self.assertIn('Do nothing', out['hookSpecificOutput']['additionalContext'])
+        self.assertTrue(self.denied(self.send()))
 
 
 if __name__ == '__main__':

@@ -205,10 +205,11 @@ class RealGemini(unittest.TestCase):
         g = agents.get('gemini')
         argv = g.argv({'agent_cmd': shutil.which('gemini')}, 'say hi', 'rules')
         env = {'PATH': os.environ.get('PATH', ''), 'HOME': home}
+        wait = _fsutil.scaled(90)
         try:
-            p = subprocess.run(argv, cwd=home, env=env, capture_output=True, text=True, timeout=90)
+            p = subprocess.run(argv, cwd=home, env=env, capture_output=True, text=True, timeout=wait)
         except subprocess.TimeoutExpired:
-            self.skipTest('gemini did not exit within 90 s')
+            self.skipTest(f'gemini did not exit within {wait:g} s')
         finally:
             shutil.rmtree(home, ignore_errors=True)
         res = g.parse(p.stdout, p.stderr)
@@ -216,6 +217,19 @@ class RealGemini(unittest.TestCase):
         self.assertTrue(res['is_error'])
         self.assertTrue(res['session_id'])
         self.assertEqual(headless.classify(res, p.returncode, g), 'blocked', res)
+
+
+class RealGeminiSkipMessage(unittest.TestCase):
+    def test_the_skip_names_the_scaled_wait_it_used(self):
+        # load 70 on 14 cores: the 90 s wait becomes 450 s, and the skip says so (it said 90 s whatever the load)
+        t = RealGemini('test_real_gemini_without_credentials_is_parsed_as_blocked')
+        def slow(*a, **kw):
+            raise subprocess.TimeoutExpired(a[0], kw['timeout'])
+        with mock.patch.object(_fsutil, 'load_now', lambda: 70.0), mock.patch.object(_fsutil, 'cpu_cores', lambda: 14), \
+                mock.patch.object(shutil, 'which', lambda n: f'/bin/{n}'), mock.patch.object(subprocess, 'run', slow):
+            with self.assertRaises(unittest.SkipTest) as cm:
+                t.test_real_gemini_without_credentials_is_parsed_as_blocked()
+        self.assertEqual(str(cm.exception), 'gemini did not exit within 450 s')
 
 
 if __name__ == '__main__':

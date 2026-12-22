@@ -5,6 +5,7 @@ tick adds nothing; a lane stopped by command writes nothing; the summary prompt 
 import json, os, subprocess, sys, tempfile, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 from _fsutil import _r, _w, _wj  # noqa: E402
 import test_nightlane_supervisor as base  # noqa: E402
 

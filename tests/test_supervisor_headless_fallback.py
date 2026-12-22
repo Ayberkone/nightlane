@@ -74,6 +74,9 @@ class Base(unittest.TestCase):
         # the moved lane's runner is a mock that never beats: keep the dead-runner watchdog out of these tests
         p = mock.patch.object(supervisor, 'watchdog', return_value=None)
         p.start(); self.addCleanup(p.stop)
+        # no process carries a tab id: the move never reads (or signals) the real process table here
+        p = mock.patch.object(core, 'proc_table', return_value=[])
+        p.start(); self.addCleanup(p.stop)
         self.repo = os.path.join(self.tmp, 'repo'); os.makedirs(self.repo)
         self.goal = os.path.join(self.repo, 'GOAL.md')
         with open(self.goal, 'w') as f:

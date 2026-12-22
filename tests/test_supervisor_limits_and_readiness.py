@@ -5,6 +5,7 @@ import datetime as dt, json, os, stat, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_nightlane_supervisor as base  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 from _fsutil import _rj, _w, _wj  # noqa: E402
 
 FAKE_U6 = '''#!/bin/sh

@@ -59,7 +59,7 @@ class Cli(unittest.TestCase):
 
     def init(self, *args):
         return subprocess.run([sys.executable, '-m', 'nightlane', 'init', '--command', 'nightlane', *args],
-                              capture_output=True, text=True, env=self.env, cwd=self.proj, timeout=60)
+                              capture_output=True, text=True, env=self.env, cwd=self.proj, timeout=_fsutil.scaled(60))
 
     def test_project_init_writes_the_allow_list_and_recommends_auto(self):
         r = self.init()

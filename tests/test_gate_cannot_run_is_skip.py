@@ -15,6 +15,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
 sys.path.insert(0, HERE)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  (clean NIGHTLANE_* env)
 from nightlane import rules  # noqa: E402
 from test_gate_tick_check import Base, CLEAN, VERIFY_ALL, goal_text, write  # noqa: E402
@@ -161,7 +162,7 @@ class Verify(Base):
 class VerifyAll(Base):
     def run_all(self, base):
         sha = self.commit({'a.txt': 'good\n'})
-        return rules.check_verify_all(self.repo, MISSING + ' run', sha, base, timeout=60)
+        return rules.check_verify_all(self.repo, MISSING + ' run', sha, base, timeout=_fsutil.scaled(60))
 
     def test_cannot_run_here_and_on_the_base_is_skipped(self):
         # the base run's own words, from this machine's /bin/sh (dash: `/bin/sh: 1: x: not found`; bash and zsh:
@@ -182,7 +183,7 @@ class VerifyAll(Base):
         write(os.path.join(self.repo, 't', 'test_b.py'), 'import unittest\n\nclass B(unittest.TestCase):\n'
               '    def test_b(self):\n        self.assertEqual(1, 2)\n')
         sha = self.commit({'a.txt': 'good\n'})
-        ok, rule, detail = rules.check_verify_all(self.repo, VERIFY_ALL, sha, CLEAN, timeout=60)
+        ok, rule, detail = rules.check_verify_all(self.repo, VERIFY_ALL, sha, CLEAN, timeout=_fsutil.scaled(60))
         self.assertFalse(ok, detail)
         self.assertIn('new failure', detail)
 

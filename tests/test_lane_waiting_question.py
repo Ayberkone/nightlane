@@ -148,7 +148,7 @@ class FakeAgentLane(unittest.TestCase):
                     'PYTHONPATH': os.pathsep.join(p for p in (ROOT, os.environ.get('PYTHONPATH')) if p)})
         cls.proc = subprocess.run([sys.executable, '-m', 'nightlane', 'headless', cls.goal, '--for', '2h',
                                   '--max-cycles', '8', '--cwd', cls.repo], cwd=cls.repo, env=env,
-                                 capture_output=True, text=True, timeout=300)
+                                 capture_output=True, text=True, timeout=_fsutil.scaled(300))
         lanes = glob.glob(os.path.join(cls.state, 'headless-*.json'))
         lanes = [p for p in lanes if '.' not in os.path.basename(p)[:-5]]  # the lane's state, not .checks/.baseline
         with open(lanes[0]) as f:

@@ -9,7 +9,9 @@ import datetime as dt, os, sys, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_nightlane_supervisor as base  # noqa: E402
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 from _fsutil import _rj, _wj  # noqa: E402
+from nightlane import core  # noqa: E402  (mono_now: the monotonic clock the supervisor reads)
 
 
 class OnlyRealSleepMovesDeadline(unittest.TestCase):
@@ -32,7 +34,7 @@ class OnlyRealSleepMovesDeadline(unittest.TestCase):
         self.start(); self.age(8)
         before = self.st()['deadline']
         # 6 h on the wall clock and 6 h on the monotonic clock: the Mac was awake, only the supervisor was gone
-        self.setmem(**{'~tick': {'at': time.time() - 6 * 3600, 'mono': time.monotonic() - 6 * 3600}})
+        self.setmem(**{'~tick': {'at': time.time() - 6 * 3600, 'mono': core.mono_now() - 6 * 3600}})
         self.sup('tick')
         self.assertEqual(self.st()['deadline'], before)
         self.assertNotIn('deadline moved', self.lane_log())
@@ -41,7 +43,7 @@ class OnlyRealSleepMovesDeadline(unittest.TestCase):
         self.start(); self.age(8)
         before = self.deadline()
         # 3 h wall gap, 1 h of it awake → slept 2 h
-        self.setmem(**{'~tick': {'at': time.time() - 3 * 3600, 'mono': time.monotonic() - 3600}})
+        self.setmem(**{'~tick': {'at': time.time() - 3 * 3600, 'mono': core.mono_now() - 3600}})
         self.sup('tick')
         self.assertAlmostEqual((self.deadline() - before).total_seconds(), 7200, delta=90)
         self.assertRegex(self.lane_log(), r'deadline moved to \d\d:\d\d \(slept 1[12]\d min\)')
@@ -50,14 +52,14 @@ class OnlyRealSleepMovesDeadline(unittest.TestCase):
         self.start()  # started just now
         before = self.st()['deadline']
         # the Mac slept 60 h since the supervisor's last tick, all before this lane existed
-        self.setmem(**{'~tick': {'at': time.time() - 60 * 3600, 'mono': time.monotonic() - 30}})
+        self.setmem(**{'~tick': {'at': time.time() - 60 * 3600, 'mono': core.mono_now() - 30}})
         self.sup('tick')
         self.assertEqual(self.st()['deadline'], before)
 
     def test_a_lane_started_mid_sleep_gets_only_its_own_part(self):
         self.start(); self.age(2)
         before = self.deadline()
-        self.setmem(**{'~tick': {'at': time.time() - 10 * 3600, 'mono': time.monotonic() - 30}})
+        self.setmem(**{'~tick': {'at': time.time() - 10 * 3600, 'mono': core.mono_now() - 30}})
         self.sup('tick')
         self.assertAlmostEqual((self.deadline() - before).total_seconds(), 7200, delta=90)
 

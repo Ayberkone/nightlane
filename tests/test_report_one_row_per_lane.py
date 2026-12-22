@@ -91,7 +91,7 @@ class OneRow(unittest.TestCase):
                    NIGHTLANE_DASHBOARD_DIR=os.path.join(self.tmp, 'dash'))
         env.pop('NIGHTLANE_LANG', None)
         out = subprocess.run([sys.executable, '-m', 'nightlane', 'report', '--json'], cwd=ROOT, env=env,
-                             capture_output=True, text=True, timeout=60)
+                             capture_output=True, text=True, timeout=_fsutil.scaled(60))
         self.assertEqual(out.returncode, 0, out.stderr)
         rows = json.loads(out.stdout)
         rows = rows.get('lanes', rows) if isinstance(rows, dict) else rows

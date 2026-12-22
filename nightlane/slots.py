@@ -403,15 +403,17 @@ def main(argv=None, sleep=None):
         except OSError as e:
             ap.exit(2, f'nightlane: cannot write {args.log}: {e}\n')
 
-    got = [signal.SIGINT]
+    got = []  # the SIGTERMs that asked this run to end
 
     def term(signum, _frame):
-        got[0] = signum
-        raise KeyboardInterrupt  # SIGTERM: the same clean end as Ctrl-C
+        got.append(signum)
+        raise KeyboardInterrupt  # SIGTERM: the same clean end as Ctrl-C (it can be lost: see below)
     old = signal.signal(signal.SIGTERM, term) if sleep is None else None  # main thread only; tests call in-process
     code = 0
     try:
         with Slot(args.label, sleep=sleep, lane='', kind=args.kind or None):
+            if got:  # a SIGTERM while waiting for the slot whose raise Python dropped (it does, inside a weakref
+                raise KeyboardInterrupt  # callback or a __del__): the command still never starts
             child = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT if out else None)
             try:
                 code = child.wait()
@@ -421,7 +423,7 @@ def main(argv=None, sleep=None):
                 _end(child)            # beside it (the slot frees on leaving the `with`, after this)
                 raise
     except KeyboardInterrupt:
-        code = 128 + int(got[0])
+        code = 128 + int(got[-1] if got else signal.SIGINT)
     except OSError as e:  # the command is not there
         _stderr(f'cannot run {cmd[0]}: {e}')
         code = 127

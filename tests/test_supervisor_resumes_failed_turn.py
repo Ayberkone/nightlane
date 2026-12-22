@@ -4,6 +4,7 @@ last time the owner had to type "continue" himself, and the "running" lane kept 
 A failed turn is now resumed after STALL_GRACE once the lane's network path answers."""
 import json, os, socket, sys, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  (the sandbox, before nightlane)
 import test_nightlane_supervisor as _h  # noqa: E402  (its harness, not its tests)
 

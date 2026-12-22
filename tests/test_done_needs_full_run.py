@@ -158,13 +158,20 @@ class FinalGateWaitsForTheBaseline(Base):
         clock = [1000.0]
         p1 = mock.patch.object(time, 'time', side_effect=lambda: clock[0])
         p2 = mock.patch.object(time, 'sleep', side_effect=lambda secs: clock.__setitem__(0, clock[0] + secs))
-        p1.start(), p2.start()
+        # the fake clock when the wait ends and the full run starts: the run's own polls (time.sleep, faked here too)
+        # move it further, more of them the slower the machine (2108 s on a loaded CI runner, Dec 2026)
+        ran_at, real_check = [], rules.final_check
+        p3 = mock.patch.object(rules, 'final_check', side_effect=lambda *a, **k: (ran_at.append(clock[0]),
+                                                                                   real_check(*a, **k))[1])
+        p1.start(), p2.start(), p3.start()
         self.addCleanup(p1.stop)
         self.addCleanup(p2.stop)
+        self.addCleanup(p3.stop)
         check, actions = rules.final_gate(dict(self.st(), baseline=dict(RUNNING, started=1000, timeout=600)), 'lane',
                                           self.state, head=later, today=TODAY)
-        self.assertGreaterEqual(clock[0], 1000 + 600, 'waits out the baseline\'s own timeout, no longer')
-        self.assertLess(clock[0], 1000 + 600 + 60 + rules.BASELINE_POLL)
+        self.assertEqual(len(ran_at), 1, 'the full run starts once')
+        self.assertGreaterEqual(ran_at[0], 1000 + 600, 'waits out the baseline\'s own timeout, no longer')
+        self.assertLess(ran_at[0], 1000 + 600 + 60 + rules.BASELINE_POLL)
         self.assertFalse(check[0], check)
         self.assertEqual([(a['unit'], a['action']) for a in actions], [('U1', 'rejected')])
 

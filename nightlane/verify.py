@@ -81,6 +81,8 @@ def _is_ancestor(repo, a, b):
                            timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
         return r.returncode == 0
     except (OSError, subprocess.SubprocessError):
+        from nightlane import core
+        core.GIT_FAILURES[0] += 1  # a "no" from a timeout or a failed start: the count read now is not pinned (core.save_units)
         return False
 
 
@@ -412,7 +414,8 @@ def why_not_run(vr):
 
 def run_verify(cmd, repo, timeout):
     """Run one `verify:` line with the shell in `repo`. On a timeout the whole process group is killed, so a
-    child the command started can't outlive it (and keep a temp worktree busy)."""
+    child the command started can't outlive it (and keep a temp worktree busy); after a normal end, what it left
+    running in its group is ended too (baseline.end_leftovers)."""
     posix = os.name == 'posix'
     try:
         from nightlane import worktree
@@ -435,6 +438,9 @@ def run_verify(cmd, repo, timeout):
         except (subprocess.SubprocessError, OSError):
             pass
         return {'cmd': cmd, 'ok': False, 'rc': None, 'timeout': True, 'tail': '', 'limit': timeout}
+    if posix:
+        from nightlane import baseline
+        baseline.end_leftovers(p)
     text = ((out or '') + (err or '')).strip()
     lines = text.splitlines()
     tail = '\n'.join(lines[-3:])
@@ -628,11 +634,12 @@ def landed_proven(lane, names):
 
 
 def lane_refs(lane):
-    """(start, tips) of a lane, read from its record without asking git: the commit it started from and the
-    ends of its own history (its branch, the head it finished on). A rev git doesn't know proves nothing later."""
+    """(start, tips) of a lane, read from its record without asking git: the commit it started from (its first
+    run's, `lane_since`, when a later run carried it) and the ends of its own history (its branch, the head it
+    finished on). A rev git doesn't know proves nothing later."""
     if not isinstance(lane, dict):
         return None, []
-    start, branch, head = lane.get('start_sha'), lane.get('branch'), lane.get('head_sha')
+    start, branch, head = lane.get('lane_since') or lane.get('start_sha'), lane.get('branch'), lane.get('head_sha')
     tips = [f'refs/heads/{branch}' if isinstance(branch, str) and branch else None,
             head if isinstance(head, str) and FULL_SHA_RE.match(head) else None,
             landed_sha(lane)]  # the commit it landed at: a merged lane stays proven after its branch is deleted

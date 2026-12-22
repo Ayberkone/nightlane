@@ -211,6 +211,13 @@ def nightlane_lanes(state_dir=None, at=None):
     return out
 
 
+def manager_tabs(queue):
+    """Every registered manager tab: each repo's (`managers`) and the single older registration (`manager_surface`),
+    as supervisor.manager_tabs, read here from the queue alone so a lone copy of this page needs no supervisor."""
+    tabs = {m.get('surface') for m in (queue.get('managers') or {}).values() if isinstance(m, dict)}
+    return {s for s in tabs | {queue.get('manager_surface')} if s}
+
+
 def nightlane_section(state_dir=None, at=None):
     """(html, live, last activity) — '' when no lane is worth showing."""
     d, at = state_dir or ap_state_dir(), at or time.time()
@@ -219,6 +226,7 @@ def nightlane_section(state_dir=None, at=None):
     except ValueError:
         queue = {}
     chains = queue.get('chains') or {}
+    mgr_tabs = manager_tabs(queue)
     lanes, hidden = [], 0
     for s, st, last in nightlane_lanes(d, at):
         status = st.get('status') if st.get('status') in AP_CSS_CLASS else 'finished'
@@ -246,7 +254,7 @@ def nightlane_section(state_dir=None, at=None):
             meta.append(t('page.deadline', at=str(st.get('deadline', ''))[5:16].replace('T', ' ')))
         elif st.get('finished_reason'):
             meta.append(html.escape(st['finished_reason']))
-        if s == queue.get('manager_surface'):
+        if s in mgr_tabs:
             meta.append(t('page.manager'))
         meta.append(f'<code>{html.escape(s[:8])}</code>')
         for k in ('goal', 'progress'):

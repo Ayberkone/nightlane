@@ -7,6 +7,7 @@ import datetime as dt, os, sys, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_nightlane_supervisor as base  # noqa: E402
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 from _fsutil import _rj, _wj  # noqa: E402
 
 

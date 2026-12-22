@@ -367,8 +367,15 @@ def urls(host, port, token):
     return [f'http://{"[" + h + "]" if ":" in h else h}:{port}{q}' for h in hosts]
 
 
-def _stop(signum, frame):
-    raise KeyboardInterrupt
+def _stop_on(srv):
+    """The SIGTERM / SIGINT handler of a serving srv: it asks serve_forever to end (srv.shutdown(), from a helper
+    thread, since serve_forever runs on this one), which a lost exception cannot undo. Raising KeyboardInterrupt
+    here was not enough: a signal that lands while the main thread runs a weakref callback or a __del__ has its
+    exception printed as "Exception ignored" and dropped, and the server went on serving (22 Dec: 2 of 24 stressed
+    test runs waited out their 10 s stop)."""
+    def handler(signum, frame):
+        threading.Thread(target=srv.shutdown, name='nightlane-stop', daemon=True).start()
+    return handler
 
 
 def cli(argv):
@@ -418,7 +425,10 @@ def cli(argv):
     sys.stdout.flush()
     try:
         import signal
-        signal.signal(signal.SIGTERM, _stop)  # `kill` stops it as cleanly as Ctrl-C (and drops server.json)
+        stop = _stop_on(srv)
+        signal.signal(signal.SIGTERM, stop)  # `kill` stops it as cleanly as Ctrl-C (and drops server.json)
+        if signal.getsignal(signal.SIGINT) is signal.default_int_handler:  # an ignored Ctrl-C stays ignored
+            signal.signal(signal.SIGINT, stop)
     except (ValueError, OSError):  # not the main thread
         pass
     try:

@@ -57,7 +57,7 @@ class FakeAgentEndsReady(unittest.TestCase):
                     'PYTHONPATH': os.pathsep.join(p for p in (ROOT, os.environ.get('PYTHONPATH')) if p)})
         cls.proc = subprocess.run([sys.executable, '-m', 'nightlane', 'headless', goal, '--for', '2h',
                                    '--max-cycles', '6', '--cwd', cls.repo], cwd=cls.repo, env=env,
-                                  capture_output=True, text=True, timeout=300)
+                                  capture_output=True, text=True, timeout=_fsutil.scaled(300))
         lanes = [p for p in glob.glob(os.path.join(state, 'headless-*.json')) if '.' not in os.path.basename(p)[:-5]]
         with open(lanes[0]) as f:
             cls.st = json.load(f)

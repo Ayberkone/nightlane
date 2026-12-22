@@ -320,6 +320,38 @@ def _run_cmd(cmd, cwd, timeout, slot=False):
     return _run_plain(cmd, cwd, timeout)
 
 
+_POPEN = subprocess.Popen  # the real class, taken at import: a test that fakes Popen hands back a fake pid
+LEFTOVER_GRACE = 2.0  # seconds a finished command's leftover process gets after SIGTERM, before SIGKILL
+
+
+def end_leftovers(p, grace=None, sleep=time.sleep):
+    """End what a check command that has exited left running in its own process group (`p` was started with
+    start_new_session, so the group id is its pid): a test's server or watcher whose cleanup never ran would
+    otherwise outlive the run. On 22 Dec a test's dashboard server, listening on 0.0.0.0, had run for 10 days
+    after its suite. SIGTERM first, SIGKILL after `grace` s for anything still there. Only a real child of this
+    process is touched (a faked Popen's pid could be anyone's group); POSIX only. True when something was left.
+    Never raises."""
+    if os.name != 'posix' or not isinstance(p, _POPEN) or p.returncode is None or not isinstance(p.pid, int) \
+            or p.pid <= 1:
+        return False
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except OSError:  # ESRCH: nothing left (the usual case)
+        return False
+    deadline = time.monotonic() + (LEFTOVER_GRACE if grace is None else grace)
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(p.pid, 0)
+        except OSError:
+            return True
+        sleep(0.05)
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    return True
+
+
 def _run_plain(cmd, cwd, timeout):
     t0 = time.monotonic()
     with tempfile.TemporaryFile(mode='w+') as out:
@@ -328,6 +360,7 @@ def _run_plain(cmd, cwd, timeout):
                              stdin=subprocess.DEVNULL, start_new_session=True)
         try:
             rc = p.wait(timeout=timeout)
+            end_leftovers(p)  # inside the slot: what the suite left running is gone before the next suite starts
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(p.pid, signal.SIGKILL)

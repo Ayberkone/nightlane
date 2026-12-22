@@ -91,6 +91,9 @@ setup:
                        worktree, run the goal's Verify-all there, and move the base only when it passes;
                        several lanes land in order, stopping at the first that fails; then removes the
                        lane's worktree and branch if nothing else is left in it (--keep: leave them)
+  land --tidy [--into BRANCH] [--dry-run]
+                       nothing to land: only move landed lanes' start copies to the archive and remove
+                       older finished lanes' worktrees that would lose nothing (a land does both anyway)
 
 lane (inside the agent's terminal tab):
   start <goal.md> [--until HH:MM | --for 6h] [--max-cycles N] [--max-agents N] [--max-tokens N] [--max-cost USD]

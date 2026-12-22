@@ -633,16 +633,20 @@ def suggest(text, cmd=None, project=None, at=None, cwd=None):
 
 
 def manager_tab(project):
-    """The manager tab of `project` (a registered manager whose project matches), else this supervisor's manager
-    tab; None when there is none."""
+    """The manager tab of `project` (a registered manager whose project matches). None when managers are registered
+    but none for `project`: another project's manager is not this one's (as supervisor.route). With no project, or
+    no manager whose project can be told, this supervisor's single older registration; None when there is none."""
     from nightlane.backends import cmux_tile
     from nightlane import supervisor as sup
     try:
-        for s, p in cmux_tile.managers():
-            if project and p == project:
-                return s
+        mgrs = cmux_tile.managers()
     except Exception:
-        pass
+        mgrs = []
+    for s, p in mgrs:
+        if project and p == project:
+            return s
+    if project and mgrs:
+        return None
     return (sup.jload(sup.QUEUE, {}) or {}).get('manager_surface') or None
 
 

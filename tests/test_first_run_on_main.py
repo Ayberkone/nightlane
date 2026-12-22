@@ -36,7 +36,7 @@ class GuidedPathOnMain(unittest.TestCase):
 
     def nl(self, *args):
         return subprocess.run([sys.executable, '-m', 'nightlane', *args], capture_output=True, text=True,
-                              env=self.env, cwd=self.proj, timeout=120)
+                              env=self.env, cwd=self.proj, timeout=_fsutil.scaled(120))
 
     def printed_run(self, text):
         line = next((ln.strip() for ln in text.splitlines() if re.match(r'\s*(\d\.\s+)?nightlane run ', ln)), None)

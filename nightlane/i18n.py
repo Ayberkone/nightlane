@@ -41,6 +41,8 @@ STRINGS = {
         'sup.would_manage': 'This tab would become the manager: finished lanes report here (handoff file: {path}).',
         'sup.no_manager': 'no manager tab: finished lanes will report only to you',
         'sup.no_manager_fix': 'run `nightlane supervisor manager <tab>` in the tab that should take them',
+        'sup.no_manager_of': "manager tab {tab} of {project} is gone: {project}'s finished lanes will report only to you",
+        'sup.no_manager_of_fix': 'in {repo}, run `nightlane supervisor manager <tab>` in the tab that should take its lanes',
         'sup.unrouted': 'lane {lane} ({goal}) of repo {repo} has no manager: its hand-off stays in its report and nobody is woken',
         'sup.unrouted_fix': 'run `nightlane supervisor manager <tab> <hand-off file>` with a hand-off file of that repo, in the tab that should take its lanes',
         # One manager per project
@@ -58,6 +60,7 @@ STRINGS = {
         'sup.ensure_lane_none': 'supervisor not started: this nightlane is a lane\'s copy ({lane}), which goes away when the lane is merged, and no installed nightlane was found. Install it (`pipx install <nightlane checkout>`) or run `nightlane supervisor ensure` from your main checkout.',
         'sup.restart_gone': 'stopped: it was told to restart on new code, but its own files are gone ({path}) and {why}. Nothing watches the lanes now: run `nightlane supervisor ensure` from the installed nightlane or your main checkout.',
         'sup.not_running': 'supervisor: not running — nightlane supervisor ensure',
+        'sup.slow': 'supervisor: running (pid {pid}), but its last tick ended {min} min ago: a tick runs long under heavy load',
         'sup.shell_unknown': 'cannot tell which startup file your shell ({shell}) reads: pass --rc FILE',
         'sup.shell_already': 'already there: {path} starts the supervisor from new cmux tabs',
         'sup.shell_adding': 'adding this block to {path}:',
@@ -130,8 +133,8 @@ STRINGS = {
         'recover.would_type': '{name}: would type `{line}`, then resume',
         'recover.would_open': '{name}: tab is gone — would open a new lane tab running `{line}`, then resume',
         'recover.no_session': '(no session id recorded: --continue picks the newest session in that folder)',
-        'recover.manager_gone': 'manager: tab is gone — open a tab and run `{line}`',
-        'recover.manager_back': 'manager: agent restarted',
+        'recover.manager_gone': 'manager{of}: tab is gone — open a tab and run `{line}`',
+        'recover.manager_back': 'manager{of}: agent restarted',
         'recover.open_failed': '{name}: tab is gone and a new tab could not be opened',
         'recover.type_failed': '{name}: could not type into tab {tab}',
         'recover.no_prompt': '{name}: agent restarted but not at its prompt after {s} s — not resumed; run `nightlane resume` in the tab',
@@ -155,6 +158,8 @@ STRINGS = {
         'remind.past': '{when} has already passed',
         'remind.tomorrow': 'tomorrow {hhmm}',
         'remind.manager': 'the manager tab',
+        'remind.manager_of': "{tab} ({project}'s manager)",
+        'remind.manager_last': '{tab} (the manager registered last)',
         'remind.no_manager': 'no manager tab is set yet: when it is due it goes to your notify channels instead',
         'remind.owner': 'reminder for {when}: {text}',
         'sup.limit_rewaits': '{name}: hit the limit {n} more times, automatic resume stopped.',
@@ -163,6 +168,11 @@ STRINGS = {
         'sup.start_failed': '{name} could not be started ({n} tries).',
         'sup.runner_restarted': '{name}: the headless runner had died; restarted at cycle {cycle}.',
         'sup.moved_headless': '{backend} stopped answering at {at}; {name} carries on headless (pid {pid}).',
+        'sup.moved_agent_ended': "The tab's agent was ended first.",
+        'sup.moved_agent_gone': "The tab's agent was already gone.",
+        'sup.moved_back': '{backend} has answered since {at}; {name} is back in a tab ({tab}).',
+        'sup.move_back_failed': ('{name} could not move back into a {backend} tab ({why}); it carries on headless '
+                                 '(pid {pid}).'),
         'sup.backend_refused': ("{backend} refuses the supervisor (it only talks to programs started inside one of "
                                 "its tabs), so the supervisor cannot watch or move tab lanes: stop this supervisor "
                                 "and run `nightlane supervisor ensure` in a {backend} tab"),
@@ -541,6 +551,7 @@ STRINGS = {
         'go.done': 'talk here: {name} ({tab})',
         'go.hint': 'talk here: `nightlane go`',
         'tabs.talk_here': 'talk here: {tab}',
+        'tabs.talk_here_of': 'talk here: {tab} ({project})',
         'tabs.no_talk_here': 'No manager tab is set: run `nightlane supervisor manager <tab>` in the tab you want '
                              'to talk to.',
         'tabs.close_list': 'Tabs you can close (finished lanes; nothing runs there):',
@@ -597,6 +608,8 @@ STRINGS = {
         'sup.would_manage': 'Bu sekme yönetici olurdu: biten hatlar buraya rapor verir (devir dosyası: {path}).',
         'sup.no_manager': 'yönetici sekmesi yok: biten hatlar yalnızca sana rapor verecek',
         'sup.no_manager_fix': 'onları alacak sekmede `nightlane supervisor manager <tab>` çalıştır',
+        'sup.no_manager_of': '{project} yönetici sekmesi {tab} kapanmış: {project} hatları yalnızca sana rapor verecek',
+        'sup.no_manager_of_fix': '{repo} içinde, o projenin hatlarını alacak sekmede `nightlane supervisor manager <tab>` çalıştır',
         'sup.unrouted': '{repo} deposunun {lane} hattının ({goal}) yöneticisi yok: devir notu raporunda kalır, kimse uyandırılmaz',
         'sup.unrouted_fix': 'o deponun hatlarını alacak sekmede, o depodaki bir devir dosyasıyla `nightlane supervisor manager <tab> <devir dosyası>` çalıştır',
         'sup.manager_is': '{name} projesinin yöneticisi {tab} sekmesi: biten hatlar oraya rapor verir (`nightlane go` '
@@ -613,6 +626,7 @@ STRINGS = {
         'sup.ensure_lane_none': 'gözetmen başlatılmadı: bu nightlane bir hattın kopyası ({lane}), hat birleştirilince silinir, ve kurulu bir nightlane bulunamadı. Kur (`pipx install <nightlane klasörü>`) ya da `nightlane supervisor ensure` komutunu ana klasörden çalıştır.',
         'sup.restart_gone': 'durdu: yeni kodla yeniden başlaması gerekiyordu ama kendi dosyaları silinmiş ({path}) ve {why}. Hatları şu an izleyen yok: kurulu nightlane ya da ana klasörden `nightlane supervisor ensure` çalıştır.',
         'sup.not_running': 'gözetmen: çalışmıyor — nightlane supervisor ensure',
+        'sup.slow': 'gözetmen: çalışıyor (pid {pid}), ama son turu {min} dk önce bitti: yük ağırken bir tur uzun sürer',
         'sup.shell_unknown': 'kabuğunun ({shell}) hangi başlangıç dosyasını okuduğu anlaşılmadı: --rc DOSYA ver',
         'sup.shell_already': 'zaten var: {path} gözetmeni yeni cmux sekmelerinden başlatıyor',
         'sup.shell_adding': 'bu blok {path} dosyasına ekleniyor:',
@@ -686,8 +700,8 @@ STRINGS = {
         'recover.would_type': '{name}: `{line}` yazılacak, sonra devam edilecek',
         'recover.would_open': '{name}: sekme gitmiş — `{line}` çalıştıran yeni bir şerit sekmesi açılacak, sonra devam edilecek',
         'recover.no_session': '(kayıtlı oturum kimliği yok: --continue o klasördeki en yeni oturumu açar)',
-        'recover.manager_gone': 'yönetici: sekme gitmiş — bir sekme açıp `{line}` çalıştırın',
-        'recover.manager_back': 'yönetici: ajan yeniden başlatıldı',
+        'recover.manager_gone': 'yönetici{of}: sekme gitmiş — bir sekme açıp `{line}` çalıştırın',
+        'recover.manager_back': 'yönetici{of}: ajan yeniden başlatıldı',
         'recover.open_failed': '{name}: sekme gitmiş ve yeni sekme açılamadı',
         'recover.type_failed': '{name}: {tab} sekmesine yazılamadı',
         'recover.no_prompt': '{name}: ajan yeniden başlatıldı ama {s} sn sonra hâlâ isteminde değil — devam edilmedi; sekmede `nightlane resume` çalıştırın',
@@ -711,6 +725,8 @@ STRINGS = {
         'remind.past': '{when} çoktan geçti',
         'remind.tomorrow': 'yarın {hhmm}',
         'remind.manager': 'yönetici sekmesi',
+        'remind.manager_of': '{tab} ({project} yöneticisi)',
+        'remind.manager_last': '{tab} (en son kaydolan yönetici)',
         'remind.no_manager': 'henüz yönetici sekmesi yok: zamanı gelince bildirim kanallarınıza gider',
         'remind.owner': '{when} hatırlatması: {text}',
         'sup.limit_rewaits': '{name}: limit {n} kez daha geldi, otomatik devam durdu.',
@@ -719,6 +735,11 @@ STRINGS = {
         'sup.start_failed': '{name} başlatılamadı ({n} deneme).',
         'sup.runner_restarted': '{name}: arka plan çalıştırıcısı ölmüştü; döngü {cycle} ile yeniden başlatıldı.',
         'sup.moved_headless': '{backend} {at} itibarıyla yanıt vermiyor; {name} arka planda sürüyor (pid {pid}).',
+        'sup.moved_agent_ended': 'Sekmedeki ajan önce durduruldu.',
+        'sup.moved_agent_gone': 'Sekmedeki ajan zaten kapanmıştı.',
+        'sup.moved_back': '{backend} {at} itibarıyla yine yanıt veriyor; {name} yeniden bir sekmede ({tab}).',
+        'sup.move_back_failed': ('{name} bir {backend} sekmesine dönemedi ({why}); arka planda sürüyor '
+                                 '(pid {pid}).'),
         'sup.backend_refused': ("{backend} gözetmeni reddediyor (yalnızca kendi sekmelerinde başlatılan programlarla "
                                 "konuşur), bu yüzden gözetmen sekme hatlarını izleyemez ve taşıyamaz: bu gözetmeni "
                                 "durdur ve bir {backend} sekmesinde `nightlane supervisor ensure` çalıştır"),
@@ -1093,6 +1114,7 @@ STRINGS = {
         'go.done': 'buradan konuş: {name} ({tab})',
         'go.hint': 'buradan konuş: `nightlane go`',
         'tabs.talk_here': 'buradan konuş: {tab}',
+        'tabs.talk_here_of': 'buradan konuş: {tab} ({project})',
         'tabs.no_talk_here': 'Yönetici sekmesi yok: konuşmak istediğin sekmede `nightlane supervisor manager <tab>` '
                              'çalıştır.',
         'tabs.close_list': 'Kapatabileceğin sekmeler (biten lane\'ler; orada bir şey çalışmıyor):',

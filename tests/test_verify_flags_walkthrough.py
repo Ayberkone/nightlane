@@ -59,7 +59,8 @@ class WalkThrough(unittest.TestCase):
 
     def run_nl(self, *args, module='nightlane', env=None):
         p = subprocess.run([sys.executable, '-m', module, *args], cwd=self.r, env=env or self.env,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                           timeout=_fsutil.scaled(120))
         return p.returncode, p.stdout, p.stderr
 
     def action(self, **ap):

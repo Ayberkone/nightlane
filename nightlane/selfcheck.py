@@ -416,6 +416,8 @@ def manager_lines(state_dir, repo, sup):
         hits = [r for r in regs if os.path.normpath(r) in hits]
         return hits[0] if len(hits) == 1 else None
 
+    # still meant: the only /clear lines read here are `(refused`, logged before 12 Dec by _idle_clear/wake_manager,
+    # which clear only `manager_surface` (per-repo managers' backstop clears came later and name their tab)
     tidy = next((r for r, tab in regs.items() if tab == q.get('manager_surface')), None)
     out = []
     for i, (ts, m) in enumerate(sup):

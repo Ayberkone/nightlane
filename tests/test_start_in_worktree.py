@@ -2,6 +2,7 @@
 a lane ran 12 cycles in a worktree while status said "not started" and the supervisor alerted)."""
 import json, os, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401  (the test sandbox before nightlane)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from nightlane import core, run  # noqa: E402

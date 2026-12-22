@@ -184,12 +184,12 @@ def classify(tree, lanes, q, claude_ttys=None, busy=None, mem=None):
     mem: the supervisor's mem.json, so a finished lane with no hand-off yet (and not landed) stays.
     """
     from nightlane import core
-    mgr = (q or {}).get('manager_surface')
+    mgrs = manager_projects(q)  # every project's manager tab, not only the one registered last
     opened = {st.get('workspace') for st in lanes.values() if st.get('launcher') == 'run' and st.get('workspace')}
     rows = []
     for w, ss in _workspaces(tree):
         keys = [k for x in ss for k in (x.get('id'), x.get('ref')) if k]
-        ours = bool(mgr and mgr in keys) or any(k in lanes for k in keys) or bool(
+        ours = any(k in mgrs for k in keys) or any(k in lanes for k in keys) or bool(
             {w.get('ref'), w.get('id')} & opened)
         for x in ss:
             sid = x.get('id') or x.get('ref')
@@ -201,8 +201,11 @@ def classify(tree, lanes, q, claude_ttys=None, busy=None, mem=None):
             row['title'] = x.get('title') or w.get('title') or ''
             row['workspace_title'] = w.get('title') or ''
             st = lanes.get(x.get('id')) or lanes.get(x.get('ref'))
-            if mgr and mgr in (x.get('id'), x.get('ref')):
-                row.update(role=MANAGER, action=TALK_HERE, why='the manager: tell it what you want')
+            mk = next((k for k in (x.get('id'), x.get('ref')) if k and k in mgrs), None)
+            if mk:
+                row.update(role=MANAGER, action=TALK_HERE, project=mgrs[mk],
+                           why=(f'the manager of {cmux_group.project_name(mgrs[mk])}: tell it what you want'
+                                if len(mgrs) > 1 and mgrs[mk] else 'the manager: tell it what you want'))
             elif st is not None:
                 status = st.get('status') or '?'
                 goal = os.path.basename(str(st.get('goal') or ''))
@@ -220,10 +223,24 @@ def classify(tree, lanes, q, claude_ttys=None, busy=None, mem=None):
     return rows
 
 
-def _manager_project(q):
-    """The manager's project: its registered repo or hand-off file's folder (cmux_home.manager_project), else this
-    shell's folder when run in the manager tab."""
+def manager_projects(q):
+    """{manager tab: its project or None} for every registered manager (supervisor.manager_tabs): each repo's own
+    manager and the single older registration (`manager_surface`)."""
+    from nightlane import supervisor
+    return {tab: _manager_project(q, tab) for tab in supervisor.manager_tabs(q)}
+
+
+def _manager_project(q, tab=None):
+    """The project of manager tab `tab` (default: the single older registration, `manager_surface`): the repo it is
+    registered for in `managers`; for the older registration its hand-off file's folder (cmux_home.manager_project),
+    else this shell's folder when run in that tab."""
+    from nightlane import supervisor
     from nightlane.backends import cmux_home
+    repo, _m = supervisor.manager_of_tab(q, tab or q.get('manager_surface'))
+    if repo:
+        return cmux_group.project_of(repo)
+    if tab and tab != q.get('manager_surface'):
+        return None
     p = cmux_home.manager_project(q)
     if p:
         return p
@@ -262,10 +279,10 @@ def collect(b, state_dir=None, tree=False):
         add(os.path.basename(f)[:-5], cmux_group.project_of(cwd), tabname.short_goal(st['goal']),
             os.path.basename(str(st['goal'])), st['status'])
     q = _load(os.path.join(sd, 'supervisor', 'queue.json')) or {}
-    mgr = q.get('manager_surface') if isinstance(q, dict) else None
-    if mgr and not any(r['surface'] == mgr for r in rows):
-        w = (idx or {}).get(mgr)
-        add(mgr, _manager_project(q), w[1] if w else None, None, 'manager', manager=True)
+    for mgr, project in (manager_projects(q) if isinstance(q, dict) else {}).items():  # one row per project's manager
+        if not any(r['surface'] == mgr for r in rows):
+            w = (idx or {}).get(mgr)
+            add(mgr, project, w[1] if w else None, None, 'manager', manager=True)
     rows.sort(key=lambda r: (r['project'] or '~', not r['manager'], r['tab']))
     return rows, gs
 
@@ -292,8 +309,27 @@ def show_which(which):
         w = [max(len(c[i]) for c in cols + [head]) for i in range(3)]
         for c in [head] + cols:
             print(f"  {c[0]:<{w[0]}}  {c[1]:<{w[1]}}  {c[2]:<{w[2]}}  {c[3]}".rstrip())
-    mgr = next((r for r in which if r['action'] == TALK_HERE), None)
-    print(t('tabs.talk_here', tab=mgr['title'] or mgr['surface']) if mgr else t('tabs.no_talk_here'))
+    talk = talk_here(which)
+    if not talk:
+        print(t('tabs.no_talk_here'))
+    elif len(talk) == 1:
+        print(t('tabs.talk_here', tab=talk[0]['title'] or talk[0]['surface']))
+    else:  # run outside every manager's project: one line per project
+        for r in talk:
+            print(t('tabs.talk_here_of', tab=r['title'] or r['surface'],
+                    project=cmux_group.project_name(r['project']) if r.get('project') else '?'))
+
+
+def talk_here(which, cwd=None):
+    """The manager rows to point at: the one of the project `cwd` (default: this shell's folder) is in, else every
+    manager row (one per project). With one manager, that one."""
+    mgrs = [r for r in which or [] if r['action'] == TALK_HERE]
+    if len(mgrs) > 1:
+        here = cmux_group.project_of(cwd or os.getcwd())
+        mine = [r for r in mgrs if r.get('project') and os.path.realpath(r['project']) == here]
+        if mine:
+            return mine[:1]
+    return mgrs
 
 
 def _show_rows(rows, gs):
@@ -534,7 +570,7 @@ def cli(argv, state_dir=None):
         tidy(b, rows, gs, a.dry_run)
         return 0
     if a.json:
-        talk = next((r['surface'] for r in which or [] if r['action'] == TALK_HERE), None)
+        talk = next((r['surface'] for r in talk_here(which)), None)
         print(json.dumps({'cmux': gs is not None, 'tabs': rows, 'leftovers': left, 'which': which,
                           'talk_here': talk}, indent=1))
         return 0

@@ -75,7 +75,8 @@ class SafePath(unittest.TestCase):
             f.write("raise SystemExit('imported the checkout')\n")
         with mock.patch.object(init.shutil, 'which', return_value=None):
             cmd = init.base_command()
-        r = subprocess.run(cmd + ' --version', shell=True, cwd=fake, capture_output=True, text=True, timeout=60)
+        r = subprocess.run(cmd + ' --version', shell=True, cwd=fake, capture_output=True, text=True,
+                           timeout=_fsutil.scaled(60))
         self.assertNotIn('imported the checkout', r.stderr + r.stdout)
         self.assertIn(' -P -m nightlane', cmd)
 

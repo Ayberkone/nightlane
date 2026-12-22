@@ -63,6 +63,26 @@ def ticked(goal):
     return {_key(u) for u in goalfile.parse_goal_text(text)['units'] if u['done']}
 
 
+_ACCEPTED_SHA_RE = re.compile(r'^(?:[-*]\s+)?\**ACCEPTED\(owner\)\**\s+`?([0-9a-f]{7,40})\b', re.I)
+
+
+def owner_settled(unit):
+    """The ticked unit's newest note is the owner's `ACCEPTED(owner) <sha>` (`nightlane accept`, no REJECTED after it)
+    and its tick names that same commit: the owner settled it, so a cycle end never judges it again. 21 Dec:
+    move-one-agent's U3 was accepted at 19:42 while cycle 6 ran; that cycle's end (21:38) took it for a fresh tick,
+    re-ran the judge and Verify-all at a394f12 and unticked it, undoing the accept."""
+    sha = str(unit.get('sha') or '').lower()
+    if not unit.get('done') or not sha:
+        return False
+    body = [goalfile._mask_code(x.strip()) for x in unit.get('body_lines') or []]
+    at = max((i for i, x in enumerate(body) if goalfile.ACCEPTED_RE.match(x)), default=-1)
+    if at < 0 or any(goalfile.NL_REJECTED_RE.match(x) for x in body[at + 1:]):
+        return False
+    m = _ACCEPTED_SHA_RE.match((unit['body_lines'][at] or '').strip())
+    acc = m.group(1).lower() if m else ''
+    return bool(acc) and (sha.startswith(acc) or acc.startswith(sha))
+
+
 def _one_line(text, n=200):
     return verify.clip(' '.join((text or '').split()), n)
 
@@ -232,7 +252,9 @@ def check_verify(where, unit, sha, timeout=VERIFY_TIMEOUT, repo=None, sub=None, 
     if verify.fail_today(unit) and verify.own_commit(unit, (verify.commit_info(where, sha) or {}).get('subject')):
         if red is not None and res.get('tests') == 'failed':
             red.extend(res.get('failed_ids') or [])
-        return _fail_today_verify(name, res, sha, timeout)
+        code = ([n or o for st, o, n in changes(where, sha) if is_code_file(n or o)]
+                if res.get('tests') == 'passed' else [])
+        return _fail_today_verify(name, res, sha, timeout, code)
     if res['ok']:
         return True, 'verify', f'{name}\'s verify command passes at {sha[:7]}'
     why = f'timed out after {timeout} s' if res['timeout'] else f'exit {res["rc"]}'
@@ -251,9 +273,11 @@ def check_verify(where, unit, sha, timeout=VERIFY_TIMEOUT, repo=None, sub=None, 
     return False, 'verify', f'{name}\'s verify command fails at {sha[:7]} ({why})' + (f': {last}' if last else '')
 
 
-def _fail_today_verify(name, res, sha, timeout):
+def _fail_today_verify(name, res, sha, timeout, code=()):
     """(ok, 'verify', detail) for a `(fail today)` unit at its own commit: its tests must run and fail there (the
-    red-first proof). Tests that could not run, or that already pass before any fix, prove nothing."""
+    red-first proof). Tests that could not run, or that already pass before any fix, prove nothing. `code`: the
+    code files that commit changes; tests that pass at a commit that also changes code most likely pass because
+    the fix is in it, and the detail says how to split it so the next tick is not refused by check_tests."""
     at = sha[:7]
     if res['timeout']:
         return False, 'verify', (f'{name}\'s verify command fails at {at} (timed out after {timeout} s): a '
@@ -262,6 +286,12 @@ def _fail_today_verify(name, res, sha, timeout):
     if tests == 'failed':
         return True, 'verify', (f'{name}\'s tests fail at {at} as the unit says (fail today); they must pass once '
                                 f'the fix is ticked')
+    if tests == 'passed' and code:
+        return False, 'verify', (f'{name}\'s verify command passes at {at}, a commit that also changes code '
+                                 f'({_files_text(code)}): the fix is likely in it. A (fail today) unit is ticked with '
+                                 f'a commit where its tests fail. To split it, commit the fix taken back out with '
+                                 f'`no-test: red-first split of {at}` in the message and tick {name} with that '
+                                 f'commit, then commit the fix again')
     if tests == 'passed':
         return False, 'verify', (f'{name}\'s verify command passes at {at} before any fix: the tests do not catch '
                                  f'the bug')
@@ -375,7 +405,9 @@ def _check_verify_all(where, cmd, sha, base, timeout, log_path, wrote, slot=True
 
 
 RERUN_STEP = 15  # seconds between two looks at the load while the rerun waits for it to fall
-TIMEOUT_RE = re.compile(r'Test timed out|timed out after|TimeoutError|Exceeded timeout of')
+# `over the 60s test time limit`: nightlane's own suite guard (tests/_fsutil.py), which a busy machine trips too
+TIMEOUT_RE = re.compile(r'Test timed out|timed out after|TimeoutError|Exceeded timeout of'
+                        r'|over the [\d.]+s test time limit')
 _sleep = time.sleep
 
 
@@ -386,6 +418,36 @@ def _read_load():
         return float(v) if v not in (None, '') else os.getloadavg()[0]
     except (OSError, ValueError):
         return None
+
+
+WAIT_CAP = 8  # a scaled wait grows with the load up to ×8 (300 s → 40 min), as tests/_fsutil.LOAD_CAP
+
+
+def _real_load():
+    """The machine's real 1-min load average, or None. Not NIGHTLANE_SUP_LOAD: the test suite pins that to 0, and a
+    wait that gives up too early on a busy machine is the very failure scaled_wait is for."""
+    try:
+        return os.getloadavg()[0]
+    except (OSError, AttributeError):
+        return None
+
+
+def _cores():
+    return os.cpu_count() or 1
+
+
+def scaled_wait(seconds):
+    """`seconds` × the 1-min load over the cores (at least ×1, at most WAIT_CAP): for a real wait on a child process
+    that a busy machine slows down (the demo's lanes took over 300 s at load 100 on 14 cores, 21 Dec)."""
+    load = _real_load()
+    factor = 1.0 if load is None else min(float(WAIT_CAP), max(1.0, load / max(1, _cores())))
+    return seconds * factor
+
+
+def load_words():
+    """`load 70 on 14 cores` (or `an unknown load on 14 cores`), for a line that names the wait it used."""
+    load = _real_load()
+    return (f'load {load:.0f}' if load is not None else 'an unknown load') + f' on {_cores()} cores'
 
 
 def wait_for_load(cores=None):
@@ -1330,7 +1392,8 @@ def check_cycle(goal, repo, before, since=None, baseline=None, cwd_rel='.', time
     g = goalfile.parse_goal_text(text)
     units = g['units']
     goal_rel = os.path.relpath(os.path.realpath(goal), os.path.realpath(repo))
-    fresh = [u for u in units if u['done'] and _key(u) not in (before or ())]
+    # a unit the owner accepted during the cycle is ticked now and was not at its start, but it is settled, not fresh
+    fresh = [u for u in units if u['done'] and _key(u) not in (before or ()) and not owner_settled(u)]
     reds = red_units(repo, units, since, since_ts) if fresh else []
     blocked = [_key(x) for x in units if not x['done'] and x.get('stuck')]
     left = (f'no workable unit is left open ({", ".join(blocked)} {"is" if len(blocked) == 1 else "are"} blocked)'

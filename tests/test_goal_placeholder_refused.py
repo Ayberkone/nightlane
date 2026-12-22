@@ -101,7 +101,7 @@ class Newcomer(unittest.TestCase):
 
     def nl(self, *args):
         return subprocess.run([sys.executable, '-m', 'nightlane', *args], capture_output=True, text=True,
-                              env=self.env, cwd=self.proj, timeout=120)
+                              env=self.env, cwd=self.proj, timeout=_fsutil.scaled(120))
 
     def goal_from_init(self):
         r = self.nl('init')

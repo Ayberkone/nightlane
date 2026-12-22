@@ -6,6 +6,7 @@ import json, os, sys, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
 sys.path.insert(0, HERE)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 from _fsutil import _w  # noqa: E402
 from nightlane.backends import cmux_split, cmux_tile  # noqa: E402
 import test_tile_not_stack as u2  # noqa: E402

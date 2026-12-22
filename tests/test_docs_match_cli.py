@@ -14,6 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401
 from nightlane import cli  # noqa: E402
 
@@ -63,7 +64,7 @@ def helptext(*argv):
     home = tempfile.mkdtemp(prefix='nl-u3-')
     env = dict(os.environ, HOME=home, NIGHTLANE_STATE_DIR=os.path.join(home, 'state'), PYTHONPATH=ROOT)
     r = subprocess.run([sys.executable, '-m', 'nightlane'] + list(argv), capture_output=True, text=True,
-                       timeout=60, env=env, cwd=home)
+                       timeout=_fsutil.scaled(60), env=env, cwd=home)
     return r.stdout + r.stderr
 
 

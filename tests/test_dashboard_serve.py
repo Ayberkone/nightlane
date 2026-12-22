@@ -280,7 +280,7 @@ class Cli(unittest.TestCase):
 
     def test_bad_port(self):
         r = subprocess.run([sys.executable, '-m', 'nightlane', 'dashboard', '--serve', '--port', '70000'],
-                           env=self.env, cwd=self.tmp, capture_output=True, text=True, timeout=30)
+                           env=self.env, cwd=self.tmp, capture_output=True, text=True, timeout=_fsutil.scaled(30))
         self.assertEqual(r.returncode, 2)
         self.assertIn('--port must be 0-65535', r.stderr)
         with socket.socket() as busy:  # a port already taken → a clear error, rc 2
@@ -288,7 +288,7 @@ class Cli(unittest.TestCase):
             busy.listen(1)
             r = subprocess.run([sys.executable, '-m', 'nightlane', 'dashboard', '--serve', '--port',
                                 str(busy.getsockname()[1])], env=self.env, cwd=self.tmp, capture_output=True,
-                               text=True, timeout=30)
+                               text=True, timeout=_fsutil.scaled(30))
         self.assertEqual(r.returncode, 2)
         self.assertIn('cannot serve', r.stderr)
 
@@ -304,7 +304,7 @@ class Cli(unittest.TestCase):
     def test_static_dashboard_unchanged(self):
         r = subprocess.run([sys.executable, '-m', 'nightlane', 'dashboard'], env=dict(
             self.env, NIGHTLANE_DASHBOARD_DIR=os.path.join(self.tmp, 'd')), cwd=self.tmp, capture_output=True,
-            text=True, timeout=60)
+            text=True, timeout=_fsutil.scaled(60))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(r.stdout.strip().endswith('index.html'))
 

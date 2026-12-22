@@ -4,6 +4,7 @@ proven = a ticked unit whose `done: <sha>` git knows (the same rule as `nightlan
 """
 import os, re, subprocess, sys, tempfile, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # tests/, for _fsutil
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 from _fsutil import _w, _wj  # noqa: E402
 
 CORE = os.path.join(os.path.dirname(__file__), '..', 'nightlane', 'core.py')

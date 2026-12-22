@@ -66,7 +66,7 @@ class StatusFinalRun(unittest.TestCase):
         st = core.load(self.s)
         st['doing'] = dict({'what': 'final check: the whole test suite at 1acc205', 'short': 'final check',
                             'since': (core.now() - core.dt.timedelta(minutes=wall_min)).isoformat(timespec='seconds'),
-                            'mono': time.monotonic() - mono_min * 60}, **extra)
+                            'mono': core.mono_now() - mono_min * 60}, **extra)
         core.save(st, self.s)
 
     def test_status_says_the_machine_slept_during_the_final_run(self):
@@ -89,14 +89,14 @@ class StatusFinalRun(unittest.TestCase):
 
     def test_a_restart_since_the_doing_began_gives_no_sleep_note(self):
         """After a reboot the monotonic clock starts again from zero: below the recorded start → no claim."""
-        self.doing_at(30, 0, mono=time.monotonic() + 3600)
+        self.doing_at(30, 0, mono=core.mono_now() + 3600)
         self.assertNotIn('slept', self.status())
 
     def test_doing_text_with_faked_clocks(self):
         st = {'status': 'running', 'doing': {'what': 'checking cycle 3 (all tests)', 'short': 'checking ticks',
                                               'since': '2026-12-10T18:21:00', 'mono': 1000.0}}
         with mock.patch.object(core, 'now', return_value=core.dt.datetime(2026, 12, 11, 0, 9)), \
-                mock.patch.object(core.time, 'monotonic', return_value=1000.0 + 33 * 60):
+                mock.patch.object(core, 'mono_now', return_value=1000.0 + 33 * 60):
             self.assertEqual(core.doing_text(st), 'checking cycle 3 (all tests) since 18:21 '
                                                   '(5 h 48 min, the machine slept 5 h 15 min of it)')
             self.assertEqual(core.doing_text(st, short=True), 'checking ticks since 18:21')
@@ -183,6 +183,19 @@ class StatusFinalRun(unittest.TestCase):
             res = baseline.run(os.path.join(self.state, 'b.json'), 'true', None, None, self.state, 60)
         self.assertNotIn('slept', res)
         self.assertNotIn('slept', baseline.prompt_text(res))
+
+
+class SharedMonotonicClock(unittest.TestCase):
+    """A `mono` stamp is written by one process and read by another. Python 3.9's time.monotonic() on macOS starts at 0
+    in each process, so the macOS 3.9 CI job read every stamp as a sleep or a reboot (Dec 2026)."""
+
+    def test_another_process_reads_the_same_clock(self):
+        here = core.mono_now()
+        out = subprocess.run([sys.executable, '-c', 'from nightlane import core; print(core.mono_now())'],
+                             capture_output=True, text=True, cwd=base.ROOT, check=True).stdout
+        there = float(out)
+        self.assertGreaterEqual(there, here)
+        self.assertLess(there - here, _fsutil.scaled(30))
 
 
 if __name__ == '__main__':

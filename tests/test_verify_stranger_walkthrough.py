@@ -53,7 +53,7 @@ class StrangerWalk(unittest.TestCase):
 
     def run_nl(self, *args, cwd=None, env=None, module='nightlane'):
         p = subprocess.run([*self.py, '-m', module, *args], cwd=cwd or self.repo, env=env or self.env,
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=_fsutil.scaled(120))
         return p.returncode, p.stdout, p.stderr
 
     def assert_first_line(self, line):

@@ -123,12 +123,14 @@ def rel(ts, at, fmt='ago'):
 
 
 def _epoch(v):
+    """Epoch seconds from seconds, milliseconds or ISO; a trailing `Z` (`resets_at`) on Python < 3.11 too."""
     if isinstance(v, bool) or v is None:
         return None
     if isinstance(v, (int, float)):
         return float(v) / (1000 if v > 1e11 else 1)
+    s = str(v)
     try:
-        return datetime.fromisoformat(str(v)).timestamp()
+        return datetime.fromisoformat(s[:-1] + '+00:00' if s.endswith(('Z', 'z')) else s).timestamp()
     except ValueError:
         return None
 

@@ -5,6 +5,7 @@ B's file, and a lane of a repo with no manager is told no block was written (and
 import os, sys, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))  # tests/
 import _fsutil  # noqa: E402,F401
 
 import test_manager_route_by_repo as u2  # noqa: E402

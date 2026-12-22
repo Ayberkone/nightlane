@@ -100,13 +100,15 @@ def weekly_used(state_dir=None, at=None):
 
 
 def _epoch(v):
-    """`resets_at` as epoch seconds: epoch seconds, epoch milliseconds or an ISO string; None when unreadable."""
+    """`resets_at` as epoch seconds: epoch seconds, epoch milliseconds or an ISO string (a trailing `Z` too, which
+    fromisoformat reads only from Python 3.11); None when unreadable."""
     if isinstance(v, bool) or v is None:
         return None
     if isinstance(v, (int, float)):
         return float(v) / (1000 if v > 1e11 else 1)
+    s = str(v)
     try:
-        return datetime.datetime.fromisoformat(str(v)).timestamp()
+        return datetime.datetime.fromisoformat(s[:-1] + '+00:00' if s.endswith(('Z', 'z')) else s).timestamp()
     except ValueError:
         return None
 

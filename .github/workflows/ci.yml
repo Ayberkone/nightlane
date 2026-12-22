@@ -29,6 +29,11 @@ jobs:
       NIGHTLANE_DRY_SPAWN: "1"
       NIGHTLANE_SUP_NO_DAEMON: "1"
       NIGHTLANE_CONFIG: /dev/null   # never read a developer's ~/.nightlane/config.toml
+      # The identity for test commits, also under a test's temp HOME (the global config below is not read there).
+      GIT_AUTHOR_NAME: CI
+      GIT_AUTHOR_EMAIL: ci@example.invalid
+      GIT_COMMITTER_NAME: CI
+      GIT_COMMITTER_EMAIL: ci@example.invalid
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

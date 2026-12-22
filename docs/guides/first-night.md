@@ -92,7 +92,8 @@ python3 -m unittest test_calc    # passes now, on main
 ```
 
 `land` merges the lane's branch into `main`, runs the checks there, and only then moves `main`; then it removes the
-lane's branch and worktree (`--keep` keeps them).
+lane's branch and worktree and moves the goal copy you started it from into the archive (`--keep` keeps
+all three).
 
 ## By hand, without the agent planning
 

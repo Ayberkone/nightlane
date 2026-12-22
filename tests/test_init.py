@@ -85,7 +85,7 @@ class Cli(unittest.TestCase):
 
     def run_(self, *args):
         return subprocess.run([sys.executable, '-m', 'nightlane', 'init', *args], capture_output=True, text=True,
-                              env=self.env, cwd=self.proj, timeout=60)
+                              env=self.env, cwd=self.proj, timeout=_fsutil.scaled(60))
 
     def put(self, text):
         os.makedirs(os.path.dirname(self.settings), exist_ok=True)
@@ -164,7 +164,7 @@ class Cli(unittest.TestCase):
         cmd = json.loads(read(self.settings))['hooks']['Stop'][0]['hooks'][0]['command']
         self.assertTrue(cmd.endswith(' hook-stop'), cmd)
         h = subprocess.run(cmd, shell=True, input='{}', capture_output=True, text=True, env=self.env,
-                           cwd=self.proj, timeout=60)
+                           cwd=self.proj, timeout=_fsutil.scaled(60))
         self.assertEqual(h.returncode, 0, h.stderr)
 
     def test_bad_name(self):
@@ -202,7 +202,7 @@ class W59LocalByDefault(unittest.TestCase):
 
     def run_(self, *args):
         return subprocess.run([sys.executable, '-m', 'nightlane', 'init', '--command', 'nightlane', *args],
-                              capture_output=True, text=True, env=self.env, cwd=self.proj, timeout=60)
+                              capture_output=True, text=True, env=self.env, cwd=self.proj, timeout=_fsutil.scaled(60))
 
     def test_local_file_is_excluded_not_gitignored(self):
         r = self.run_('--no-goal')
