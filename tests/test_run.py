@@ -158,7 +158,9 @@ class OpenTab(Base):
         with mock.patch.object(FakeBackend, 'new_tab', return_value=None):
             rc, out = self.run_cli(self.goal, '--backend', 'herdr', '--cwd', self.repo)
         self.assertEqual(rc, 1)
-        self.assertIn('--backend headless', out)
+        # the backend answers (its ping is fine): a real error, not an outage, so no headless advice (22 Dec)
+        self.assertIn('answers but opened none', out)
+        self.assertNotIn('--backend headless', out)
         self.assertEqual(self.queue(), {})
 
 

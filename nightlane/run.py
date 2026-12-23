@@ -482,7 +482,47 @@ def dry_manager(out, cwd, lane=None):
         adopt_manager(out, lane, dry=True)
 
 
-def run_headless(a, goal, cwd, out):
+def not_answering(b):
+    """Why tab backend `b` does not answer (its ping fails with the backend down, e.g. Connection refused), or None
+    when it answers or only refuses this process (an answering backend with a real error is no outage). A program
+    that cannot be run at all is no outage either: it never answers, so a lane waiting for it would wait for nothing."""
+    from nightlane import supervisor
+    try:
+        state, why = supervisor.backend_answer(b)
+    except Exception:  # noqa: BLE001  a ping that breaks says nothing about an outage
+        return None
+    if state != 'down' or why == backends.down_reason(None, missing=True):
+        return None
+    return why or 'no answer'
+
+
+def tab_record(name, b, env=None):
+    """The `wants_tab` record of a lane that runs headless only because tab backend `name` did not answer: the
+    backend, its socket and the caller's workspace (cmux), as `open_moved_back` reads them from an old tab."""
+    env = os.environ if env is None else env
+    socket = getattr(b, 'socket', None)
+    if name == 'herdr' and not socket:
+        from nightlane.backends.herdr import socket_from_env
+        socket = socket_from_env()
+    ws = (env.get('CMUX_WORKSPACE_ID') or None) if name == 'cmux' and inside(env) == 'cmux' else None
+    return {'backend': name, 'backend_socket': socket, 'workspace': ws}
+
+
+def outage_line(name, why, untrusted=None):
+    """`untrusted`: the lane's folder when Claude Code has never trusted it. The supervisor moves such a lane only
+    once it is trusted (a tab there would wait on the trust prompt), so the line says what to do."""
+    line = (f'{name} did not answer ({why}), so this lane runs headless and moves into a {name} tab once {name} '
+            f'answers again')
+    if not untrusted:
+        return line + '.'
+    return (line + f' and Claude Code trusts {trust.short(untrusted)} (a tab there would wait on "Do you trust the '
+            f'files in this folder?").\n         open it once by hand: cd {shlex.quote(untrusted)} && claude, answer '
+            f'Yes, then /exit.')
+
+
+def run_headless(a, goal, cwd, out, wants=None):
+    """Start the detached runner. `wants`: the lane's `wants_tab` record (headless only because its tab backend
+    did not answer), handed to the runner in headless.WANTS_TAB_ENV."""
     from nightlane import core, headless
     if a.foreground:
         argv = headless_argv(a, goal, cwd)
@@ -497,7 +537,11 @@ def run_headless(a, goal, cwd, out):
     me = launcher.from_env()
     if me:  # the runner's `start` keeps this tab, which hears when the lane finishes and lands
         os.environ[launcher.ENV] = json.dumps(me)
-    p, logp = headless.spawn(headless_argv(a, goal, cwd), cwd, lane)
+    os.environ[headless.WANTS_TAB_ENV] = json.dumps(wants)  # null: a lane chosen headless drops an old record
+    try:
+        p, logp = headless.spawn(headless_argv(a, goal, cwd), cwd, lane)
+    finally:
+        os.environ.pop(headless.WANTS_TAB_ENV, None)
     time.sleep(0.5)
     if p.poll() not in (None, 0):
         print(f'the headless runner exited at once (code {p.returncode}); see {logp}', file=out)
@@ -701,8 +745,31 @@ def cli(argv, out=None):
         return 2
     claude = (a.agent or 'claude') == 'claude' \
         and os.path.basename(shlex.split(a.agent_cmd or 'claude')[0]) == 'claude'
+    wants, outage, here = None, None, inside()
+    if backend == 'headless' and a.backend == 'headless' and here and claude and not a.foreground \
+            and not a.dry_run:
+        # typed from inside a tab backend: headless only because that backend does not answer (22 Dec: managers
+        # reran with --backend headless during a cmux outage, and their lanes stayed out of sight)
+        tb = backends.get(here)
+        outage = not_answering(tb)
+        if outage:
+            wants = tab_record(here, tb)
+    kept = None
+    if backend == 'headless' and not wants and claude and not a.foreground and not a.dry_run:
+        # a rerun of the same live lane (doctor's fix for a dead runner) continues it: headless only because its
+        # tab backend did not answer, it keeps its record and still comes into a tab (R7)
+        old = core.load(headless.lane_id(goal)) or {}
+        if old.get('status') in core.LIVE + core.HELD and isinstance(old.get(headless.WANTS_TAB), dict) \
+                and old[headless.WANTS_TAB].get('backend'):
+            wants = kept = old[headless.WANTS_TAB]
     hooks = False
     if claude:
+        if wants:  # it moves into a tab later, and a tab lane without the Stop hook stops after cycle 1: wire as one
+            said = io.StringIO()
+            if wire_hooks(cwd, a.worktree, wants['backend'], a.dry_run, said):
+                wants = None  # cannot be wired here (a tracked settings file): it runs headless for good
+            else:
+                out.write(said.getvalue())
         rc = wire_hooks(cwd, a.worktree, backend, a.dry_run, detail)
         if rc:
             if detail is not out:
@@ -724,7 +791,22 @@ def cli(argv, out=None):
                 print(f'backend: {"claude-bg" if getattr(a, "claude_bg", False) else "headless"} (detached{"" if not a.foreground else ": no, foreground"})\n'
                       f'command: {" ".join(shlex.quote(w) for w in headless_argv(a, goal, cwd))}', file=out)
             return 0
-        return run_headless(a, goal, cwd, out)
+        if wants:
+            if a.worktree:  # nightlane's own checkout: trusted now, so its later tab does not wait on the prompt
+                say_trust(cwd, out)
+            if kept:
+                name = kept['backend']
+                print(f'this lane runs headless only because {name} did not answer when it started, so it moves into '
+                      f'a {name} tab once {name} answers', file=out)
+            else:
+                print(outage_line(here, outage, None if trust.trusted(cwd) else cwd), file=out)
+        elif outage or kept:  # it wanted a tab, but cannot have one here: say so, never drop its record silently
+            why = (f'{here} did not answer ({outage}), so this lane runs headless' if outage else
+                   f'this lane ran headless only because {kept["backend"]} did not answer')
+            print(f'{why}, and it stays headless: nightlane '
+                  f'cannot wire its hooks for {cwd}, and a tab lane without them stops after cycle 1.\n'
+                  f'         fix: start it with --worktree, or `nightlane init --global`', file=out)
+        return run_headless(a, goal, cwd, out, wants=wants)
     cmd = tab_command(a, goal, backend, cwd, base_command())
     name = tabname.tab_name(backend, goal, cwd, a.name)
     claude_tab = (a.agent or 'claude') == 'claude' \
@@ -749,9 +831,6 @@ def cli(argv, out=None):
                   f'typed:   {launch_line(launch_path(goal))}  (runs the command below, written to that script)\n'
                   f'command: {cmd}', file=out)
         return 0
-    if untrusted:
-        print(f'warning: Claude Code has never trusted {cwd}, so the tab opens on "Do you trust the files in this '
-              f'folder?" and the lane waits there until someone answers.\n         {trust.hint(cwd)}', file=out)
     b = backends.get(backend)
     try:
         script = write_launch(goal, cmd)
@@ -760,9 +839,20 @@ def cli(argv, out=None):
         return 1
     tab = b.new_tab(cwd=cwd, command=launch_line(script), name=name, description=tabname.description(goal, cwd))
     if not tab:
-        print(f'could not open a {backend} tab (is {backend} running / installed?). '
-              f'Try `--backend headless`, or `--dry-run` to see the command.', file=out)
+        why = not_answering(b)
+        if why:  # the terminal is down, not the lane: run it headless now, into a tab once the terminal answers
+            print(outage_line(backend, why, cwd if untrusted else None), file=out)
+            return run_headless(a, goal, cwd, out, wants=tab_record(backend, b))
+        if getattr(b, 'down', None) == backends.down_reason(None, missing=True):
+            print(f'could not open a {backend} tab: the {backend} program was not found (is it installed and on '
+                  f'PATH?). `--dry-run` shows the command.', file=out)
+            return 1
+        print(f'could not open a {backend} tab: {backend} answers but opened none. '
+              f'`--dry-run` shows the command.', file=out)
         return 1
+    if untrusted:  # only now: a lane that fell back to headless above never sees this prompt
+        print(f'warning: Claude Code has never trusted {cwd}, so the tab opens on "Do you trust the files in this '
+              f'folder?" and the lane waits there until someone answers.\n         {trust.hint(cwd)}', file=out)
     socket = getattr(b, 'socket', None)
     if backend == 'herdr' and not socket:
         from nightlane.backends.herdr import socket_from_env

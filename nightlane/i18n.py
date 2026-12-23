@@ -37,7 +37,8 @@ STRINGS = {
         'sup.now_manager': 'This tab is now the manager: finished lanes report here (handoff file: {path}).',
         'sup.no_start': 'the lane on {goal} did not start: its {backend} tab {tab} wrote no lane file {secs} s after '
                         'the launch. Look at that tab; the launch is in {script}. '
-                        '`nightlane run <goal> --backend headless` starts it without a tab.',
+                        '`nightlane run <goal>` again opens a new tab; while {backend} does not answer it starts the '
+                        'lane headless by itself and moves it into a tab once {backend} answers.',
         'sup.would_manage': 'This tab would become the manager: finished lanes report here (handoff file: {path}).',
         'sup.no_manager': 'no manager tab: finished lanes will report only to you',
         'sup.no_manager_fix': 'run `nightlane supervisor manager <tab>` in the tab that should take them',
@@ -604,7 +605,8 @@ STRINGS = {
         'sup.now_manager': 'Bu sekme artık yönetici: biten hatlar buraya rapor verir (devir dosyası: {path}).',
         'sup.no_start': '{goal} hattı başlamadı: {backend} sekmesi {tab}, başlatmadan {secs} sn sonra hâlâ hat dosyası '
                         'yazmadı. O sekmeye bakın; başlatma komutu {script} içinde. '
-                        '`nightlane run <hedef> --backend headless` hattı sekmesiz başlatır.',
+                        '`nightlane run <hedef>` yeniden yeni bir sekme açar; {backend} yanıt vermezken hattı kendiliğinden '
+                        'sekmesiz başlatır ve {backend} yanıt verince bir sekmeye taşır.',
         'sup.would_manage': 'Bu sekme yönetici olurdu: biten hatlar buraya rapor verir (devir dosyası: {path}).',
         'sup.no_manager': 'yönetici sekmesi yok: biten hatlar yalnızca sana rapor verecek',
         'sup.no_manager_fix': 'onları alacak sekmede `nightlane supervisor manager <tab>` çalıştır',

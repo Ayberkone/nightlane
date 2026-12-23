@@ -92,8 +92,11 @@ class Defaults(Base):
         goal = argv[0]
         self.assertTrue(goal.endswith('NIGHTLANE-greet-function.md'), goal)
         for pair in (['--worktree'], ['--branch', 'nightlane/greet-function'], ['--for', '10h'],
-                     ['--permission-mode', 'auto'], ['--backend', 'headless'], ['--cwd', self.repo]):
+                     ['--permission-mode', 'auto'], ['--cwd', self.repo]):
             self.assertTrue(any(argv[i:i + len(pair)] == pair for i in range(len(argv))), (pair, argv))
+        # headless comes from config here: run picks it itself (a `--backend` it is given reads as typed)
+        self.assertNotIn('--backend', argv)
+        self.assertIn('how:        headless', out)
         self.assertNotIn('--allow-push', argv)
         sup.assert_called_once()
 
@@ -151,9 +154,10 @@ class Defaults(Base):
         os.environ.pop('NIGHTLANE_BACKEND')
         os.environ.update({'TMUX': '/tmp/x,1,0', 'TMUX_PANE': '%1'})
         with mock.patch('nightlane.run.cli', return_value=0) as run, mock.patch('nightlane.supervisor.ensure'):
-            self.run_cli([TASK, '--yes'])
+            rc, out, err, asked = self.run_cli([TASK, '--yes'])
         argv = run.call_args[0][0]
-        self.assertEqual(argv[argv.index('--backend') + 1], 'tmux')
+        self.assertNotIn('--backend', argv)  # run picks the terminal's backend itself
+        self.assertIn('how:        tmux', out)
 
 
 class Confirm(Base):
@@ -205,7 +209,7 @@ class DryRun(Base):
         self.assertIn('## Units', out)
         self.assertIn('would run: nightlane run ', out)
         self.assertIn('--worktree --branch nightlane/greet-function', out)
-        self.assertIn('--for 10h --permission-mode auto --backend headless', out)
+        self.assertIn('--for 10h --permission-mode auto --cwd ', out)  # a config pick is not typed
         self.assertEqual(self.branches(), ['work'])
         self.assertFalse(os.path.exists(self.state) and os.listdir(self.state))
 

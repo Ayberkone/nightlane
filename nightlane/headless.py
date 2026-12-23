@@ -189,6 +189,28 @@ def respawn_argv(st):
     return argv
 
 
+WANTS_TAB = 'wants_tab'  # lane state: headless only because its tab backend did not answer → {backend, backend_socket, workspace}
+WANTS_TAB_ENV = 'NIGHTLANE_WANTS_TAB'  # how `nightlane run` hands that record to the runner it spawns (JSON or null)
+
+
+def keep_wants_tab(st, env=None):
+    """`start`: take the `wants_tab` record `nightlane run` passed (a JSON dict sets it, null drops it); without the
+    variable (a supervisor respawn) the lane keeps what it has. The variable is taken out of this process's
+    environment, so the agents the runner starts never pass it on."""
+    env = os.environ if env is None else env
+    raw = env.pop(WANTS_TAB_ENV, None)
+    if raw is None:
+        return
+    try:
+        rec = json.loads(raw)
+    except ValueError:
+        rec = None
+    if isinstance(rec, dict) and rec.get('backend'):
+        st[WANTS_TAB] = {k: rec.get(k) for k in ('backend', 'backend_socket', 'workspace')}
+    else:
+        st.pop(WANTS_TAB, None)
+
+
 def spawn(argv, cwd, lane):
     """Start a runner in its own session, output appended to <state>/<lane>.runner.log → (Popen, log path)."""
     os.makedirs(core.STATE_DIR, exist_ok=True)
@@ -990,6 +1012,7 @@ def start(a, out=None):
     core.note_base(st)  # where the goal's Base: branch stood when this lane started (kept when continuing)
     from nightlane import launcher
     launcher.record(st)  # the tab that ran `nightlane run` hears how this lane ends
+    keep_wants_tab(st)  # headless only because the tab backend did not answer: the supervisor brings it into a tab
     st['runner_pid'] = os.getpid()
     st['heartbeat'] = int(time.time())
     touch(s)

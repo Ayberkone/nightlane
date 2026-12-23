@@ -11,7 +11,9 @@ jobs:
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The full suite takes ~13 min on Ubuntu and ~23 min on the macOS runners (23 Dec: all three macOS jobs were cut
+    # at 20 min with 4652 of 5346 tests passed, no test hung); a hang still ends well before GitHub's 6 h.
+    timeout-minutes: ${{ startsWith(matrix.os, 'macos') && 45 || 20 }}
     strategy:
       fail-fast: false
       matrix:

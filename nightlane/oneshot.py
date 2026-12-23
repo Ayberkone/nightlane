@@ -267,10 +267,13 @@ INTERNAL = ('--deps-said', '--worktree-new')  # flags only the one-command start
 
 def run_argv(task, goal, branch, root, backend, new=False):
     """The `nightlane run` arguments of the one-command start: safe defaults, the user's --for / --until.
-    `new`: the start made the worktree a moment ago (run says "created", not "reusing")."""
+    `new`: the start made the worktree a moment ago (run says "created", not "reusing"). `--backend` only when the
+    user typed one: run picks the same one itself, and reads a `--backend headless` it is given as typed (a lane
+    headless only because the tab backend did not answer), which a config pick is not."""
     argv = [goal, '--worktree', '--branch', branch]
     argv += ['--until', task.until] if task.until else ['--for', task.for_ or CAP]
-    argv += ['--permission-mode', 'auto', '--backend', backend, '--cwd', root, '--deps-said']
+    typed = ['--backend', backend] if getattr(task, 'backend', None) else []
+    argv += ['--permission-mode', 'auto', *typed, '--cwd', root, '--deps-said']
     for flag, v in (('--model', getattr(task, 'model', None)), ('--max-tokens', getattr(task, 'max_tokens', None)),
                     ('--max-cost', getattr(task, 'max_cost', None))):
         argv += [flag, f'{v:g}' if isinstance(v, float) else str(v)] if v else []

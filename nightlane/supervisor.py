@@ -2535,10 +2535,13 @@ def parked_cmd(st):
     """The command that starts a parked lane again. It is `finished`, which `nightlane resume` refuses, and its tab may
     be closed: `nightlane run` in its worktree (or repo) opens it anew. It is the same lane, so it keeps the flags its
     state records (as headless.respawn_argv and a budget restart do), --allow-push included: without its
-    --permission-mode it would stop at the first permission prompt. A tab lane records no --model."""
+    --permission-mode it would stop at the first permission prompt. A tab lane records no --model. A lane headless
+    only because its tab backend did not answer (`wants_tab`) gets no --backend: a headless rerun while the terminal
+    answers would start it without that record, out of sight for good; plain `nightlane run` opens a tab, or falls
+    back to headless with the record while the terminal still does not answer."""
     where = st.get('worktree') or st.get('repo')
     words = (['--backend', 'claude-bg' if st.get('via') == 'claude-bg' else 'headless']
-             if st.get('backend') == 'headless' else [])
+             if st.get('backend') == 'headless' and not st.get('wants_tab') else [])
     words += ['--cwd', str(where)] if where else []
     mode = st.get('permission_mode') or (st.get('launch') or {}).get('permission_mode')
     for key, v in (('model', st.get('model')), ('permission_mode', mode), ('agent', st.get('agent')),
@@ -3889,7 +3892,10 @@ def move_to_headless(s, st, m, at, down):
 # loop (`move_back_ready`, headless.Runner.run), and only once neither its runner nor its agent is alive does a tab
 # open with a fresh agent. The new tab gets the normal resume prompt once its agent idles at a prompt (the wait spans
 # ticks); if the tab does not open or its prompt never comes, the lane goes back to headless, once per answer streak.
-# A lane started headless (no `moved_from`) is never touched; `[sup] move_back = off` keeps moved lanes headless.
+# A lane born headless only because its tab backend did not answer (`nightlane run` gave it a `wants_tab` record: 22 Dec,
+# 23 lanes ran out of sight that way) takes the same trip, its record standing in for the old tab. A lane started
+# headless by choice (no `moved_from`, no record) is never touched; `[sup] move_back = off` keeps every such lane
+# headless.
 MOVE_BACK_STEADY = 600  # s of answers in a row before a moved lane moves back
 MOVE_BACK_PROMPT_WAIT = 180  # s for the new tab's agent to reach an idle prompt
 MOVE_BACK_MIN_LEFT = 600  # a lane this close to its deadline stays headless
@@ -3952,7 +3958,7 @@ def move_back_to_tab(all_lanes, mem, at, hold=None):
             except Exception as e:  # one lane's trouble never stops the others (it stays left alone this tick)
                 report_error(f'move back {s}', repr(e), at)
             continue
-        if st.get('backend') != 'headless' or not st.get('moved_from'):
+        if st.get('backend') != 'headless' or not (st.get('moved_from') or st.get('wants_tab')):
             continue
         try:
             step = move_back_step(s, st, mem, at, hold, on)
@@ -3969,11 +3975,26 @@ def move_back_to_tab(all_lanes, mem, at, hold=None):
     return skip
 
 
+def tab_to_go_to(s, st):
+    """The tab record headless lane `s` goes (back) into: the old tab move_to_headless left (it names `s` in
+    `moved_to`) or, for a lane born headless only because its tab backend did not answer, its `wants_tab` record
+    ({backend, backend_socket, workspace}). None: no tab to go to."""
+    if st.get('moved_from'):
+        old = ap.load(st['moved_from']) or {}
+        if old.get('moved_to') != s:
+            return None
+    else:
+        old = st.get('wants_tab')
+        old = dict(old) if isinstance(old, dict) else {}
+    return old if old.get('backend') and old.get('backend') != 'headless' else None
+
+
 def move_back_step(s, st, mem, at, hold, on):
-    """One moved headless lane, one tick → True while it is mid-move (its runner left for the tab)."""
-    from nightlane import headless
-    old = ap.load(st['moved_from']) or {}
-    if old.get('moved_to') != s or not old.get('backend') or old.get('backend') == 'headless':
+    """One moved (or born-headless, `wants_tab`) headless lane, one tick → True while it is mid-move (its runner left
+    for the tab)."""
+    from nightlane import headless, run, trust
+    old = tab_to_go_to(s, st)
+    if not old:
         if st.get('move_back') or st.get('move_back_ready'):  # no tab to go back to: it goes on headless (watchdog)
             cur = ap.load(s) or st
             for k in ('move_back', 'move_back_ready'):
@@ -3986,8 +4007,13 @@ def move_back_step(s, st, mem, at, hold, on):
         left = ts(st['deadline']) - at
     except (KeyError, TypeError, ValueError):
         left = 0
+    cwd = (st.get('launch') or {}).get('cwd') or st.get('cwd') or st.get('repo')
     stay = (not on or st.get('status') not in MOVABLE or st.get('interrupted') or left < MOVE_BACK_MIN_LEFT
-            or recover_line(st) is None)
+            or recover_line(st) is None
+            # a lane born headless may run where the Stop hook is not wired (a tab there would stop after one cycle),
+            # or in a folder Claude Code never trusted (a tab there would wait on the trust prompt, and every answer
+            # streak would end in a failed move); a moved lane ran in a tab there before
+            or (not st.get('moved_from') and (run.hooks_wired(cwd) is not True or trust.trusted(cwd) is not True)))
     b = backends.get(old['backend'], old.get('backend_socket'))
     key = f"{b.name}:{old.get('backend_socket') or ''}"
     since = None if stay else answer_since(mem, b, key, at)
@@ -4059,7 +4085,7 @@ def open_moved_back(hid, cur, old, b, tab, mem, at, since, hold=None):
         ws = b.workspace_of(tab) if hasattr(b, 'workspace_of') else None
     except Exception:
         ws = None
-    new = {k: v for k, v in cur.items() if k not in MOVE_BACK_DROP}
+    new = {k: v for k, v in cur.items() if k not in MOVE_BACK_DROP + ('wants_tab',)}  # it has its tab now
     new.update(status='running', backend=old['backend'], backend_socket=old.get('backend_socket'),
                workspace=ws or old.get('workspace'), launcher='run', surface=tab, moved_from=hid, heartbeat=int(at))
     ap.save(new, tab)
@@ -4081,6 +4107,8 @@ def open_moved_back(hid, cur, old, b, tab, mem, at, since, hold=None):
     # would make watch_backends skip this lane in every later outage
     m['move_back_wait'] = {'until': at + MOVE_BACK_PROMPT_WAIT, 'from': hid, 'tab': cur.get('moved_from'),
                            'backend': b.name, 'since': since}
+    if not cur.get('moved_from') and isinstance(cur.get('wants_tab'), dict):  # born headless: the tab lane drops
+        m['move_back_wait']['wants'] = dict(cur['wants_tab'])  # its record, so a failed wait puts it back from here
     slog(f'MOVE BACK {name} ({hid}) → tab {tab}: waiting up to {MOVE_BACK_PROMPT_WAIT} s for its prompt')
     try:  # the tab is open and recorded: trouble here never sends the finished headless record to the watchdog
         move_back_wait(tab, new, m, mem, at, hold)
@@ -4135,12 +4163,15 @@ def move_back_wait(s, st, m, mem, at, hold=None):
     for k in ('move_back_wait', 'move_back_kills'):
         m.pop(k, None)
     back_to_headless(hid, cur, mem.setdefault(hid, {}), at, w.get('backend') or 'cmux', w.get('since'),
-                     f'its agent never reached a prompt within {MOVE_BACK_PROMPT_WAIT} s', moved_from=w.get('tab'))
+                     f'its agent never reached a prompt within {MOVE_BACK_PROMPT_WAIT} s', moved_from=w.get('tab'),
+                     wants=w.get('wants'))
 
 
-def back_to_headless(hid, cur, m, at, backend, since, why, moved_from=None):
+def back_to_headless(hid, cur, m, at, backend, since, why, moved_from=None, wants=None):
     """The move back failed (or was called off after the runner left): the lane is a running headless lane again
-    and its runner is respawned. No second try in the same answer streak; one alert."""
+    and its runner is respawned. No second try in the same answer streak; one alert. `wants`: the `wants_tab` record
+    of a lane born headless, when `cur` is its moved-back tab's state (which dropped it, and whose `moved_from`
+    names the headless lane itself)."""
     from nightlane import headless
     name = os.path.basename(cur.get('goal') or '?')
     new = {k: v for k, v in cur.items() if k not in TAB_ONLY + MOVE_BACK_DROP}
@@ -4149,6 +4180,9 @@ def back_to_headless(hid, cur, m, at, backend, since, why, moved_from=None):
     new.update(status='running', backend='headless', surface=hid, workspace=None,
                moved_from=moved_from or cur.get('moved_from'), cwd=cur.get('cwd') or cur.get('repo'),
                heartbeat=int(at))
+    if wants:  # born headless: its record says where it goes next streak, not a pointer to itself
+        new.pop('moved_from', None)
+        new['wants_tab'] = dict(wants)
     ap.save(new, hid)
     m['move_back_failed'] = since
     argv = headless.respawn_argv(new)
