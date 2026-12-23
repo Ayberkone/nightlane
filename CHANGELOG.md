@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## v3.7.5 — 2026-12-23
 
 - **A lane started while the terminal does not answer runs headless and comes into a tab later.** When cmux refused connections, `nightlane run` printed `could not open a cmux tab … Try \`--backend headless\`` and stopped. Managers did exactly that: on 21–22 Dec 23 lanes started headless that way (cmux refused connections 12 times on 22 Dec alone, once for 68 min) and ran out of sight until they finished, though cmux answered again minutes later; the supervisor brought back only lanes it had moved itself. Now `run` starts the lane headless by itself when its tab backend does not answer, says so in one line, and records the tab the lane wants (backend, socket, workspace). Once that terminal has answered for 10 minutes in a row, the supervisor brings the lane into a tab the same way it brings back a moved lane: the runner leaves at its next cycle boundary, one agent per checkout throughout, and the lane goes on headless if no tab opens. `--backend headless` typed in a tab of a terminal that does not answer gets the same record. A terminal that answers but opens no tab is still an error, now without the `--backend headless` advice. A lane you start headless while the terminal answers, or from a plain shell, stays headless.
