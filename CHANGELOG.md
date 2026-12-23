@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v3.7.4 — 2026-12-23
+
+- **A stop sent the moment the dashboard says "serving" now always ends it cleanly.** The server printed its "serving … (Ctrl-C stops)" line before it put in its SIGTERM and Ctrl-C handlers. A Ctrl-C sent right on that line could land in between: the server died with a KeyboardInterrupt (exit -2) and left its `server.json`, so `nightlane inbox` and `doctor` found a server that was gone, and a SIGTERM there killed it outright. On 23 Dec this failed CI on Ubuntu with Python 3.9. The handlers now go in before anything announces the server, and a stop that comes before the server loop starts still closes it and drops `server.json`.
 
 ## v3.7.3 — 2026-12-23
 

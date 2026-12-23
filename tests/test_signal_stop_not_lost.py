@@ -84,6 +84,44 @@ class Dashboard(unittest.TestCase):
                 p.stdout.close()
                 p.stderr.close()
 
+    def _serve_in_process(self, srv, on_print=None):
+        for s in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, s, signal.getsignal(s))
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        signal.signal(signal.SIGINT, signal.default_int_handler)  # as in a terminal, not a suite in the background
+        with mock.patch.object(ds, 'make_server', return_value=srv), \
+                mock.patch.object(ds, 'running', return_value=None), \
+                mock.patch.object(ds, 'record') as record, mock.patch.object(ds, 'forget') as forget, \
+                mock.patch.object(ds, 'print', side_effect=on_print or (lambda *a, **k: None), create=True):
+            try:
+                code = ds.cli(['--serve', '--port', '0', '--quiet'])
+            except KeyboardInterrupt:  # would end the whole suite run, not fail this test
+                self.fail('a Ctrl-C escaped cli: exit -2, server.json left behind')
+        return code, record, forget
+
+    def test_the_stop_handlers_are_in_before_the_serving_line(self):
+        # 23 Dec CI (ubuntu, 3.9): the Ctrl-C sent on the "serving" line came before the handlers → exit -2, record kept
+        seen = {}
+
+        def on_print(*args, **kw):
+            if args and 'serving' in str(args[0]):
+                seen.update(term=signal.getsignal(signal.SIGTERM), int=signal.getsignal(signal.SIGINT))
+        code, _record, forget = self._serve_in_process(mock.Mock(server_address=('127.0.0.1', 1234)), on_print)
+        self.assertEqual(code, 0)
+        self.assertIn('term', seen, 'the serving line was never printed')
+        self.assertNotIn(seen['term'], (signal.SIG_DFL, signal.SIG_IGN, None), 'SIGTERM still default at "serving"')
+        self.assertIsNot(seen['int'], signal.default_int_handler, 'Ctrl-C still raises at "serving"')
+        forget.assert_called_once_with()
+
+    def test_a_ctrl_c_before_serving_still_drops_the_record_and_closes(self):
+        srv = mock.Mock(server_address=('127.0.0.1', 1234))
+        srv.cache.warm.side_effect = KeyboardInterrupt
+        code, record, forget = self._serve_in_process(srv)
+        self.assertEqual(code, 0)
+        srv.serve_forever.assert_not_called()
+        srv.server_close.assert_called_once_with()
+        forget.assert_called_once_with()
+
 
 class SlotRunner(unittest.TestCase):
     def test_a_sigterm_dropped_while_waiting_for_the_slot_still_keeps_the_command_from_starting(self):

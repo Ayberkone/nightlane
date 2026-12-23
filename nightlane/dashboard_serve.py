@@ -18,7 +18,7 @@ answers and suggestions are sent from the page). Rules:
   URL, so the token leaves the address bar), as that cookie, or as `Authorization: Bearer <token>`;
 - on a loopback host without a token, the Host header must be a loopback name (a DNS-rebinding guard).
 """
-import argparse, datetime as dt, hmac, http.cookies, http.server, ipaddress, json, os, secrets, socket, socketserver, sys, threading, time, urllib.parse
+import argparse, datetime as dt, hmac, http.cookies, http.server, ipaddress, json, os, secrets, signal, socket, socketserver, sys, threading, time, urllib.parse
 
 from nightlane import config
 
@@ -411,20 +411,10 @@ def cli(argv):
     except (OSError, ValueError) as e:
         print(f'nightlane dashboard: cannot serve on {a.host}:{a.port}: {e}', file=sys.stderr)
         return 2
-    port = srv.server_address[1]
-    srv.cache.warm()  # the first model is built while the server starts listening
-    if is_loopback(a.host):  # `nightlane inbox` and doctor find this server, and do not start a second one
-        record(a.host, port, token)
-    how = ('read-only' if not is_loopback(a.host)
-           else 'answers and approvals from this Mac only')
-    print(f'nightlane dashboard: serving {how} on {a.host}:{port} (Ctrl-C stops)')
-    for u in urls(a.host, port, token):
-        print('  ' + u)
-    if generated:
-        print('  token generated for this run; pass --token or set NIGHTLANE_DASHBOARD_TOKEN to keep one')
-    sys.stdout.flush()
+    # The stop handlers go in before anything announces the server: whoever reads "serving" may stop it at once
+    # (the CI test sends Ctrl-C on that line; 23 Dec, a Ctrl-C between the line and the handlers ended it with -2 and
+    # left server.json). A stop before serve_forever still ends it: shutdown()'s request makes serve_forever return.
     try:
-        import signal
         stop = _stop_on(srv)
         signal.signal(signal.SIGTERM, stop)  # `kill` stops it as cleanly as Ctrl-C (and drops server.json)
         if signal.getsignal(signal.SIGINT) is signal.default_int_handler:  # an ignored Ctrl-C stays ignored
@@ -432,6 +422,18 @@ def cli(argv):
     except (ValueError, OSError):  # not the main thread
         pass
     try:
+        port = srv.server_address[1]
+        srv.cache.warm()  # the first model is built while the server starts listening
+        if is_loopback(a.host):  # `nightlane inbox` and doctor find this server, and do not start a second one
+            record(a.host, port, token)
+        how = ('read-only' if not is_loopback(a.host)
+               else 'answers and approvals from this Mac only')
+        print(f'nightlane dashboard: serving {how} on {a.host}:{port} (Ctrl-C stops)')
+        for u in urls(a.host, port, token):
+            print('  ' + u)
+        if generated:
+            print('  token generated for this run; pass --token or set NIGHTLANE_DASHBOARD_TOKEN to keep one')
+        sys.stdout.flush()
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
